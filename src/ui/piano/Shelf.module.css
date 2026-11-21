@@ -1,0 +1,257 @@
+/*
+ * What to play with, at the head of the Piano room: the sounds, and either the
+ * children's songs as picture tiles or the key that opens the list of lessons.
+ * Every tile is the Studio's tile: a raised body, a hairline edge, a press.
+ * Pictures here are drawn in ink: in this room the colours belong to the hands.
+ */
+
+/* ------------------------------------------------------------------ sounds */
+
+.sounds {
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.sound {
+  display: flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: var(--touch-min);
+  min-height: var(--touch-min);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--panel-raised);
+  color: var(--ink);
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+/* Without names (Play mode) the tiles are square caps at Play mode's touch size. */
+.sounds[data-names='false'] .sound {
+  flex: 0 1 var(--touch-play);
+  height: var(--touch-play);
+  padding: 0;
+}
+
+@media (hover: hover) {
+  .sound:hover {
+    border-color: var(--ink-faint);
+  }
+}
+
+.sound:active {
+  transform: scale(0.96);
+}
+
+/* The chosen sound: a light cap. */
+.sound[aria-pressed='true'] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--chassis);
+  cursor: default;
+}
+
+.sound[aria-pressed='true']:active {
+  transform: none;
+}
+
+.soundGlyph {
+  flex: none;
+  width: var(--space-5);
+  height: var(--space-5);
+}
+
+.sounds[data-names='false'] .soundGlyph {
+  width: var(--space-6);
+  height: var(--space-6);
+}
+
+.soundName {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-s);
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A phone has no room for a picture and a name on every tile: the name stays. */
+@media (max-width: 480px) {
+  .sounds[data-names='true'] .sound {
+    flex: 1 1 auto;
+    padding-inline: var(--space-2);
+  }
+
+  .sounds[data-names='true'] .soundGlyph {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------- songs */
+
+.songs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+@media (min-width: 700px) {
+  .songs {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 640px) {
+  .songs {
+    gap: var(--space-3);
+  }
+}
+
+.song {
+  --ring: 2px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: var(--touch-play);
+  padding: var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--panel-raised);
+  color: var(--ink);
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .song:hover {
+    border-color: var(--ink-faint);
+  }
+}
+
+.song:active {
+  transform: scale(0.96);
+}
+
+/* The song whose keys are lit: a light cap, like the chosen sound beside it. */
+.song[data-active='true'] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--chassis);
+}
+
+.songGlyph {
+  width: var(--space-7);
+  height: var(--space-7);
+  max-width: 100%;
+}
+
+@media (max-width: 480px) {
+  .songGlyph {
+    width: var(--space-6);
+    height: var(--space-6);
+  }
+}
+
+/* ------------------------------------------------------- the lesson strip */
+
+/* A wide key that opens the list of lessons: the deck's track strip, in this room. */
+.strip {
+  --key-lip: 2px;
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: var(--touch-min);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--panel-raised);
+  box-shadow: 0 var(--key-lip) 0 var(--well);
+  color: var(--ink);
+  text-align: start;
+  cursor: pointer;
+  transition:
+    border-color var(--dur) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+/* A small arrow at the end: tapping this opens something. */
+.strip::after {
+  content: '';
+  flex: none;
+  width: var(--space-2);
+  height: var(--space-2);
+  margin-inline-start: var(--space-1);
+  border-right: 2px solid var(--ink-dim);
+  border-bottom: 2px solid var(--ink-dim);
+  transform: translateY(-25%) rotate(45deg);
+}
+
+@media (hover: hover) {
+  .strip:hover {
+    border-color: var(--ink-faint);
+  }
+}
+
+.strip:active {
+  box-shadow: 0 0 0 var(--well);
+  transform: translateY(var(--key-lip));
+}
+
+.stripGlyph {
+  flex: none;
+  width: var(--space-5);
+  height: var(--space-5);
+}
+
+.stripName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-s);
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ------------------------------------------------------------------- stars */
+
+.stars {
+  display: inline-flex;
+  flex: none;
+  gap: calc(var(--space-1) / 2);
+}
+
+.star {
+  width: var(--star-size, var(--space-4));
+  height: var(--star-size, var(--space-4));
+  color: var(--ink-faint);
+}
+
+.star[data-earned='true'] {
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sound:active,
+  .song:active,
+  .strip:active {
+    transform: none;
+  }
+}

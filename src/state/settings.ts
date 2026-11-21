@@ -3,8 +3,8 @@ import { persist } from 'zustand/middleware';
 import { BRAND } from '@/config/brand';
 import type { SkillMode } from '@/config/modes';
 
-/** The two rooms of the app: playing records, and making beats. */
-export type Workspace = 'decks' | 'studio';
+/** The three rooms of the app: playing records, making beats, and playing the piano. */
+export type Workspace = 'decks' | 'studio' | 'piano';
 
 interface SettingsState {
   mode: SkillMode;

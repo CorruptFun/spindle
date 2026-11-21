@@ -1,0 +1,29 @@
+/*
+ * The lane the notes fall down. A recessed window, like the waveform lanes at
+ * the decks, open at the bottom where it meets the keys. The blocks take the
+ * colour of the hand that plays them; the canvas reads those colours from here.
+ */
+.well {
+  --roll-right: var(--hand-right);
+  --roll-left: var(--hand-left);
+  --roll-line: var(--hairline);
+  /* A block's corner, and how far it stands in from the edges of its key. Unitless pixels, for the canvas. */
+  --roll-radius: 6;
+  --roll-inset: 2;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-bottom: 0;
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+  background: var(--well);
+}
+
+.canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}

@@ -9,6 +9,8 @@ interface Tip {
   text: string;
   /** About a control that Play mode does not show. */
   beyondPlay?: boolean;
+  /** About something only Play mode has. */
+  onlyPlay?: boolean;
   /**
    * 'only': for a desk-sized screen, where the room is laid out differently and a
    * keyboard is to hand. 'never': describes the hand-held layout, so left out there.
@@ -121,6 +123,42 @@ const LEVELS = (
   </>
 );
 const INSTALL = <path d="M12 4v10M8 10l4 4 4-4M5 19h14" {...stroke} />;
+/** Three white keys and the two black keys between them. */
+const PIANO = (
+  <>
+    <rect x="3.5" y="5" width="17" height="14" rx="2" {...stroke} />
+    <path d="M9.2 13.5V19M14.8 13.5V19" {...stroke} strokeWidth={1.5} />
+    <path d="M7.8 5h2.8v7.5H7.8zM13.4 5h2.8v7.5h-2.8z" fill="currentColor" />
+  </>
+);
+/** One key lit among its neighbours. */
+const LIT = (
+  <>
+    <rect x="3.5" y="5" width="5" height="14" rx="1" {...stroke} strokeWidth={1.5} />
+    <rect x="9.5" y="5" width="5" height="14" rx="1" fill="currentColor" />
+    <rect x="15.5" y="5" width="5" height="14" rx="1" {...stroke} strokeWidth={1.5} />
+  </>
+);
+const STAR = (
+  <path
+    fill="currentColor"
+    d="M12 3.7 14.6 9.1 20.5 9.9 16.2 14 17.3 19.8 12 17 6.7 19.8 7.8 14 3.5 9.9 9.4 9.1Z"
+  />
+);
+/** An open hand. */
+const HAND = (
+  <>
+    <path d="M8.5 11V6M11.5 10V4.5M14.5 10V5M17.5 11.5V7.5M6.5 14.5 4.5 12" {...stroke} />
+    <path d="M7.5 12.5h10v3a5 5 0 0 1-10 0Z" fill="currentColor" />
+  </>
+);
+/** A plug: two pins, a body, and its lead. */
+const PLUG = (
+  <>
+    <path d="M9.5 4.5V8M14.5 4.5V8M12 16v4" {...stroke} />
+    <path d="M7.5 9h9v2.5a4.5 4.5 0 0 1-9 0Z" fill="currentColor" />
+  </>
+);
 
 const EVERYWHERE: readonly Tip[] = [
   { mark: LEVELS, text: 'Play, Mix and Pro show more controls as you learn.' },
@@ -211,11 +249,54 @@ const TIPS: Readonly<Record<Workspace, readonly Tip[]>> = {
     },
     { mark: LOOP, text: 'The shapes at the top change the drum kit.' },
   ],
+  piano: [
+    { mark: PIANO, text: 'Tap the keys to play. Slide a finger along them to run up and down.' },
+    {
+      mark: STAR,
+      text: 'Tap a picture to learn its song. Tap it again to go back to just playing.',
+      onlyPlay: true,
+    },
+    {
+      mark: STAR,
+      text: 'Lessons opens the list: first steps, songs, scales and chords, easiest first.',
+      beyondPlay: true,
+    },
+    { mark: LIT, text: 'The key that lights up is the next one to play. It waits for you.' },
+    { mark: PLAY, text: 'Press play to hear the song first and watch which keys go down.' },
+    {
+      mark: HAND,
+      text: 'Blue keys are for the right hand and orange for the left. The number on a lit key is the finger to use: 1 is the thumb.',
+      beyondPlay: true,
+    },
+    {
+      mark: DOT,
+      text: 'Hold lets notes ring on. Names shows or hides the letters. Minus and plus move the keyboard down and up.',
+      beyondPlay: true,
+    },
+    {
+      mark: PLUG,
+      text: 'MIDI listens for a real keyboard plugged into this device, in browsers that can. Your browser asks you first. iPhone and iPad cannot do this.',
+      beyondPlay: true,
+    },
+    {
+      mark: KEY,
+      text: 'Keys: A S D F G H J K play the white keys up from C, and W E T Y U the black keys. Space plays the lesson.',
+      desk: 'only',
+    },
+    {
+      mark: KEY,
+      text: 'Z and X move the keyboard down and up.',
+      beyondPlay: true,
+      desk: 'only',
+    },
+    { mark: LOOP, text: 'The shapes at the top change the sound.' },
+  ],
 };
 
 const HEADINGS: Readonly<Record<Workspace, string>> = {
   decks: 'How to play',
   studio: 'How to make a beat',
+  piano: 'How to play the piano',
 };
 
 interface HelpSheetProps {
@@ -231,7 +312,10 @@ interface HelpSheetProps {
 export function HelpSheet({ workspace, simple, open, onClose }: HelpSheetProps) {
   const desk = useIsDesktop();
   const tips = [...TIPS[workspace], ...EVERYWHERE].filter(
-    (tip) => !(simple && tip.beyondPlay) && tip.desk !== (desk ? 'never' : 'only'),
+    (tip) =>
+      !(simple && tip.beyondPlay) &&
+      !(!simple && tip.onlyPlay) &&
+      tip.desk !== (desk ? 'never' : 'only'),
   );
   return (
     <Sheet open={open} onClose={onClose} heading={HEADINGS[workspace]}>

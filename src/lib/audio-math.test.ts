@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clamp, dbToGain, faderToGain, gainToDb, lerp } from './audio-math';
+import { clamp, dbToGain, faderToGain, gainToDb, lerp, midiToFrequency } from './audio-math';
 
 describe('clamp / lerp', () => {
   it('keeps values inside the range', () => {
@@ -48,5 +48,20 @@ describe('faderToGain', () => {
     }
     expect(faderToGain(2)).toBe(1);
     expect(faderToGain(-1)).toBe(0);
+  });
+});
+
+describe('midiToFrequency', () => {
+  it('tunes the A above middle C to 440 Hz', () => {
+    expect(midiToFrequency(69)).toBe(440);
+  });
+
+  it('doubles the pitch every twelve keys', () => {
+    expect(midiToFrequency(81)).toBeCloseTo(880, 9);
+    expect(midiToFrequency(57)).toBeCloseTo(220, 9);
+  });
+
+  it('puts middle C where a tuner does', () => {
+    expect(midiToFrequency(60)).toBeCloseTo(261.626, 3);
   });
 });

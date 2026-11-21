@@ -101,3 +101,17 @@
     max-width: 1680px;
   }
 }
+
+/*
+ * A phone has no room for the app's mark beside three rooms and three skill
+ * levels: the switches are what is needed there, so the mark gives way.
+ */
+@media (max-width: 440px) {
+  .header {
+    padding-inline: var(--space-2);
+  }
+
+  .logo {
+    display: none;
+  }
+}

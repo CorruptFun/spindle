@@ -62,3 +62,20 @@
     white-space: nowrap;
   }
 }
+
+/*
+ * A phone has three rooms, three skill levels and the way to the guide to fit
+ * on one line, so the options sit closer together there, and closer still on
+ * the narrowest phones.
+ */
+@media (max-width: 440px) {
+  .option {
+    padding: 0 calc(var(--space-2) + 2px);
+  }
+}
+
+@media (max-width: 359px) {
+  .option {
+    padding: 0 calc(var(--space-1) + 2px);
+  }
+}

@@ -2,8 +2,9 @@
 
 A turntable DJ app for every age. It installs from the browser, works offline, and has three
 skill levels on one audio engine: **Play** for small kids, **Mix** for learners, **Pro** for
-the full booth. It has two rooms: the **Decks**, for playing and mixing records, and the
-**Studio**, for making beats on drum pads.
+the full booth. It has three rooms: the **Decks**, for playing and mixing records, the
+**Studio**, for making beats on drum pads, and the **Piano**, a keyboard with lessons that light
+up the keys to play.
 
 **Try it: <https://corruptfun.github.io/spindle/>** On a phone or tablet, open the link and
 choose _Add to Home Screen_ (iPhone, iPad) or _Install app_ (Android, desktop) to keep it as an
@@ -68,9 +69,13 @@ The app runs entirely on your device.
 - **It talks to one address only:** the site it is served from, to download the app itself.
   A content security policy tells the browser to block everything else, and a lint rule fails
   the build if network code is added.
-- **It stores two things, on your device only:** the room and skill level you last chose, and
-  the beat you made in the Studio.
-- **It asks for no permissions:** no microphone, camera, location or notifications.
+- **It stores three things, on your device only:** the room and skill level you last chose,
+  the beat you made in the Studio, and in the Piano room your settings and the stars you have
+  earned.
+- **It asks for nothing unless you ask it to.** No microphone, camera, location or
+  notifications. The one exception is the MIDI switch in the Piano room: pressing it makes the
+  browser ask whether the app may listen to a MIDI keyboard plugged into the device. The notes
+  you play are used to make sound on the device and go nowhere else.
 
 The site is hosted on GitHub Pages, so GitHub, like any web host, sees the internet address of
 a device when it downloads the app.

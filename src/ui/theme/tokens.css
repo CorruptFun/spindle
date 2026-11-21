@@ -30,6 +30,11 @@
   --family-hat: var(--deck-c);
   --family-perc: var(--deck-d);
 
+  /* In the Piano room the colours mark the two hands: what the right hand plays, and
+     what the left hand plays. */
+  --hand-right: var(--deck-a);
+  --hand-left: var(--deck-b);
+
   /* Recording, and only recording: the red lamp every recorder has. No family or
      deck colour may stand in for it, and it is never used for anything else. */
   --record: #f2463c;
@@ -39,6 +44,14 @@
   --vinyl-groove: rgb(255 255 255 / 6%);
   --vinyl-sheen: rgb(255 255 255 / 9%);
   --metal: #c9c8cf;
+  /* Piano keys: ivory with a darker front edge, and black keys with a lighter one. */
+  --key-white: var(--ink);
+  --key-white-side: #b3b0a6;
+  --key-white-down: #d9d6cc;
+  --key-black: var(--vinyl);
+  --key-black-edge: var(--hairline);
+  /* What is printed on the ivory. */
+  --key-print: var(--hairline);
   --scrim: rgb(0 0 0 / 45%);
 
   /* Type */
@@ -68,8 +81,13 @@
   --dur-fast: 90ms;
   --dur: 180ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-  /* One slow breath for work with no measurable progress (loading). Never faster. */
+  /* One slow breath for work with no measurable progress (loading), and for a thing
+     that is waiting its turn. Never faster. */
   --dur-pulse: 1.4s;
+  /* A ripple of light along a row of things: how long each one glows, and how long
+     the ripple takes to reach the next. */
+  --dur-glow: 420ms;
+  --dur-ripple-step: 26ms;
 
   /* Smallest thing a finger should have to hit; Play mode uses the larger one. */
   --touch-min: 48px;

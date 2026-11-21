@@ -1,0 +1,237 @@
+/*
+ * The Piano room's controls. Every part is a sibling of one in the Studio's
+ * transport: the same play button, the same round caps under printed names,
+ * the same recessed window for a readout.
+ */
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: center;
+  gap: var(--space-3) var(--space-5);
+}
+
+.buttons {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.caps {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+/* A labelled control: hardware label above, control below. */
+.control {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.label {
+  color: var(--ink-dim);
+  font-size: var(--text-xs);
+  font-weight: 650;
+  letter-spacing: var(--label-tracking);
+  text-transform: uppercase;
+}
+
+/* Hear the lesson: the Studio's play button. Playing, it is a light cap. */
+.play {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: calc(var(--touch-min) + var(--space-3));
+  height: calc(var(--touch-min) + var(--space-3));
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: 50%;
+  background: var(--panel-raised);
+  color: var(--ink);
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out),
+    opacity var(--dur) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+/* Without printed names (Play mode) the buttons are Play mode's size, and sit level. */
+.bar[data-labels='false'] {
+  align-items: center;
+}
+
+.bar[data-labels='false'] .buttons {
+  align-items: center;
+}
+
+.bar[data-labels='false'] .play {
+  width: var(--touch-play);
+  height: var(--touch-play);
+}
+
+.bar[data-labels='false'] .tool {
+  width: calc(var(--touch-min) + var(--space-2));
+  height: calc(var(--touch-min) + var(--space-2));
+}
+
+.play svg {
+  width: 44%;
+  height: 44%;
+  fill: currentColor;
+}
+
+.play[aria-pressed='true'] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--chassis);
+}
+
+/* The smaller round caps. */
+.tool {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--touch-min);
+  height: var(--touch-min);
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: 50%;
+  background: var(--panel-raised);
+  color: var(--ink);
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out),
+    opacity var(--dur) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.play:active,
+.tool:active {
+  transform: scale(0.94);
+}
+
+/* A switch that is on: lit like the pressed play button. */
+.tool[aria-pressed='true'] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--chassis);
+}
+
+/* Nothing to hear or start again, or the keyboard is at its end: the cap is still there, faded, and does nothing. */
+.play[aria-disabled='true'],
+.tool[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.play[aria-disabled='true']:active,
+.tool[aria-disabled='true']:active {
+  transform: none;
+}
+
+.mark {
+  width: 44%;
+  height: 44%;
+}
+
+/* The letters switch shows what it switches. */
+.letters {
+  font-size: var(--text-xs);
+  font-weight: 800;
+  line-height: 1;
+}
+
+/* How many keyboards are plugged in: a small count on the corner of the cap. */
+.badge {
+  position: absolute;
+  top: calc(-1 * var(--space-1));
+  right: calc(-1 * var(--space-1));
+  display: grid;
+  place-items: center;
+  min-width: calc(var(--space-4) + 2px);
+  height: calc(var(--space-4) + 2px);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--ink);
+  border-radius: calc(var(--space-4) / 2 + 1px);
+  background: var(--chassis);
+  color: var(--ink);
+  font-size: var(--text-xs);
+  font-weight: 800;
+  line-height: 1;
+}
+
+.octave {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Where the keyboard starts: a recessed window, like the tempo's. */
+.readout {
+  display: grid;
+  place-items: center;
+  min-width: calc(var(--space-7) + var(--space-1));
+  min-height: var(--touch-min);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--well);
+  font-size: var(--text-m);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The stars for the lesson just played, in a window of their own. */
+.score {
+  --star-size: var(--space-5);
+  display: grid;
+  place-items: center;
+  min-height: var(--touch-min);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--well);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .play:active,
+  .tool:active {
+    transform: none;
+  }
+}
+
+/* A phone: closer together, and without the printed labels. */
+@media (max-width: 480px) {
+  .bar {
+    gap: var(--space-2) var(--space-3);
+  }
+
+  .buttons,
+  .caps,
+  .octave {
+    gap: var(--space-2);
+  }
+
+  .label {
+    display: none;
+  }
+
+  .readout {
+    min-width: var(--space-7);
+  }
+}
+
+/* A phone held sideways, or any very short window: nothing printed above the caps. */
+@media (max-height: 480px) {
+  .label {
+    display: none;
+  }
+}

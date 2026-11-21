@@ -8,5 +8,6 @@
 export * from './AudioEngine';
 export * from './core';
 export * from './deck';
+export * from './keys';
 export * from './mixer';
 export * from './sync';

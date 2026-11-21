@@ -19,8 +19,9 @@ first.
 2. **Colour means something.** Each deck owns one colour, and that colour marks everything
    belonging to it: the record label, the ring, its side of the crossfader, later its waveform.
    In the Studio, where there are no decks, the same four colours mark the four families of
-   drum sound: low drums, snares and claps, hi-hats, percussion. Everything else is neutral.
-   There is no decorative colour.
+   drum sound: low drums, snares and claps, hi-hats, percussion. In the Piano room two of them
+   mark the hands: blue is what the right hand plays, orange the left. Everything else is
+   neutral. There is no decorative colour.
 3. **One of everything.** One typeface. One spacing grid. One radius scale. One set of motion
    timings. A new value needs a reason and goes in the tokens file.
 4. **Same parts at every size.** Play mode is not a different app. It is the same record, the
@@ -47,11 +48,13 @@ colour, size or duration.
 | Chassis   | `--chassis` `--panel` `--panel-raised` `--well` `--hairline` | Warm near-black neutrals. `--well` is for recessed slots.          |
 | Ink       | `--ink` `--ink-dim` `--ink-faint`                            | Warm white. `--ink-faint` is for marks and ticks, never body text. |
 | Decks     | `--deck-a` `--deck-b` `--deck-c` `--deck-d`                  | Blue, orange, pink, lime. Always paired with the deck's letter.    |
+| Hands     | `--hand-right` `--hand-left`                                 | Blue and orange. Lit keys and falling notes, nothing else.         |
 | Materials | `--vinyl` `--vinyl-groove` `--vinyl-sheen` `--metal`         | Only for drawing physical objects.                                 |
+| Keys      | `--key-white` `--key-white-side` `--key-black` and the rest  | Ivory and black, each with its front edge. Piano keys only.        |
 | Type      | `--font`, `--text-xs` … `--text-xl`, `--label-tracking`      | Figtree, self-hosted. Numbers are tabular.                         |
 | Space     | `--space-1` … `--space-7`                                    | 4 px grid.                                                         |
 | Radius    | `--radius-cap` `--radius-control` `--radius-panel`           | 6 / 12 / 20.                                                       |
-| Motion    | `--dur-fast` `--dur` `--ease-out`                            | 90 ms for touch feedback, 180 ms for state changes.                |
+| Motion    | `--dur-fast` `--dur` `--ease-out` `--dur-pulse` `--dur-glow` | 90 ms for touch, 180 ms for state. One slow breath for waiting.    |
 | Touch     | `--touch-min` `--touch-play`                                 | 48 px everywhere, 72 px in Play mode.                              |
 
 Selected and active states use `--ink` on `--chassis` (a light cap on a dark body), or the
@@ -81,6 +84,7 @@ A control is not finished until it:
 - Shape and colour before text: "the blue record", not "Deck A".
 - One gesture per object. A record spins. A fader slides. A pad is hit.
 - No menus, no small close buttons, no long-press, no double-tap.
+- What to do next is shown, not said: the key to play is lit and waits.
 - Grown-up settings sit behind a gate and never appear by accident.
 
 ## What we do not do

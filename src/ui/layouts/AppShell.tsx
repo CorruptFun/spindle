@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { BRAND } from '@/config/brand';
 import { MODES } from '@/config/modes';
 import { useBooth } from '@/state/booth';
+import { usePiano } from '@/state/piano';
 import { useSettings } from '@/state/settings';
 import { useStudio } from '@/state/studio';
 import styles from './AppShell.module.css';
@@ -9,6 +10,7 @@ import { Booth } from './Booth';
 import { HelpSheet } from './HelpSheet';
 import { ModeSwitcher } from './ModeSwitcher';
 import { Notice } from './Notice';
+import { Piano } from './Piano';
 import { Studio } from './Studio';
 import { UpdateToast } from './UpdateToast';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
@@ -25,14 +27,17 @@ export function AppShell() {
   const wake = useBooth((state) => state.wake);
   const fitToMode = useBooth((state) => state.fitToMode);
   const stopStudio = useStudio((state) => state.stop);
+  const stopPiano = usePiano((state) => state.stop);
   const [helpOpen, setHelpOpen] = useState(false);
 
-  // Only the room on screen makes sound: leaving the decks stops the records, and
-  // leaving the Studio stops the loop. Nothing plays without a control to stop it.
+  // Only the room on screen makes sound: leaving the decks stops the records, leaving
+  // the Studio stops the loop, and leaving the Piano silences the keys. Nothing plays
+  // without a control to stop it.
   useEffect(() => {
-    if (workspace === 'studio') fitToMode(0, true);
-    else stopStudio();
-  }, [workspace, engine, fitToMode, stopStudio]);
+    if (workspace !== 'decks') fitToMode(0, true);
+    if (workspace !== 'studio') stopStudio();
+    if (workspace !== 'piano') stopPiano();
+  }, [workspace, engine, fitToMode, stopStudio, stopPiano]);
 
   // A file let go of anywhere but on a deck would otherwise make the browser open it in
   // place of the app, taking the music with it. Decks handle their own drops.
@@ -82,7 +87,13 @@ export function AppShell() {
       </header>
 
       <main className={styles.main}>
-        {workspace === 'studio' ? <Studio mode={mode} /> : <Booth mode={mode} />}
+        {workspace === 'studio' ? (
+          <Studio mode={mode} />
+        ) : workspace === 'piano' ? (
+          <Piano mode={mode} />
+        ) : (
+          <Booth mode={mode} />
+        )}
       </main>
 
       <HelpSheet

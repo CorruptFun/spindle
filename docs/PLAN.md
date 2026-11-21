@@ -202,6 +202,44 @@ of recording, and the recording stays on the device.
 Save the song as an audio file. Save and open projects as files. Send a beat from the Studio
 to a deck.
 
+## Piano track
+
+The third room is a keyboard to play and to learn on. It shares the engine, the design
+language and the three skill modes with the other two.
+
+### P1 · Keys and lessons — built, waiting on ears
+
+- A keyboard of one, two or three octaves, as many as the screen has room for: fingers (several
+  at once, and a slide along the keys), a computer keyboard, or a MIDI keyboard plugged into
+  the device.
+- Four sounds, all made from oscillators as a key goes down, so there is nothing to load:
+  piano, electric piano, organ and bells. A sustain switch, and a MIDI keyboard's pedal.
+- Lessons that light the key to play next and wait for it, with the tune falling towards the
+  keys above them. The app can play any lesson first, pressing the keys on screen in time.
+- What there is to learn, easiest first: finding the notes, five fingers, the left hand, both
+  hands, the black keys; twelve songs old enough to belong to everybody; four scales; three
+  chords. Blue is the right hand and orange the left, and where a hand stays over five keys the
+  finger to use is shown.
+- Play mode is one octave of big keys and eight songs as picture tiles: tap a picture, follow
+  the lights, and it starts again by itself at the end. Mix and Pro keep score in stars, kept
+  on the device.
+
+**Done when** a child who cannot read can play a song they know by following the lights, and
+an adult can work through the first steps without being told how.
+
+Pitch and level are measured. Whether the four sounds are pleasant is for ears, and nothing
+here has been tried on an iPhone, an iPad or with a real MIDI keyboard.
+
+### P2 · Playing in time
+
+Follow a lesson at its tempo with a count-in, and be told how close each note was. Slow a
+lesson down. Loop the bar that keeps going wrong.
+
+### P3 · Reading
+
+The notes on a stave next to the keys. Both hands in the songs. Lessons that teach a chord
+under a tune.
+
 ### Where the rooms meet
 
 Only the room on screen makes sound today. Once tempo sync exists (M3), the pads can come into
@@ -218,8 +256,9 @@ owns, which includes anything bought from the iTunes Store. The detail and the s
 
 ## Decisions needed from the owner
 
-The next piece of work is a choice between the two rooms: **M2** (waveforms and tempo at the
-decks) or **S2** (instruments in the Studio).
+The next piece of work is a choice between the rooms: **M2** (waveforms and tempo at the
+decks), **S2** (instruments in the Studio, which can now use the Piano's keyboard and sounds)
+or **P2** (playing in time).
 
 | #   | Decision                                                                                                                                                                    | Needed by | Default if nobody decides                 |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ----------------------------------------- |

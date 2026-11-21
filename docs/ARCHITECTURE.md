@@ -47,6 +47,7 @@ src/
     mixer/        Faders, crossfader, EQ, filter, cue bus, master.
     fx/           Effect units and their registry.
     sampler/      The eight drum pads: one-shot sounds, played now or at an exact time.
+    keys/         The keyboard instrument: notes built from oscillators as keys go down.
     sequencer/    Keeps the beat and plays drum loops on the pads.
     sync/         Tempo maths, beat grids, sync, quantize, key lock.
     recorder/     Capture the master bus to a file.
@@ -54,13 +55,14 @@ src/
   analysis/     Web Workers: waveform peaks, BPM, beat grid, key.
   synth/        Sounds made by code: drums, basses, keys and the DSP under them. No audio files.
   studio/       Making music: drum kits, ready-made loops, loop edits, saving a beat. Plain data.
+  piano/        Notes, where the keys sit, lessons and tunes, the rules for following one. Plain data.
   sources/      Where music comes from. One folder per source, one contract.
     crate/        Starter songs, synthesised in code. Full decks.
     local/        Files the listener owns. Full decks.
     apple-music/  Listen-only jukebox.
     spotify/      Listen-only jukebox.
   library/      The collection on the device: IndexedDB + origin-private files.
-  controllers/  MIDI and keyboard input, mapping files.
+  controllers/  MIDI input: reading a keyboard's messages, listening to the devices.
   state/        Stores that bridge the engine to React.
   pwa/          Service worker registration, install, wake lock, media session.
   ui/
@@ -70,8 +72,9 @@ src/
     mixer/        Channel strips, crossfader, FX panel, pads.
     browser/      Library and jukebox browsing.
     studio/       Drum pads, loop tiles, step buttons, transport, kit picker.
+    piano/        The keys, the falling notes, lesson tiles and list, the room's controls.
     lessons/      Guided lessons and the grown-ups corner.
-    layouts/      The three skill-mode layouts and the app shell.
+    layouts/      The rooms (Booth, Studio, Piano) and the app shell.
 services/
   apple-music-token/   Tiny server-side function that signs Apple Music developer tokens.
 public/         Icons.
@@ -86,9 +89,10 @@ which milestone fills it in.
 
 `eslint.config.js` turns the import rules into errors:
 
-1. `lib`, `engine`, `analysis`, `sources`, `library` and `controllers` cannot import React, a
-   state library, or anything from `ui`, `app` or `state`.
-2. `lib` and `engine` cannot import from `sources`, `library`, `controllers` or `analysis`.
+1. `lib`, `synth`, `engine`, `studio`, `piano`, `analysis`, `sources`, `library` and
+   `controllers` cannot import React, a state library, or anything from `ui`, `app` or `state`.
+2. `lib` and `engine` cannot import from `sources`, `library`, `controllers`, `analysis`,
+   `studio`, `piano` or `synth`.
 
 A unit test (`src/sources/registry.test.ts`) fails if a streaming source is ever given a
 capability that would mix, alter, analyse or record its audio.
@@ -117,6 +121,7 @@ flowchart LR
   eq -. "pre-fader" .-> cue["Cue bus"] --> phones["Headphones"]
   fader --> xf["Crossfader"] --> beatfx["Beat FX"] --> master["Master bus"]
   pads["Sampler pads"] --> master
+  keys["Keyboard instrument"] --> master
   master --> limiter["Limiter + safe-volume cap"] --> out["Speakers"]
   master --> rec["Recorder"]
 ```
@@ -141,12 +146,12 @@ in `state/` hold only what changes at human speed.
 
 ## Storage
 
-| What                                  | Where                             |
-| ------------------------------------- | --------------------------------- |
-| Imported audio, cached waveform peaks | Origin-private file system (OPFS) |
-| Track records, cues, grids, crates    | IndexedDB                         |
-| Preferences, and the Studio beat      | localStorage (through `state/`)   |
-| App code and bundled crate            | Service worker cache              |
+| What                                      | Where                             |
+| ----------------------------------------- | --------------------------------- |
+| Imported audio, cached waveform peaks     | Origin-private file system (OPFS) |
+| Track records, cues, grids, crates        | IndexedDB                         |
+| Preferences, the Studio beat, Piano stars | localStorage (through `state/`)   |
+| App code and bundled crate                | Service worker cache              |
 
 Nothing leaves the device. The app asks the browser for persistent storage once the listener
 has imported something worth keeping.
@@ -157,7 +162,7 @@ has imported something worth keeping.
 | --------------------------- | :------------------------------: | :----------: | :--------------------------: |
 | Core decks, mixer, effects  |               yes                |     yes      |             yes              |
 | Install as an app           |               yes                |     yes      |   yes (Add to Home Screen)   |
-| MIDI controllers            |               yes                |      no      |              no              |
+| MIDI keyboards, controllers |               yes                |      no      |              no              |
 | Second audio output for cue |               yes                |  to verify   |              no              |
 
 Every browser on iPhone and iPad uses the same engine as Safari, so that column is the limit
@@ -176,13 +181,28 @@ for those devices regardless of which browser is installed.
 - **Ears and hands:** every milestone has a "done when" in [PLAN.md](PLAN.md) that is checked
   by a person on a real device.
 
+## The Piano room, in three layers
+
+`piano/` is plain data and pure functions: a tune is written as text (`C4 C4 G4 G4 | A4 A4
+G4:2`), parsed into steps, and followed by a small state machine that lights the keys of one
+step and waits for them. `engine/keys` makes the sound: each note is a few oscillators with
+their own loudness curves, described as data in `patches.ts`, so there is nothing to load and
+a key answers at once; a note can also be placed at an exact time, which is how the app plays
+a tune. `ui/piano` draws it: the keys find the finger from where it is (so a slide along the
+keys works), and the falling notes are a canvas drawn from the same key positions.
+
+A key pressed on screen, on the computer keyboard or on a MIDI keyboard all arrive at the same
+place, `keyDown` in `state/piano.ts`, so a lesson cannot tell them apart.
+
 ## Decisions made so far
 
-| Decision                                         | Why                                                                                                 |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
-| Web app (PWA), no native wrapper                 | One codebase for every device, installs without a store, works offline.                             |
-| Engine is framework-free TypeScript              | Testable without a browser UI, drivable from MIDI, survives a UI rewrite.                           |
-| React for the screen, canvas for anything moving | Familiar to contributors; the hot path bypasses it anyway.                                          |
-| Capabilities instead of per-service branches     | Streaming limits are structural; hiding controls beats breaking them.                               |
-| Streaming is listen-only                         | The audio is encrypted and both services' terms forbid mixing it. See [STREAMING.md](STREAMING.md). |
-| Service worker updates on request only           | An automatic reload could stop the music mid-mix.                                                   |
+| Decision                                         | Why                                                                                                  |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| Web app (PWA), no native wrapper                 | One codebase for every device, installs without a store, works offline.                              |
+| Engine is framework-free TypeScript              | Testable without a browser UI, drivable from MIDI, survives a UI rewrite.                            |
+| React for the screen, canvas for anything moving | Familiar to contributors; the hot path bypasses it anyway.                                           |
+| Capabilities instead of per-service branches     | Streaming limits are structural; hiding controls beats breaking them.                                |
+| Streaming is listen-only                         | The audio is encrypted and both services' terms forbid mixing it. See [STREAMING.md](STREAMING.md).  |
+| Service worker updates on request only           | An automatic reload could stop the music mid-mix.                                                    |
+| The keyboard is oscillators, not recordings      | Nothing to download or license, no wait before the first note, and four sounds for the price of one. |
+| MIDI only when its switch is pressed             | Opening the app never brings up a permission question. It is remembered once granted.                |

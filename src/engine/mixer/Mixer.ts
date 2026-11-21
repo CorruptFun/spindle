@@ -23,6 +23,7 @@ interface Channel {
 export class Mixer implements MixerControl {
   readonly output: GainNode;
   readonly padsInput: GainNode;
+  readonly keysInput: GainNode;
 
   private readonly context: BaseAudioContext;
   private readonly channels = new Map<DeckId, Channel>();
@@ -31,6 +32,7 @@ export class Mixer implements MixerControl {
   private readonly limiter: DynamicsCompressorNode;
   private readonly masterMeter: Meter;
   private readonly padsMeter: Meter;
+  private readonly keysMeter: Meter;
 
   private crossfaderPosition = 0.5;
   private crossfaderCurve: CrossfaderCurve = 'blend';
@@ -67,6 +69,15 @@ export class Mixer implements MixerControl {
     this.padsInput.channelInterpretation = 'speakers';
     this.padsInput.connect(this.sum);
     this.padsMeter = this.createMeter(this.padsInput);
+
+    // The keyboard joins the sum the same way, on a channel of its own.
+    this.keysInput = context.createGain();
+    this.keysInput.gain.value = channelFaderGain(1);
+    this.keysInput.channelCount = 2;
+    this.keysInput.channelCountMode = 'explicit';
+    this.keysInput.channelInterpretation = 'speakers';
+    this.keysInput.connect(this.sum);
+    this.keysMeter = this.createMeter(this.keysInput);
 
     for (const deck of decks) {
       if (this.channels.has(deck)) continue;
@@ -115,6 +126,11 @@ export class Mixer implements MixerControl {
     this.glide(this.padsInput.gain, channelFaderGain(clamp(position, 0, 1)));
   }
 
+  setKeysLevel(position: number): void {
+    if (!Number.isFinite(position)) return;
+    this.glide(this.keysInput.gain, channelFaderGain(clamp(position, 0, 1)));
+  }
+
   setMasterVolume(position: number): void {
     this.glide(this.masterVolume.gain, channelFaderGain(clamp(position, 0, 1)));
   }
@@ -125,6 +141,10 @@ export class Mixer implements MixerControl {
 
   padsLevel(): number {
     return this.read(this.padsMeter);
+  }
+
+  keysLevel(): number {
+    return this.read(this.keysMeter);
   }
 
   masterLevel(): number {
@@ -140,6 +160,8 @@ export class Mixer implements MixerControl {
     }
     this.padsInput.disconnect();
     this.padsMeter.analyser.disconnect();
+    this.keysInput.disconnect();
+    this.keysMeter.analyser.disconnect();
     this.sum.disconnect();
     this.masterVolume.disconnect();
     this.limiter.disconnect();

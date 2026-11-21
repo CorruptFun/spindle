@@ -1,6 +1,8 @@
 import { DECK_IDS, type DeckId } from './core/types';
 import { Deck, loadDeckWorklet } from './deck/Deck';
 import type { DeckControl } from './deck/types';
+import { KeysSynth } from './keys/KeysSynth';
+import type { KeysControl } from './keys/types';
 import { Mixer } from './mixer/Mixer';
 import type { MixerControl } from './mixer/types';
 import { PadBank } from './sampler/PadBank';
@@ -9,8 +11,9 @@ import { Sequencer } from './sequencer/Sequencer';
 import type { SequencerControl } from './sequencer/types';
 
 /**
- * The whole instrument: four decks and a bank of drum pads plugged into a
- * mixer, plugged into the speakers, with a sequencer to play the pads in time.
+ * The whole instrument: four decks, a bank of drum pads and a keyboard plugged
+ * into a mixer, plugged into the speakers, with a sequencer to play the pads in
+ * time.
  */
 export interface AudioEngine {
   readonly context: AudioContext;
@@ -18,6 +21,8 @@ export interface AudioEngine {
   deck(id: DeckId): DeckControl;
   readonly pads: PadBankControl;
   readonly sequencer: SequencerControl;
+  /** The keyboard instrument: notes played by hand, or placed in time. */
+  readonly keys: KeysControl;
   /**
    * Browsers keep audio silent until the person touches the page. Call this
    * from a touch, click or key press; calling it again is harmless.
@@ -57,6 +62,9 @@ export async function createAudioEngine(
   // The metronome goes through the drums' channel, so it is metered and limited with them.
   const sequencer = new Sequencer(context, pads, mixer.padsInput);
 
+  const keys = new KeysSynth(context);
+  keys.output.connect(mixer.keysInput);
+
   mixer.output.connect(context.destination);
 
   return {
@@ -64,6 +72,7 @@ export async function createAudioEngine(
     mixer,
     pads,
     sequencer,
+    keys,
     deck(id) {
       const deck = decks.get(id);
       if (!deck) throw new Error(`No deck ${id} in this engine`);
@@ -85,6 +94,7 @@ export async function createAudioEngine(
     async dispose() {
       sequencer.dispose();
       pads.dispose();
+      keys.dispose();
       for (const deck of decks.values()) deck.dispose();
       mixer.dispose();
       await context.close();

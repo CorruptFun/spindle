@@ -7,6 +7,8 @@ export interface MixerControl {
   input(deck: DeckId): AudioNode;
   /** Where the drum pads plug in. They join the mix after the crossfader, so it never fades them. */
   readonly padsInput: AudioNode;
+  /** Where the keyboard instrument plugs in. Like the pads, it joins after the crossfader. */
+  readonly keysInput: AudioNode;
   /** The finished mix, after the limiter. The engine connects this to the speakers. */
   readonly output: AudioNode;
 
@@ -17,6 +19,8 @@ export interface MixerControl {
   setCrossfaderCurve(curve: CrossfaderCurve): void;
   /** Level of the drum pads as a whole: 0 = silent, 1 = full. */
   setPadsLevel(position: number): void;
+  /** Level of the keyboard instrument as a whole: 0 = silent, 1 = full. */
+  setKeysLevel(position: number): void;
   /** Master volume travel: 0 = silent, 1 = full. */
   setMasterVolume(position: number): void;
 
@@ -27,6 +31,8 @@ export interface MixerControl {
   channelLevel(deck: DeckId): number;
   /** Peak level of the drum pads after their level control. */
   padsLevel(): number;
+  /** Peak level of the keyboard instrument after its level control. */
+  keysLevel(): number;
   /** Peak level of the finished mix, after the limiter. */
   masterLevel(): number;
 

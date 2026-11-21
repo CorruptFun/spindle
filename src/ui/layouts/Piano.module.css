@@ -1,0 +1,114 @@
+/*
+ * The Piano room fills the space it is given. The shelf and the controls take
+ * what they need; the stage gets everything that is left and shares it between
+ * the falling notes and the keys, so nothing needs scrolling. The keys are at
+ * the bottom, nearest the hands, with nothing below them to touch by mistake.
+ */
+.piano {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+}
+
+/* What to play with: the sounds, and the songs or the key that opens the lessons. */
+.shelf {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.bar {
+  flex: none;
+}
+
+/* The falling notes stand on the keys: one block, with no gap between the two. */
+.stage {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 0;
+}
+
+.lane {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/*
+ * The keys. With a lesson they take a share of the stage and the notes take
+ * the rest. Never shorter than a finger needs, never longer than a key should be.
+ */
+.keys {
+  flex: none;
+  height: clamp(calc(var(--touch-min) * 2.5), 44%, calc(var(--touch-min) * 7));
+}
+
+/* With no lesson there is nothing above the keys, so they may be longer. */
+.piano[data-lesson='false'] .keys {
+  height: min(100%, calc(var(--touch-min) * 9));
+}
+
+.unavailable {
+  padding: var(--space-6);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+}
+
+.unavailable h2 {
+  font-size: var(--text-l);
+}
+
+.unavailable p {
+  margin-top: var(--space-2);
+  color: var(--ink-dim);
+}
+
+/* With room to spare, the sounds sit beside the songs, all in one row. */
+@media (min-width: 700px) {
+  .shelf {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: stretch;
+    gap: var(--space-3);
+  }
+}
+
+@media (min-width: 900px) {
+  .piano {
+    gap: var(--space-4);
+    padding: var(--space-4);
+  }
+
+  .shelf {
+    gap: var(--space-4);
+  }
+}
+
+/* A phone held sideways has very little height: the keys need it more than the falling notes do. */
+@media (max-height: 480px) {
+  .lane {
+    display: none;
+  }
+
+  .piano .keys {
+    height: 100%;
+  }
+}
+
+/*
+ * Play mode is one octave of big keys. On a wide screen the keys stop growing
+ * at a size a small hand can still span, and sit in the middle of the room.
+ */
+.piano[data-mode='play'] .stage {
+  align-self: center;
+  width: 100%;
+  max-width: calc(var(--touch-play) * 14);
+}

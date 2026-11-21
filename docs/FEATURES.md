@@ -68,8 +68,9 @@ the same abilities are reachable at three skill levels. This is the checklist th
 | Guided lessons             |  –   |  ●  |  –  |    M5     |                                                        |
 | Record the mix             |  –   |  ●  |  ●  |    M6     | Never includes streamed audio                          |
 | Keyboard shortcuts         |  ●   |  ●  |  ●  |  M2 / S1  | Play, rewind, crossfader; pads, record, layers, undo   |
+| MIDI keyboard (Piano room) |  –   |  ●  |  ●  |    P1     | Asked for when switched on. Not on iPhone or iPad      |
 | Desk-sized layouts         |  ◐   |  ●  |  ●  |  M2 / S1  | From 1280 by 720: close-up waveforms, a full beat grid |
-| MIDI controllers           |  –   |  –  |  ●  |    M6     | Not available in iPhone/iPad browsers                  |
+| MIDI DJ controllers        |  –   |  –  |  ●  |    M6     | Not available in iPhone/iPad browsers                  |
 
 ## Studio
 
@@ -95,6 +96,27 @@ the same abilities are reachable at three skill levels. This is the checklist th
 | Record voice or instrument                     |  –   |  ●  |  ●  |  S4   | Needs the microphone, asked for when used           |
 | Your own sounds on the pads                    |  –   |  ●  |  ●  |  S4   |                                                     |
 | Save as an audio file, save projects           |  ●   |  ●  |  ●  |  S5   |                                                     |
+
+## Piano
+
+| Capability                                   | Play | Mix | Pro | Stage | Notes                                            |
+| -------------------------------------------- | :--: | :-: | :-: | :---: | ------------------------------------------------ |
+| A keyboard to play, several keys at once     |  ●   |  ●  |  ●  |  P1   | Slide a finger along the keys to run up and down |
+| One, two or three octaves                    |  ◐   |  ●  |  ●  |  P1   | Play: one. Mix: up to two. Pro: up to three      |
+| Four sounds made in code                     |  ●   |  ●  |  ●  |  P1   | Piano, electric piano, organ, bells              |
+| Lit keys that wait for you                   |  ●   |  ●  |  ●  |  P1   | Blue for the right hand, orange for the left     |
+| The tune falling towards the keys            |  ●   |  ●  |  ●  |  P1   | Not on a phone held sideways                     |
+| Hear the lesson first                        |  ●   |  ●  |  ●  |  P1   | The keys go down on screen in time               |
+| Eight children's songs as picture tiles      |  ●   |  –  |  –  |  P1   | A finished song starts again by itself           |
+| Every lesson: steps, songs, scales, chords   |  –   |  ●  |  ●  |  P1   | 27 in all; a narrow screen leaves out the widest |
+| Finger numbers                               |  –   |  ●  |  ●  |  P1   | Where a hand stays over five keys                |
+| A glimpse of the next key                    |  –   |  ●  |  ●  |  P1   |                                                  |
+| Stars for a finished lesson, kept on device  |  –   |  ●  |  ●  |  P1   |                                                  |
+| Sustain, letters on the keys, octave up/down |  –   |  ●  |  ●  |  P1   |                                                  |
+| Computer keyboard                            |  ●   |  ●  |  ●  |  P1   | Two rows of letters laid out like piano keys     |
+| MIDI keyboard, with its sustain pedal        |  –   |  ●  |  ●  |  P1   | Desktop and Android browsers                     |
+| Play in time, slower, a bar on repeat        |  –   |  ●  |  ●  |  P2   |                                                  |
+| Notes on a stave, both hands in songs        |  –   |  ●  |  ●  |  P3   |                                                  |
 
 ## Not planned
 

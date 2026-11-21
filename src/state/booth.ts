@@ -98,6 +98,8 @@ interface BoothState {
   openPicker: (deck: DeckId) => void;
   closePicker: () => void;
   dismissNotice: () => void;
+  /** Tell the person something in plain words that is not about a deck. */
+  notify: (notice: string) => void;
   /** Put a known track on a deck. */
   pickTrack: (deck: DeckId, track: TrackMeta) => Promise<void>;
   /** Choose files from this device, add them to My music, and put the first on the deck. */
@@ -283,6 +285,10 @@ export const useBooth = create<BoothState>()((set, get) => {
 
     dismissNotice() {
       set({ notice: null, noticeDeck: null });
+    },
+
+    notify(notice) {
+      set({ notice, noticeDeck: null });
     },
 
     async pickTrack(deck, track) {

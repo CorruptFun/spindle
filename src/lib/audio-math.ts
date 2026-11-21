@@ -27,3 +27,15 @@ export function faderToGain(position: number): number {
   const p = clamp(position, 0, 1);
   return p * p;
 }
+
+/** The note number of the A above middle C, and the pitch orchestras tune it to. */
+const CONCERT_A = 69;
+const CONCERT_A_HZ = 440;
+
+/**
+ * A note number (60 = middle C, one per piano key) to its pitch in hertz, in
+ * equal temperament: every key is the same step, a twelfth of an octave.
+ */
+export function midiToFrequency(midi: number): number {
+  return CONCERT_A_HZ * 2 ** ((midi - CONCERT_A) / 12);
+}
