@@ -42,6 +42,20 @@
   pointer-events: none;
 }
 
+/*
+ * What the record turns in. The record is drawn in a square, and a square that
+ * turns swings its corners out past its own edges: on a deck at the side of the
+ * screen they reached past the screen's edge four times a turn, and the page
+ * grew a scrollbar and shook. This box does not turn, and cuts those corners off.
+ */
+.turntable {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  /* Where the browser has it: cut off without becoming something that can scroll. */
+  overflow: clip;
+}
+
 /* Everything that turns with the record. */
 .disc {
   position: absolute;

@@ -202,23 +202,25 @@ export function Platter({ deck, control, playing }: PlatterProps) {
       onPointerCancel={onPointerCancel}
       onLostPointerCapture={onPointerCancel}
     >
-      <div className={styles.disc} ref={discRef}>
-        <svg viewBox="0 0 200 200" aria-hidden="true">
-          <circle className={styles.rim} cx="100" cy="100" r="99" />
-          <circle className={styles.strobe} cx="100" cy="100" r="95.5" />
-          <circle className={styles.vinyl} cx="100" cy="100" r="91.5" />
-          {GROOVES.map((radius) => (
-            <circle key={radius} className={styles.groove} cx="100" cy="100" r={radius} />
-          ))}
-          <line className={styles.marker} x1="100" y1="12" x2="100" y2="62" />
-          <circle className={styles.label} cx="100" cy="100" r="33" />
-          <circle className={styles.labelRing} cx="100" cy="100" r="27" />
-          <text className={styles.letter} x="100" y="119">
-            {deck}
-          </text>
-          <circle className={styles.labelShade} cx="100" cy="100" r="33" />
-          <circle className={styles.spindle} cx="100" cy="100" r="3.2" />
-        </svg>
+      <div className={styles.turntable}>
+        <div className={styles.disc} ref={discRef}>
+          <svg viewBox="0 0 200 200" aria-hidden="true">
+            <circle className={styles.rim} cx="100" cy="100" r="99" />
+            <circle className={styles.strobe} cx="100" cy="100" r="95.5" />
+            <circle className={styles.vinyl} cx="100" cy="100" r="91.5" />
+            {GROOVES.map((radius) => (
+              <circle key={radius} className={styles.groove} cx="100" cy="100" r={radius} />
+            ))}
+            <line className={styles.marker} x1="100" y1="12" x2="100" y2="62" />
+            <circle className={styles.label} cx="100" cy="100" r="33" />
+            <circle className={styles.labelRing} cx="100" cy="100" r="27" />
+            <text className={styles.letter} x="100" y="119">
+              {deck}
+            </text>
+            <circle className={styles.labelShade} cx="100" cy="100" r="33" />
+            <circle className={styles.spindle} cx="100" cy="100" r="3.2" />
+          </svg>
+        </div>
       </div>
       <div className={styles.sheen} />
     </div>
