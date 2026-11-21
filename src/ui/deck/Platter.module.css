@@ -51,9 +51,8 @@
 .turntable {
   position: absolute;
   inset: 0;
+  /* `hidden`, not `clip`: older tablets do not know `clip`, and the build keeps only one of the two. */
   overflow: hidden;
-  /* Where the browser has it: cut off without becoming something that can scroll. */
-  overflow: clip;
 }
 
 /* Everything that turns with the record. */
