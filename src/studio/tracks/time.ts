@@ -5,6 +5,7 @@ import {
   type AudioClip,
   type Clip,
   type DrumClip,
+  type NoteClip,
   type Take,
   type Tracks,
 } from './types';
@@ -19,6 +20,10 @@ export function isAudioClip(clip: Clip): clip is AudioClip {
 
 export function isDrumClip(clip: Clip): clip is DrumClip {
   return 'slot' in clip;
+}
+
+export function isNoteClip(clip: Clip): clip is NoteClip {
+  return 'notes' in clip;
 }
 
 /** How long a clip lasts, in beats, at a tempo. */

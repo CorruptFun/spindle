@@ -20,6 +20,9 @@ export function ToolRow({ size, onOpen, onZoom }: ToolRowProps) {
   const splitSelected = useTracks((state) => state.splitSelected);
   const duplicateSelected = useTracks((state) => state.duplicateSelected);
   const deleteSelected = useTracks((state) => state.deleteSelected);
+  const rollOpen = useTracks((state) => state.openClipId !== null);
+  const openNotes = useTracks((state) => state.openNotes);
+  const closeNotes = useTracks((state) => state.closeNotes);
   const words = size !== 'phone';
 
   return (
@@ -50,6 +53,14 @@ export function ToolRow({ size, onOpen, onZoom }: ToolRowProps) {
         />
       </div>
       <div className={styles.group} role="group" aria-label="Chosen clip">
+        <Cap
+          icon="notes"
+          label="Notes"
+          word={words ? 'Notes' : undefined}
+          pressed={rollOpen}
+          enabled={rollOpen || !still}
+          onPress={() => (rollOpen ? closeNotes() : openNotes())}
+        />
         <Cap icon="split" label="Split at the playhead" enabled={chosen} onPress={splitSelected} />
         <Cap icon="duplicate" label="Duplicate" enabled={chosen} onPress={duplicateSelected} />
         <Cap icon="bin" label="Delete" enabled={chosen} onPress={deleteSelected} />
@@ -84,21 +95,44 @@ const SNAPS: readonly { value: SnapUnit; name: string }[] = [
 export function SnapPicker() {
   const snap = useTracks((state) => state.snap);
   const setSnap = useTracks((state) => state.setSnap);
+  return <Pick label="Snap" options={SNAPS} value={snap} onChange={setSnap} />;
+}
+
+interface PickProps<T extends string> {
+  label: string;
+  options: readonly { readonly value: T; readonly name: string }[];
+  value: T;
+  onChange: (value: T) => void;
+  /** Room for a name rather than a word. */
+  wide?: boolean;
+  enabled?: boolean;
+}
+
+/** One of a list, in a window with its label printed over it. */
+export function Pick<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+  wide = false,
+  enabled = true,
+}: PickProps<T>) {
   return (
-    <label className={styles.snap}>
-      <span className={styles.label}>Snap</span>
+    <label className={styles.snap} data-wide={wide}>
+      <span className={styles.label}>{label}</span>
       <select
         className={styles.select}
-        value={snap}
+        value={value}
+        disabled={!enabled}
         onChange={(event) => {
-          setSnap(event.currentTarget.value as SnapUnit);
+          onChange(event.currentTarget.value as T);
           // Give the keyboard back, so that Space plays instead of opening the list again.
           event.currentTarget.blur();
         }}
       >
-        {SNAPS.map(({ value, name }) => (
-          <option key={value} value={value}>
-            {name}
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.name}
           </option>
         ))}
       </select>

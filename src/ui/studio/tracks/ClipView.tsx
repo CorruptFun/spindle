@@ -4,9 +4,17 @@ import { STEPS_PER_BAR } from '@/engine/sequencer/types';
 import { useStudio } from '@/state/studio';
 import { useTracks } from '@/state/tracks';
 import type { ClipEdit } from '@/state/tracks-types';
-import { clipBeats, clipEnd, isAudioClip, secPerBeat } from '@/studio/tracks/time';
-import type { AudioClip, Clip, DrumClip } from '@/studio/tracks/types';
-import { drawHits, drawWave, type DrawArea } from './clip-draw';
+import { heardNotes } from '@/studio/tracks/notes';
+import {
+  clipBeats,
+  clipEnd,
+  isAudioClip,
+  isDrumClip,
+  isNoteClip,
+  secPerBeat,
+} from '@/studio/tracks/time';
+import type { AudioClip, Clip, DrumClip, NoteClip } from '@/studio/tracks/types';
+import { drawHits, drawNotes, drawWave, type DrawArea } from './clip-draw';
 import {
   CLIP_HEIGHT,
   LANE_INSET,
@@ -49,6 +57,8 @@ interface ClipViewProps {
   /** The recording it plays is not in the song any more. */
   lost: boolean;
   onChoose: (clipId: string) => void;
+  /** A double click on it. */
+  onOpen: (clipId: string) => void;
 }
 
 /** One clip: a button with the picture of what it plays, and a handle on each edge and fade. */
@@ -66,6 +76,7 @@ export const ClipView = memo(function ClipView({
   audible,
   lost,
   onChoose,
+  onOpen,
 }: ClipViewProps) {
   const left = clip.start * pxPerBeat;
   const beats = clipBeats(clip, bpm);
@@ -97,6 +108,7 @@ export const ClipView = memo(function ClipView({
         aria-pressed={selected}
         aria-label={`${name}, on ${trackName}, ${spokenPosition(clip.start)}, ${spokenLength(beats)}`}
         onClick={() => onChoose(clip.id)}
+        onDoubleClick={() => onOpen(clip.id)}
       >
         <span className={styles.title} style={{ height: TITLE_HEIGHT }}>
           {/* The name stays in sight while the start of a long clip is scrolled away. */}
@@ -110,6 +122,8 @@ export const ClipView = memo(function ClipView({
               pxPerSec={pxPerBeat / secPerBeat(bpm)}
               lost={lost}
             />
+          ) : isNoteClip(clip) ? (
+            <NotesPicture clip={clip} view={view} pxPerBeat={pxPerBeat} />
           ) : (
             <HitsPicture clip={clip} view={view} pxPerBeat={pxPerBeat} />
           ))}
@@ -163,6 +177,20 @@ function HitsPicture({
   const loop = useStudio((state) => state.project.slots[clip.slot]);
   return usePicture(view, (ctx, area) => {
     if (loop) drawHits(ctx, area, loopMix(loop), clip.offset, pxPerBeat);
+  });
+}
+
+function NotesPicture({
+  clip,
+  view,
+  pxPerBeat,
+}: {
+  clip: NoteClip;
+  view: PxWindow;
+  pxPerBeat: number;
+}) {
+  return usePicture(view, (ctx, area) => {
+    drawNotes(ctx, area, heardNotes(clip), clip.offset, pxPerBeat);
   });
 }
 
@@ -273,7 +301,7 @@ function Handles({ clip, bpm, pxPerBeat, width, selected }: HandlesProps) {
     </span>
   );
 
-  const nudge = () => nudgeBeats(useTracks.getState().snap, !audio, bpm);
+  const nudge = () => nudgeBeats(useTracks.getState().snap, isDrumClip(clip), bpm);
   const end = clipEnd(clip, bpm);
 
   return (

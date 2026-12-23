@@ -8,7 +8,7 @@
  * which is most of what makes a string sound struck.
  */
 import { clamp } from '@/lib/audio-math';
-import type { KeysVoiceId } from './types';
+import type { InstrumentId } from './types';
 
 /** A second oscillator bending the pitch of the first, very fast: bell and tine colours. */
 export interface PatchFm {
@@ -46,7 +46,7 @@ export interface PatchLayer {
 }
 
 export interface KeysPatch {
-  readonly id: KeysVoiceId;
+  readonly id: InstrumentId;
   readonly layers: readonly PatchLayer[];
   /**
    * The whole sound's level. Set by measuring: one key at an ordinary touch
@@ -65,6 +65,8 @@ export interface KeysPatch {
    * multiplied by 2 to the power of minus this; below, low notes ring longer.
    */
   readonly decayTracking: number;
+  /** How far low and high notes are set apart between the speakers. 1 if left out; a bass stays in the middle. */
+  readonly spread?: number;
 }
 
 /** Harmonic levels falling away as 1 / n^power: a smaller power is a brighter wave. */
@@ -226,11 +228,166 @@ const BELLS: KeysPatch = {
   ],
 };
 
-export const KEYS_PATCHES: Readonly<Record<KeysVoiceId, KeysPatch>> = {
+const BASS: KeysPatch = {
+  id: 'bass',
+  gain: 0.62,
+  damped: true,
+  releaseSec: 0.09,
+  minHoldSec: 0.06,
+  decayTracking: 0.3,
+  spread: 0,
+  layers: [
+    // A plucked string: nearly all fundamental, with enough above it to be heard on a phone.
+    {
+      harmonics: [1, 0.5, 0.26, 0.14, 0.08, 0.05],
+      ratio: 1,
+      cents: 0,
+      level: 0.68,
+      attackSec: 0.005,
+      decaySec: 1.1,
+      sustain: 0,
+      touch: 1.1,
+    },
+    // The finger leaving the string.
+    {
+      harmonics: [0, 0.4, 0.6, 0.7, 0.6, 0.5, 0.35, 0.25, 0.2, 0.12],
+      ratio: 1,
+      cents: 0,
+      level: 0.3,
+      attackSec: 0.002,
+      decaySec: 0.06,
+      sustain: 0,
+      touch: 1.9,
+    },
+  ],
+};
+
+const SYNTH_BASS: KeysPatch = {
+  id: 'synth-bass',
+  gain: 0.5,
+  damped: true,
+  releaseSec: 0.06,
+  minHoldSec: 0.05,
+  decayTracking: 0,
+  spread: 0,
+  layers: [
+    {
+      harmonics: rolloff(10, 1.5),
+      ratio: 1,
+      cents: 0,
+      level: 0.55,
+      attackSec: 0.004,
+      decaySec: 0.3,
+      sustain: 0.75,
+      touch: 1,
+    },
+    // The bite at the front, where a filter would be closing.
+    {
+      harmonics: rolloff(24, 0.85),
+      ratio: 1,
+      cents: 5,
+      level: 0.3,
+      attackSec: 0.003,
+      decaySec: 0.11,
+      sustain: 0.1,
+      touch: 1.7,
+    },
+    {
+      harmonics: null,
+      ratio: 0.5,
+      cents: 0,
+      level: 0.3,
+      attackSec: 0.006,
+      decaySec: 0.3,
+      sustain: 0.8,
+      touch: 0.8,
+    },
+  ],
+};
+
+const LEAD: KeysPatch = {
+  id: 'lead',
+  gain: 0.42,
+  damped: true,
+  releaseSec: 0.12,
+  minHoldSec: 0.06,
+  decayTracking: 0,
+  spread: 0.4,
+  layers: [
+    // Two bright waves a little apart, which is what makes one voice sound wide.
+    {
+      harmonics: rolloff(22, 1.1),
+      ratio: 1,
+      cents: -6,
+      level: 0.42,
+      attackSec: 0.008,
+      decaySec: 0.4,
+      sustain: 0.8,
+      touch: 1,
+    },
+    {
+      harmonics: rolloff(22, 1.1),
+      ratio: 1,
+      cents: 6,
+      level: 0.42,
+      attackSec: 0.008,
+      decaySec: 0.4,
+      sustain: 0.8,
+      touch: 1,
+    },
+  ],
+};
+
+const PAD: KeysPatch = {
+  id: 'pad',
+  gain: 0.42,
+  damped: true,
+  releaseSec: 0.9,
+  minHoldSec: 0.3,
+  decayTracking: 0,
+  layers: [
+    {
+      harmonics: rolloff(9, 1.7),
+      ratio: 1,
+      cents: -7,
+      level: 0.4,
+      attackSec: 0.35,
+      decaySec: 1.5,
+      sustain: 0.85,
+      touch: 0.8,
+    },
+    {
+      harmonics: rolloff(9, 1.7),
+      ratio: 1,
+      cents: 7,
+      level: 0.4,
+      attackSec: 0.45,
+      decaySec: 1.5,
+      sustain: 0.85,
+      touch: 0.8,
+    },
+    {
+      harmonics: null,
+      ratio: 2,
+      cents: 3,
+      level: 0.12,
+      attackSec: 0.8,
+      decaySec: 2,
+      sustain: 0.7,
+      touch: 1.2,
+    },
+  ],
+};
+
+export const KEYS_PATCHES: Readonly<Record<InstrumentId, KeysPatch>> = {
   piano: PIANO,
   electric: ELECTRIC,
   organ: ORGAN,
   bells: BELLS,
+  bass: BASS,
+  'synth-bass': SYNTH_BASS,
+  lead: LEAD,
+  pad: PAD,
 };
 
 const MIDDLE_C = 60;

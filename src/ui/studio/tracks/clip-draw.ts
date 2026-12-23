@@ -5,6 +5,7 @@
  * canvas for the screen.
  */
 import type { DetailPeaks } from '@/analysis/peaks';
+import type { Note } from '@/studio/tracks/types';
 import { STEPS_PER_BEAT, patternSteps, type DrumPattern } from '@/engine/sequencer/types';
 
 export interface DrawArea {
@@ -66,6 +67,35 @@ export function drawWave(
     const half = Math.max(line / 2, level * middle);
     ctx.fillRect(x, middle - half, line, half * 2);
   }
+}
+
+/** Notes as they lie in the piano roll, spread over the height by the lowest and the highest. */
+export function drawNotes(
+  ctx: CanvasRenderingContext2D,
+  area: DrawArea,
+  notes: readonly Note[],
+  offsetBeats: number,
+  pxPerBeat: number,
+): void {
+  if (notes.length === 0) return;
+  const { from, width, height, color } = area;
+  const pitches = notes.map((note) => note.midi);
+  const low = Math.min(...pitches);
+  const high = Math.max(...pitches);
+  // Never fewer rows than an octave, so that two notes a step apart look a step apart.
+  const rows = Math.max(12, high - low + 1);
+  const rowPx = height / rows;
+  const bottom = low - (rows - (high - low + 1)) / 2;
+  ctx.fillStyle = color;
+  for (const note of notes) {
+    const x = (note.start - offsetBeats) * pxPerBeat - from;
+    const long = Math.max(2, note.length * pxPerBeat - 1);
+    if (x > width || x + long < 0) continue;
+    const tall = Math.max(2, rowPx - 1);
+    ctx.globalAlpha = 0.45 + 0.55 * note.velocity;
+    ctx.fillRect(x, height - (note.midi - bottom + 1) * rowPx, long, tall);
+  }
+  ctx.globalAlpha = 1;
 }
 
 /** Below this a hit is drawn softer, as on the loops' own pictures. */

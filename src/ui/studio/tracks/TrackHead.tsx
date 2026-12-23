@@ -44,12 +44,12 @@ export const TrackHead = memo(function TrackHead({ track, row, small, onOpen }: 
           <span className={styles.swatch} aria-hidden="true" />
           <span className={styles.words}>{name}</span>
         </button>
-        {!small && track.kind === 'audio' && <ArmKey id={id} name={name} />}
+        {!small && track.kind !== 'drums' && <ArmKey id={id} name={name} />}
       </div>
 
       <div className={styles.strip}>
         <TrackKeys track={track} />
-        {small && track.kind === 'audio' && <ArmKey id={id} name={name} />}
+        {small && track.kind !== 'drums' && <ArmKey id={id} name={name} />}
         {!small && (
           <>
             <VolumeSlider track={track} />
@@ -135,6 +135,7 @@ export function TrackMeter({
   const read = useCallback(() => {
     const { armedTrackId, readTrackLevel, readInputLevel } = useTracks.getState();
     const level = readTrackLevel(id);
+    // An armed instrument has no microphone, and that reads as nothing.
     return armedTrackId === id ? Math.max(level, readInputLevel()) : level;
   }, [id]);
   return <LevelMeter read={read} label={`${name} level`} orientation={orientation} />;

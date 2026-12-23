@@ -5,7 +5,7 @@
  */
 import { clamp } from '@/lib/audio-math';
 import type { ClipEdit } from '@/state/tracks-types';
-import { clipEnd, isAudioClip, maxBeat, secPerBeat } from '@/studio/tracks/time';
+import { clipEnd, isAudioClip, isDrumClip, maxBeat, secPerBeat } from '@/studio/tracks/time';
 import {
   BEATS_PER_BAR,
   MIN_AUDIO_CLIP_SEC,
@@ -72,10 +72,9 @@ export function editForDrag(
   trackId: string,
   { bpm, snap, free }: EditSettings,
 ): ClipEdit {
-  const drums = !isAudioClip(clip);
-  const grid = snapBeats(snap, drums, free);
+  const grid = snapBeats(snap, isDrumClip(clip), free);
   const end = clipEnd(clip, bpm);
-  const least = drums ? MIN_DRUM_CLIP_BEATS : MIN_AUDIO_CLIP_SEC / secPerBeat(bpm);
+  const least = isAudioClip(clip) ? MIN_AUDIO_CLIP_SEC / secPerBeat(bpm) : MIN_DRUM_CLIP_BEATS;
 
   switch (part) {
     case 'body':

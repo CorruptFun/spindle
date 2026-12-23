@@ -3,8 +3,9 @@ import type { CSSProperties, DragEvent, Ref } from 'react';
 import { useStudio } from '@/state/studio';
 import { useTracks } from '@/state/tracks';
 import { audibleTracks } from '@/studio/tracks/score';
-import { clipEnd, isAudioClip, songEnd } from '@/studio/tracks/time';
-import { MAX_AUDIO_TRACKS, type Clip, type Tracks } from '@/studio/tracks/types';
+import { findClip } from '@/studio/tracks/edit';
+import { clipEnd, isAudioClip, isDrumClip, isNoteClip, songEnd } from '@/studio/tracks/time';
+import { MAX_ADDED_TRACKS, type Clip, type Tracks } from '@/studio/tracks/types';
 import { LevelMeter } from '@/ui/components/LevelMeter';
 import { ClipView } from './ClipView';
 import {
@@ -45,6 +46,7 @@ interface TimelineProps {
   ref?: Ref<TimelineHandle>;
   size: ScreenSize;
   onOpenTrack: (trackId: string) => void;
+  onAddTrack: () => void;
 }
 
 interface Placed {
@@ -83,7 +85,7 @@ function inView(
 }
 
 /** The song, laid out: a ruler along the top, the tracks' heads down the side, and the clips between them. */
-export function Timeline({ ref, size, onOpenTrack }: TimelineProps) {
+export function Timeline({ ref, size, onOpenTrack, onAddTrack }: TimelineProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const lanes = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLDivElement>(null);
@@ -97,7 +99,6 @@ export function Timeline({ ref, size, onOpenTrack }: TimelineProps) {
   const selectedClipId = useTracks((state) => state.selectedClipId);
   const selectClip = useTracks((state) => state.selectClip);
   const selectTrack = useTracks((state) => state.selectTrack);
-  const addTrack = useTracks((state) => state.addTrack);
   const bpm = useStudio((state) => state.project.bpm);
   const moving = useMoving();
 
@@ -244,6 +245,19 @@ export function Timeline({ ref, size, onOpenTrack }: TimelineProps) {
     if (track) selectTrack(track.id);
   };
 
+  const openClip = useCallback((clipId: string) => {
+    const found = findClip(useTracks.getState().song.tracks, clipId);
+    if (found && isNoteClip(found.clip)) useTracks.getState().openNotes(clipId);
+  }, []);
+  /** A double click on an empty stretch of an instrument track makes a clip there. */
+  const onLanesDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!(event.target instanceof Element) || event.target.closest('[data-clip-id]')) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    const track = tracks[Math.floor((event.clientY - box.top) / ROW_HEIGHT)];
+    if (track?.kind !== 'notes') return;
+    useTracks.getState().newNoteClip(track.id, (event.clientX - box.left) / pxPerBeat);
+  };
+
   /* ---- Files dropped on it ---- */
 
   /** The row a file would land on, or 'new' for a track of its own. */
@@ -278,7 +292,7 @@ export function Timeline({ ref, size, onOpenTrack }: TimelineProps) {
   };
 
   const still = useTracks((state) => state.recording !== 'off');
-  const full = still || tracks.length > MAX_AUDIO_TRACKS;
+  const full = still || tracks.length > MAX_ADDED_TRACKS;
   const width = beats * pxPerBeat;
 
   return (
@@ -331,8 +345,9 @@ export function Timeline({ ref, size, onOpenTrack }: TimelineProps) {
               type="button"
               className={styles.addTrack}
               aria-disabled={full}
+              aria-haspopup="dialog"
               onClick={() => {
-                if (!full) addTrack();
+                if (!full) onAddTrack();
               }}
             >
               <span className={styles.addMark}>
@@ -348,6 +363,7 @@ export function Timeline({ ref, size, onOpenTrack }: TimelineProps) {
             style={{ width }}
             onPointerDown={onPointerDown}
             onClick={onLanesClick}
+            onDoubleClick={onLanesDoubleClick}
           >
             <TimeLines
               pxPerBeat={pxPerBeat}
@@ -384,7 +400,9 @@ export function Timeline({ ref, size, onOpenTrack }: TimelineProps) {
                 name={
                   isAudioClip(clip)
                     ? (takeNames.get(clip.takeId) ?? 'Recording')
-                    : loopName(clip.slot)
+                    : isDrumClip(clip)
+                      ? loopName(clip.slot)
+                      : (shownTracks[row]?.name ?? '')
                 }
                 trackName={shownTracks[row]?.name ?? ''}
                 row={row}
@@ -397,6 +415,7 @@ export function Timeline({ ref, size, onOpenTrack }: TimelineProps) {
                 audible={audible.has(shownTracks[row]?.id ?? '')}
                 lost={isAudioClip(clip) && !takeNames.has(clip.takeId)}
                 onChoose={chooseClip}
+                onOpen={openClip}
               />
             ))}
             <RecordingClip pxPerBeat={pxPerBeat} />

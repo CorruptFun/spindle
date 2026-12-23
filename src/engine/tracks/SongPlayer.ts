@@ -1,4 +1,7 @@
 import { clamp, faderToGain } from '@/lib/audio-math';
+import { KeysSynth } from '../keys/KeysSynth';
+import { KEYS_PATCHES } from '../keys/patches';
+import type { StruckNote } from '../keys/types';
 import { peakOf } from '../mixer/levels';
 import { PadBank } from '../sampler/PadBank';
 import type { PadSound } from '../sampler/types';
@@ -6,6 +9,7 @@ import { Click } from '../sequencer/click';
 import { firstAtOrAfter, Transport, type Run } from './transport';
 import type {
   AudioEvent,
+  NoteEvent,
   PlayOptions,
   SongCycle,
   SongPlayerControl,
@@ -49,7 +53,14 @@ interface Strip {
 /** What has been handed to the audio clock for one run through the song. */
 interface Progress {
   readonly voices: Map<string, Voice>;
-  /** Hits and clicks have been scheduled up to this place in the song. */
+  /** Notes started, and when each lets go, on the audio clock. */
+  readonly notes: Map<
+    string,
+    { readonly event: NoteEvent; readonly until: number; readonly struck: StruckNote }
+  >;
+  /** Its notes have been told to end where the cycle jumps away. */
+  ended: boolean;
+  /** Hits, notes and clicks have been scheduled up to this place in the song. */
   upTo: number;
 }
 
@@ -65,6 +76,13 @@ function keyOf(event: AudioEvent): string {
   ].join('|');
 }
 
+function noteKey({ stripId, midi, velocity, atSec, durationSec }: NoteEvent): string {
+  return [stripId, midi, velocity, atSec, durationSec].join('|');
+}
+
+/** Too little of a held note left to bring it in half way. */
+const LEAST_REST_SEC = 0.05;
+
 /**
  * Left and right levels for a place between the speakers. A balance: turning
  * to one side takes the other away and never makes anything louder.
@@ -79,6 +97,8 @@ const SILENCE: SongScore = {
   events: [],
   hits: [],
   drumStripId: '',
+  instruments: new Map(),
+  notes: [],
   secPerBeat: 0.5,
   beatsPerBar: 4,
   endSec: 0,
@@ -102,6 +122,8 @@ export class SongPlayer implements SongPlayerControl {
   private readonly click: Click;
   private readonly transport = new Transport();
   private readonly strips = new Map<string, Strip>();
+  /** One instrument for each instrument track, playing into its strip. */
+  private readonly synths = new Map<string, KeysSynth>();
   private readonly buffers = new Map<string, AudioBuffer>();
   private progress = new WeakMap<Run, Progress>();
   private score = SILENCE;
@@ -150,9 +172,11 @@ export class SongPlayer implements SongPlayerControl {
     if (score.drumStripId !== this.score.drumStripId) this.plugDrums(score.drumStripId);
     this.score = score;
     this.keys = score.events.map(keyOf);
+    this.tuneSynths();
     if (!this.playing) return;
     const now = this.context.currentTime;
     const wanted = new Set(this.keys);
+    const wantedNotes = new Set(score.notes.map(noteKey));
     for (const run of this.transport.runs) {
       const progress = this.progress.get(run);
       if (!progress) continue;
@@ -160,6 +184,11 @@ export class SongPlayer implements SongPlayerControl {
         if (wanted.has(key)) continue;
         this.cut(voice, now);
         progress.voices.delete(key);
+      }
+      for (const [key, { event, until, struck }] of progress.notes) {
+        if (until > now && wantedNotes.has(key)) continue;
+        if (until > now) this.synths.get(event.stripId)?.endNote(struck, now);
+        progress.notes.delete(key);
       }
     }
     this.fill(now, now + this.lookahead);
@@ -171,6 +200,8 @@ export class SongPlayer implements SongPlayerControl {
       const { input, fader, split, left, right, merge, analyser } = strip;
       for (const node of [input, fader, split, left, right, merge, analyser]) node.disconnect();
       this.strips.delete(id);
+      this.synths.get(id)?.dispose();
+      this.synths.delete(id);
     }
     const now = this.context.currentTime;
     for (const [id, { volume, pan, audible }] of settings) {
@@ -186,6 +217,7 @@ export class SongPlayer implements SongPlayerControl {
       }
     }
     this.plugDrums(this.score.drumStripId);
+    this.tuneSynths();
   }
 
   setBuffer(id: string, buffer: AudioBuffer | null): void {
@@ -208,6 +240,14 @@ export class SongPlayer implements SongPlayerControl {
     // would have caught it. Carrying on from here is simpler than unpicking either.
     const jumping = this.transport.runs.some((run) => run.endsAt !== Infinity);
     if (jumping || (cycle && from >= cycle.endSec)) this.play({ fromSec: from });
+  }
+
+  noteOn(stripId: string, midi: number, velocity?: number): void {
+    this.synths.get(stripId)?.noteOn(midi, velocity);
+  }
+
+  noteOff(stripId: string, midi: number): void {
+    this.synths.get(stripId)?.noteOff(midi);
   }
 
   setClick(on: boolean): void {
@@ -246,6 +286,7 @@ export class SongPlayer implements SongPlayerControl {
     this.transport.stop();
     this.progress = new WeakMap();
     this.pads.silence();
+    for (const synth of this.synths.values()) synth.silence();
     this.click.silence();
   }
 
@@ -294,7 +335,7 @@ export class SongPlayer implements SongPlayerControl {
     for (const run of this.transport.runs) {
       let progress = this.progress.get(run);
       if (!progress) {
-        progress = { voices: new Map(), upTo: run.from };
+        progress = { voices: new Map(), notes: new Map(), ended: false, upTo: run.from };
         this.progress.set(run, progress);
       }
       this.fillRun(run, progress, now, Math.min(horizon, run.endsAt));
@@ -318,6 +359,12 @@ export class SongPlayer implements SongPlayerControl {
     });
     if (run.endsAt !== Infinity) {
       for (const voice of progress.voices.values()) this.cut(voice, run.endsAt);
+      if (!progress.ended) {
+        progress.ended = true;
+        for (const { event, until, struck } of progress.notes.values()) {
+          if (until > run.endsAt) this.synths.get(event.stripId)?.endNote(struck, run.endsAt);
+        }
+      }
     }
 
     if (to <= from) return;
@@ -329,6 +376,8 @@ export class SongPlayer implements SongPlayerControl {
       this.pads.trigger(hit.pad, hit.velocity, clockAt(hit.atSec));
     }
 
+    this.fillNotes(run, progress, from, to);
+
     const lastBeat = to === Infinity ? -1 : Math.ceil((to - EPSILON) / secPerBeat) - 1;
     for (let beat = Math.ceil((from - EPSILON) / secPerBeat); beat <= lastBeat; beat += 1) {
       const place = beat * secPerBeat;
@@ -337,6 +386,55 @@ export class SongPlayer implements SongPlayerControl {
       }
     }
     progress.upTo = to;
+  }
+
+  private fillNotes(run: Run, progress: Progress, from: number, to: number): void {
+    const { notes } = this.score;
+    const start = (event: NoteEvent, place: number) => {
+      const synth = this.synths.get(event.stripId);
+      if (!synth) return;
+      const at = run.startsAt + (place - run.from);
+      const until = Math.min(at + event.atSec + event.durationSec - place, run.endsAt);
+      const struck = synth.noteOn(event.midi, event.velocity, at);
+      if (!struck) return;
+      synth.noteOff(event.midi, until);
+      progress.notes.set(noteKey(event), { event, until, struck });
+    };
+
+    // A held sound that began before the place played from comes in there. A struck one has
+    // been struck: hitting it again would be a note that is not in the song.
+    if (from <= run.audibleFrom && to > run.audibleFrom) {
+      for (const event of notes) {
+        if (event.atSec >= run.audibleFrom - EPSILON) break;
+        if (event.atSec + event.durationSec < run.audibleFrom + LEAST_REST_SEC) continue;
+        const voice = this.score.instruments.get(event.stripId);
+        if (voice && KEYS_PATCHES[voice].layers.some((layer) => layer.sustain > 0)) {
+          start(event, run.audibleFrom);
+        }
+      }
+    }
+
+    const audible = Math.max(from, run.audibleFrom) - EPSILON;
+    for (let i = firstAtOrAfter(notes, audible, (note) => note.atSec); i < notes.length; i += 1) {
+      const event = notes[i]!;
+      if (event.atSec >= to - EPSILON) break;
+      start(event, event.atSec);
+    }
+  }
+
+  /** Give every instrument track its instrument, with the sound it should have. */
+  private tuneSynths(): void {
+    for (const [stripId, voice] of this.score.instruments) {
+      const strip = this.strips.get(stripId);
+      if (!strip) continue;
+      let synth = this.synths.get(stripId);
+      if (!synth) {
+        synth = new KeysSynth(this.context);
+        synth.output.connect(strip.input);
+        this.synths.set(stripId, synth);
+      }
+      synth.setVoice(voice);
+    }
   }
 
   /** Start a recording `into` seconds after its beginning, at `when` on the audio clock. */

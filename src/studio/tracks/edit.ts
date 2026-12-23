@@ -7,11 +7,21 @@
  * underneath is trimmed, split or removed to make room.
  */
 import { clamp } from '@/lib/audio-math';
+import type { InstrumentId } from '@/engine/keys/types';
 import { newId } from './ids';
-import { clipBeats, clipEnd, isAudioClip, maxBeat, secPerBeat, songEnd } from './time';
+import {
+  clipBeats,
+  clipEnd,
+  isAudioClip,
+  isDrumClip,
+  isNoteClip,
+  maxBeat,
+  secPerBeat,
+  songEnd,
+} from './time';
 import {
   DEFAULT_VOLUME,
-  MAX_AUDIO_TRACKS,
+  MAX_ADDED_TRACKS,
   MIN_AUDIO_CLIP_SEC,
   MIN_DRUM_CLIP_BEATS,
   takeSeconds,
@@ -19,6 +29,8 @@ import {
   type AudioTrack,
   type Clip,
   type DrumClip,
+  type NoteClip,
+  type NoteTrack,
   type Take,
   type Track,
   type Tracks,
@@ -63,6 +75,9 @@ function cut(clip: Clip, from: number, to: number, bpm: number): Clip | null {
   const a = Math.max(from, clip.start);
   const b = Math.min(to, end);
   if (b - a < minBeats(clip, bpm) - EPSILON) return null;
+  if (isNoteClip(clip)) {
+    return { ...clip, start: a, length: b - a, offset: clip.offset + a - clip.start };
+  }
   if (!isAudioClip(clip)) {
     return { ...clip, start: a, length: b - a, offset: wrapOffset(clip.offset + a - clip.start) };
   }
@@ -116,7 +131,7 @@ function withEdgeMoved(track: Track, was: Clip, next: Clip, bpm: number): Track 
   );
 }
 
-function mapTrack(tracks: Tracks, id: string, change: (track: Track) => Track): Tracks {
+export function mapTrack(tracks: Tracks, id: string, change: (track: Track) => Track): Tracks {
   let changed = false;
   const next = tracks.map((track) => {
     if (track.id !== id) return track;
@@ -127,7 +142,7 @@ function mapTrack(tracks: Tracks, id: string, change: (track: Track) => Track): 
   return changed ? next : tracks;
 }
 
-function withClips(track: Track, clips: readonly Clip[]): Track {
+export function withClips(track: Track, clips: readonly Clip[]): Track {
   return { ...track, clips } as Track;
 }
 
@@ -143,7 +158,8 @@ export function findClip(
 }
 
 function fits(track: Track, clip: Clip): boolean {
-  return (track.kind === 'audio') === isAudioClip(clip);
+  if (track.kind === 'audio') return isAudioClip(clip);
+  return track.kind === 'notes' ? isNoteClip(clip) : isDrumClip(clip);
 }
 
 /** Put a clip on a track. Nothing happens if it is the wrong kind of track. */
@@ -183,7 +199,7 @@ export function moveClip(
   const target = wanted && fits(wanted, found.clip) ? wanted : found.track;
   const length = clipBeats(found.clip, context.bpm);
   const at = clamp(start, 0, Math.max(0, maxBeat(context.bpm) - length));
-  const placed = isAudioClip(found.clip) ? at : toStep(at);
+  const placed = isDrumClip(found.clip) ? toStep(at) : at;
   if (target === found.track && Math.abs(placed - found.clip.start) < EPSILON) return tracks;
   const lifted = target === found.track ? tracks : deleteClip(tracks, clipId);
   return placeClip(lifted, target.id, { ...found.clip, start: placed }, context);
@@ -200,6 +216,23 @@ export function trimClipStart(
   if (!found || !Number.isFinite(start)) return tracks;
   const { clip, track } = found;
   const last = clipEnd(clip, context.bpm) - minBeats(clip, context.bpm);
+  if (isNoteClip(clip)) {
+    const at = clamp(start, 0, last);
+    if (Math.abs(at - clip.start) < EPSILON) return tracks;
+    const offset = clip.offset + at - clip.start;
+    // Further back than its notes go: there is only silence there, so they all move along.
+    const next: NoteClip = {
+      ...clip,
+      start: at,
+      length: clip.length + clip.start - at,
+      offset: Math.max(0, offset),
+      notes:
+        offset < 0
+          ? clip.notes.map((note) => ({ ...note, start: note.start - offset }))
+          : clip.notes,
+    };
+    return mapTrack(tracks, track.id, (owner) => withEdgeMoved(owner, clip, next, context.bpm));
+  }
   if (!isAudioClip(clip)) {
     const at = clamp(toStep(start), 0, last);
     if (at === clip.start) return tracks;
@@ -238,7 +271,8 @@ export function trimClipEnd(
   const limit = maxBeat(context.bpm);
   const least = clip.start + minBeats(clip, context.bpm);
   if (!isAudioClip(clip)) {
-    const length = clamp(toStep(end), least, Math.max(least, limit)) - clip.start;
+    const to = isDrumClip(clip) ? toStep(end) : end;
+    const length = clamp(to, least, Math.max(least, limit)) - clip.start;
     if (length === clip.length) return tracks;
     const next = { ...clip, length };
     return mapTrack(tracks, track.id, (owner) => withEdgeMoved(owner, clip, next, context.bpm));
@@ -286,7 +320,7 @@ export function splitClip(
   const found = findClip(tracks, clipId);
   if (!found) return tracks;
   const { clip, track } = found;
-  const beat = isAudioClip(clip) ? at : toStep(at);
+  const beat = isDrumClip(clip) ? toStep(at) : at;
   const end = clipEnd(clip, context.bpm);
   if (beat <= clip.start || beat >= end) return tracks;
   const first = cut(clip, clip.start, beat, context.bpm);
@@ -333,8 +367,57 @@ export function addLoopClip(
   return placeClip(tracks, drums.id, { id, start, length, offset: 0, slot }, context);
 }
 
+const INSTRUMENT_NAMES: Readonly<Record<InstrumentId, string>> = {
+  piano: 'Piano',
+  electric: 'Electric piano',
+  organ: 'Organ',
+  bells: 'Bells',
+  bass: 'Bass',
+  'synth-bass': 'Synth bass',
+  lead: 'Lead',
+  pad: 'Pad',
+};
+
+export function instrumentName(voice: InstrumentId): string {
+  return INSTRUMENT_NAMES[voice];
+}
+
+function freeTrackName(tracks: Tracks, wanted: string): string {
+  const names = new Set(tracks.map((track) => track.name));
+  let name = wanted;
+  for (let number = 2; names.has(name); number += 1) name = `${wanted} ${number}`;
+  return name;
+}
+
+export function addNoteTrack(tracks: Tracks, voice: InstrumentId = 'piano', id = newId()): Tracks {
+  if (tracks.length - 1 >= MAX_ADDED_TRACKS) return tracks;
+  const track: NoteTrack = {
+    kind: 'notes',
+    id,
+    name: freeTrackName(tracks, instrumentName(voice)),
+    voice,
+    volume: DEFAULT_VOLUME,
+    pan: 0,
+    muted: false,
+    soloed: false,
+    clips: [],
+  };
+  return [...tracks, track];
+}
+
+/** Another sound for an instrument track. A name that only said which sound it had follows along. */
+export function setVoice(tracks: Tracks, id: string, voice: InstrumentId): Tracks {
+  return mapTrack(tracks, id, (track) => {
+    if (track.kind !== 'notes' || track.voice === voice) return track;
+    const plain = new RegExp(`^${instrumentName(track.voice)}( \\d+)?$`).test(track.name);
+    const others = tracks.filter((other) => other.id !== id);
+    const name = plain ? freeTrackName(others, instrumentName(voice)) : track.name;
+    return { ...track, voice, name };
+  });
+}
+
 export function addAudioTrack(tracks: Tracks, id = newId(), name?: string): Tracks {
-  if (tracks.length - 1 >= MAX_AUDIO_TRACKS) return tracks;
+  if (tracks.length - 1 >= MAX_ADDED_TRACKS) return tracks;
   const names = new Set(tracks.map((track) => track.name));
   let number = tracks.length;
   while (names.has(`Audio ${number}`)) number += 1;

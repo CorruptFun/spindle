@@ -1,3 +1,4 @@
+import type { InstrumentId } from '../keys/types';
 import type { PadSound } from '../sampler/types';
 
 /** A stretch of recorded audio, placed in the song. All times in seconds. */
@@ -19,12 +20,25 @@ export interface DrumHit {
   readonly atSec: number;
 }
 
+export interface NoteEvent {
+  /** The instrument track it plays on. */
+  readonly stripId: string;
+  readonly midi: number;
+  readonly velocity: number;
+  readonly atSec: number;
+  readonly durationSec: number;
+}
+
 /** A song worked out as things that happen at times: all a player needs to know. */
 export interface SongScore {
   readonly events: readonly AudioEvent[];
   /** In order of time. They play through `drumStripId`. */
   readonly hits: readonly DrumHit[];
   readonly drumStripId: string;
+  /** Every instrument track, with notes or without, and the sound it has. */
+  readonly instruments: ReadonlyMap<string, InstrumentId>;
+  /** In order of time. */
+  readonly notes: readonly NoteEvent[];
   readonly secPerBeat: number;
   readonly beatsPerBar: number;
   /** Where the last clip ends. */
@@ -63,6 +77,10 @@ export interface SongPlayerControl {
   setCycle(cycle: SongCycle | null): void;
   /** A click on every beat while playing. */
   setClick(on: boolean): void;
+
+  /** A key of an instrument track goes down under a finger: heard at once, playing or not. */
+  noteOn(stripId: string, midi: number, velocity?: number): void;
+  noteOff(stripId: string, midi: number): void;
 
   /** Returns the time on the audio context's clock at which `fromSec` sounds. */
   play(options: PlayOptions): number;

@@ -2,6 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { defaultProject } from '../project';
 import {
   addAudioTrack,
+  addNote,
+  addNoteClip,
+  addNoteTrack,
+  changeNotes,
+  inScale,
+  layNotes,
+  removeNotes,
+  setVoice,
+  tidyNotes,
+  type NoteClip,
   addLoopClip,
   audioSeconds,
   buildScore,
@@ -12,7 +22,7 @@ import {
   fadeClip,
   HISTORY_STEPS,
   historyUses,
-  MAX_AUDIO_TRACKS,
+  MAX_ADDED_TRACKS,
   moveClip,
   newSong,
   parseSong,
@@ -190,7 +200,7 @@ describe('tracks', () => {
   it('stops at fifteen audio tracks and keeps the drums first', () => {
     let tracks = newSong('t').tracks;
     for (let i = 0; i < 20; i += 1) tracks = addAudioTrack(tracks);
-    expect(tracks).toHaveLength(1 + MAX_AUDIO_TRACKS);
+    expect(tracks).toHaveLength(1 + MAX_ADDED_TRACKS);
     expect(new Set(tracks.map((t) => t.name)).size).toBe(tracks.length);
     expect(removeTrack(tracks, tracks[0]!.id)).toBe(tracks);
     expect(shiftTrack(tracks, tracks[1]!.id, -1)).toBe(tracks);
@@ -285,7 +295,7 @@ describe('songs on the device', () => {
 
   it('repairs what it can and refuses what it cannot', () => {
     const song = { ...newSong('Song'), takes: [TAKE], tracks: withVoice(clip('a', 0, 2)) };
-    for (const bad of [null, 1, 'x', [], {}, { ...song, version: 2 }, { ...song, id: 3 }]) {
+    for (const bad of [null, 1, 'x', [], {}, { ...song, version: 3 }, { ...song, id: 3 }]) {
       expect(parseSong(bad)).toBeNull();
     }
     const damaged = parseSong({
@@ -328,5 +338,145 @@ describe('undo', () => {
     const history = remember(EMPTY_HISTORY, withVoice(clip('a', 0, 1)));
     expect(historyUses(history, 'take')).toBe(true);
     expect(historyUses(history, 'other')).toBe(false);
+  });
+});
+
+describe('notes', () => {
+  const context = { bpm: 120, takes: [] };
+  const note = (midi: number, start: number, length = 1) => ({
+    midi,
+    start,
+    length,
+    velocity: 0.8,
+  });
+  /** A bass track with one clip, bars 2 and 3, holding notes at its beats 0, 3 and 6. */
+  const written = (): Tracks => {
+    let tracks = addNoteTrack([newSong('Song').tracks[0]!], 'bass', 'b');
+    tracks = addNoteClip(tracks, 'b', 4, 8, context, 'clip');
+    for (const [id, n] of Object.entries({
+      x: note(36, 0),
+      y: note(43, 3, 2),
+      z: note(48, 6, 9),
+    })) {
+      tracks = addNote(tracks, 'clip', n, id);
+    }
+    return tracks;
+  };
+  const clips = (tracks: Tracks) => tracks[1]!.clips as readonly NoteClip[];
+  const beat = { ...defaultProject(), bpm: 120 };
+  const heard = (tracks: Tracks) =>
+    buildScore(tracks, beat).notes.map((n) => [n.midi, n.atSec, n.durationSec]);
+
+  it('sound in their place, and never past the end of their clip', () => {
+    expect(heard(written())).toEqual([
+      [36, 2, 0.5],
+      [43, 3.5, 1],
+      [48, 5, 1],
+    ]);
+    expect(buildScore(written(), beat).instruments.get('b')).toBe('bass');
+  });
+
+  it('are hidden by a trim and come back', () => {
+    const shorter = trimClipStart(written(), 'clip', 5, context);
+    expect(heard(shorter).map(([midi]) => midi)).toEqual([43, 48]);
+    expect(heard(shorter)[0]![1]).toBe(3.5);
+    expect(heard(trimClipStart(shorter, 'clip', 4, context))).toEqual(heard(written()));
+    const longer = trimClipStart(written(), 'clip', 2, context);
+    expect(clips(longer)[0]).toMatchObject({ start: 2, length: 10, offset: 0 });
+    expect(heard(longer)).toEqual(heard(written()));
+  });
+
+  it('go with the half they begin in when the clip is split', () => {
+    const halves = splitClip(written(), 'clip', 8, context);
+    expect(clips(halves)).toHaveLength(2);
+    expect(heard(halves)).toEqual([
+      [36, 2, 0.5],
+      [43, 3.5, 0.5],
+      [48, 5, 1],
+    ]);
+  });
+
+  it('only go on instrument tracks', () => {
+    const tracks = addAudioTrack(written(), 'a');
+    expect(moveClip(tracks, 'clip', 4, 'a', context)).toBe(tracks);
+  });
+
+  it('move together and stop together at the edges', () => {
+    const all = new Set(['x', 'y', 'z']);
+    const moved = changeNotes(written(), 'clip', all, { type: 'move', beats: -2, semitones: 99 });
+    expect(clips(moved)[0]!.notes.map((n) => [n.midi, n.start])).toEqual([
+      [96, 0],
+      [103, 3],
+      [108, 6],
+    ]);
+    const tracks = written();
+    expect(changeNotes(tracks, 'clip', new Set(['q']), { type: 'length', beats: 1 })).toBe(tracks);
+    expect(removeNotes(tracks, 'clip', new Set())).toBe(tracks);
+  });
+
+  it('keep to the scale when they change pitch, and only then', () => {
+    const scale = { root: 0, mode: 'minor' } as const;
+    expect([60, 63, 67].every((midi) => inScale(midi, scale))).toBe(true);
+    expect(inScale(64, scale)).toBe(false);
+    let tracks = addNote(written(), 'clip', note(64, 1), 'e');
+    const e = () => clips(tracks)[0]!.notes.find((n) => n.id === 'e')!;
+    tracks = changeNotes(
+      tracks,
+      'clip',
+      new Set(['e']),
+      { type: 'move', beats: 1, semitones: 0 },
+      scale,
+    );
+    expect(e()).toMatchObject({ midi: 64, start: 2 });
+    tracks = changeNotes(
+      tracks,
+      'clip',
+      new Set(['e']),
+      { type: 'move', beats: 0, semitones: 2 },
+      scale,
+    );
+    expect(e().midi).toBe(65);
+  });
+
+  it('are tidied to the grid of the song, not of the clip, and stay inside', () => {
+    let tracks = addNoteTrack([newSong('Song').tracks[0]!], 'bass', 'b');
+    tracks = addNoteClip(tracks, 'b', 0.5, 2, context, 'clip');
+    for (const start of [0.1, 0.6, 1.9]) tracks = addNote(tracks, 'clip', note(40, start, 0.1));
+    const at = clips(tidyNotes(tracks, 'clip', new Set(), 1))[0]!.notes.map((n) => n.start);
+    expect(at).toEqual([0.5, 0.5, 1.5]);
+  });
+
+  it('are laid over what is there in one clip with it', () => {
+    const laid = layNotes(written(), 'b', 9, [note(60, 9), note(62, 13)], context, 'new');
+    expect(clips(laid)).toHaveLength(1);
+    expect(clips(laid)[0]).toMatchObject({ id: 'clip', start: 4, length: 12 });
+    expect(heard(laid).map(([midi]) => midi)).toEqual([36, 43, 60, 48, 62]);
+    // The long note was cut off by the end of its clip, and still is.
+    expect(heard(laid)[3]).toEqual([48, 5, 1]);
+  });
+
+  it('come back from the device as they were, and an older song gets no scale', () => {
+    const song = {
+      ...newSong('Song'),
+      tracks: written(),
+      scale: { root: 9, mode: 'minor' as const },
+    };
+    expect(parseSong(JSON.parse(JSON.stringify(song)))).toEqual(song);
+    const old = { ...newSong('Old'), version: 1, scale: undefined };
+    expect(parseSong(old)).toMatchObject({ version: 2, scale: null });
+    const broken = JSON.parse(JSON.stringify(song)) as {
+      tracks: { voice: string; clips: { notes: unknown[] }[] }[];
+    };
+    broken.tracks[1]!.voice = 'kazoo';
+    broken.tracks[1]!.clips[0]!.notes.push({ midi: 400, start: 0, length: 1 }, null, { midi: 60 });
+    expect(parseSong(broken)!.tracks[1]).toMatchObject({ voice: 'piano' });
+    expect(clips(parseSong(broken)!.tracks)[0]!.notes).toHaveLength(3);
+  });
+
+  it('name their track after its sound until someone names it', () => {
+    const lead = setVoice(written(), 'b', 'lead');
+    expect(lead[1]!.name).toBe('Lead');
+    const named = changeTrack(lead, 'b', { name: 'Hook' });
+    expect(setVoice(named, 'b', 'pad')[1]).toMatchObject({ name: 'Hook', voice: 'pad' });
   });
 });

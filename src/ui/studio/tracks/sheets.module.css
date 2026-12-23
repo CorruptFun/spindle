@@ -269,3 +269,28 @@ select.field {
     transform: none;
   }
 }
+
+.kind {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: calc(var(--touch-min) + var(--space-2));
+  padding: 0 var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--panel-raised);
+  font-size: var(--text-s);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.kind:hover {
+  border-color: var(--ink-faint);
+}
+
+.kindMark {
+  width: var(--space-5);
+  height: var(--space-5);
+}

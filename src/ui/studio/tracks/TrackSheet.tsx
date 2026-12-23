@@ -1,4 +1,6 @@
+import { INSTRUMENT_IDS, type InstrumentId } from '@/engine/keys/types';
 import { useTracks } from '@/state/tracks';
+import { instrumentName } from '@/studio/tracks/edit';
 import { Sheet } from '@/ui/components/Sheet';
 import { WordButton } from './controls';
 import { NameField } from './NameField';
@@ -17,6 +19,7 @@ export function TrackSheet({ trackId, onClose }: TrackSheetProps) {
   const renameTrack = useTracks((state) => state.renameTrack);
   const shiftTrack = useTracks((state) => state.shiftTrack);
   const removeTrack = useTracks((state) => state.removeTrack);
+  const setVoice = useTracks((state) => state.setVoice);
   const still = useTracks((state) => state.recording !== 'off');
   const row = tracks.findIndex((track) => track.id === trackId);
   const track = tracks[row];
@@ -37,6 +40,26 @@ export function TrackSheet({ trackId, onClose }: TrackSheetProps) {
               onRename={(name) => renameTrack(track.id, name)}
             />
           </div>
+          {track.kind === 'notes' && (
+            <div>
+              <label className={styles.label} htmlFor="track-sound">
+                Sound
+              </label>
+              <select
+                id="track-sound"
+                className={styles.field}
+                value={track.voice}
+                disabled={still}
+                onChange={(event) => setVoice(track.id, event.currentTarget.value as InstrumentId)}
+              >
+                {INSTRUMENT_IDS.map((voice) => (
+                  <option key={voice} value={voice}>
+                    {instrumentName(voice)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div>
             <div className={styles.slide}>
               <span aria-hidden="true">Volume</span>
@@ -53,9 +76,9 @@ export function TrackSheet({ trackId, onClose }: TrackSheetProps) {
           </div>
           <div className={styles.line}>
             <TrackKeys track={track} />
-            {track.kind === 'audio' && <ArmKey id={track.id} name={track.name} />}
+            {track.kind !== 'drums' && <ArmKey id={track.id} name={track.name} />}
           </div>
-          {track.kind === 'audio' && (
+          {track.kind !== 'drums' && (
             <div className={styles.line}>
               <WordButton enabled={!still && row > 1} onClick={() => shiftTrack(track.id, -1)}>
                 Move up

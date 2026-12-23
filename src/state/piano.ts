@@ -99,6 +99,20 @@ export function onOutsideKey(listener: (midi: number, down: boolean) => void): (
   return () => outsideListeners.delete(listener);
 }
 
+/** Whoever is asked first about a MIDI keyboard's keys, before the Piano room. */
+let midiTaker: ((event: MidiEvent) => boolean) | null = null;
+
+/**
+ * Have a MIDI keyboard play something else than the Piano room's instrument.
+ * The taker says whether it did. Returns the way to give the keyboard back.
+ */
+export function takeMidi(taker: (event: MidiEvent) => boolean): () => void {
+  midiTaker = taker;
+  return () => {
+    if (midiTaker === taker) midiTaker = null;
+  };
+}
+
 type Kept = Pick<PianoState, 'voice' | 'sustain' | 'noteNames' | 'shift' | 'stars' | 'midiWanted'>;
 
 /** What was saved, with anything that is not what it should be left out. Exported for its tests. */
@@ -161,7 +175,9 @@ export const usePiano = create<PianoState>()(
           applySustain();
           return;
         }
-        if (event.kind === 'on') get().keyDown(event.midi, event.velocity);
+        if (midiTaker?.(event)) {
+          // The Piano room has nothing to play.
+        } else if (event.kind === 'on') get().keyDown(event.midi, event.velocity);
         else get().keyUp(event.midi);
         for (const listener of outsideListeners) listener(event.midi, event.kind === 'on');
       };

@@ -1,7 +1,9 @@
 import type { WaveformPeaks, DetailPeaks } from '@/analysis/peaks';
+import type { InstrumentId } from '@/engine/keys/types';
 import type { InputDevice } from '@/engine/recorder/types';
 import type { SongSummary, UnfinishedTake } from '@/library/song-store-types';
-import type { Cycle, SnapUnit, SongDoc } from '@/studio/tracks/types';
+import type { NoteChange } from '@/studio/tracks/notes';
+import type { Cycle, Note, Scale, SnapUnit, SongDoc } from '@/studio/tracks/types';
 
 export type { WaveformPeaks, DetailPeaks };
 
@@ -72,7 +74,9 @@ export interface TracksState {
   selectTrack: (id: string | null) => void;
   selectClip: (id: string | null) => void;
   setSnap: (snap: SnapUnit) => void;
-  addTrack: () => void;
+  /** A track for recordings, or for an instrument with this sound. */
+  addTrack: (voice?: InstrumentId) => void;
+  setVoice: (trackId: string, voice: InstrumentId) => void;
   renameTrack: (id: string, name: string) => void;
   removeTrack: (id: string) => void;
   /** Up (-1) or down (1) one place. */
@@ -93,6 +97,39 @@ export interface TracksState {
   addLoop: (slot: number, atBeat?: number) => boolean;
   undo: () => void;
   redo: () => void;
+
+  /** The clip whose notes are open in the piano roll. */
+  openClipId: string | null;
+  /** The chosen notes in it. */
+  noteIds: ReadonlySet<string>;
+  /** The keyboard under the roll is out, and the computer's letter keys play it. */
+  keyboardOpen: boolean;
+  /**
+   * Open the chosen clip's notes, or the ones under the playhead on the chosen
+   * instrument track, making a clip or even a track when there is none.
+   */
+  openNotes: (clipId?: string) => void;
+  closeNotes: () => void;
+  setKeyboardOpen: (open: boolean) => void;
+  /** An empty clip in the bar at a beat, opened at once. */
+  newNoteClip: (trackId: string, atBeat: number) => void;
+  selectNotes: (ids: Iterable<string>) => void;
+  /** Add a note to the open clip and choose it. `start` is in beats from the start of the clip. */
+  addNote: (note: Omit<Note, 'id'>) => boolean;
+  previewNotes: (change: NoteChange) => SongDoc['tracks'];
+  /** Change the chosen notes. */
+  changeNotes: (change: NoteChange) => void;
+  removeNotes: () => void;
+  /** Move the chosen notes, or all of them, to the nearest line of a grid in beats. */
+  tidyNotes: (grid: number) => void;
+  setScale: (scale: Scale | null) => void;
+
+  /** A key goes down on the instrument in hand. It is recorded if notes are being recorded. */
+  /** False when no instrument track is chosen to play on. */
+  playNote: (midi: number, velocity?: number) => boolean;
+  /** False when that key was not down here. */
+  releaseNote: (midi: number) => boolean;
+  releaseNotes: () => void;
 
   toggleArm: (trackId: string) => void;
   setMonitor: (on: boolean) => void;

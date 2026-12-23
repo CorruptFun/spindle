@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useStudio } from '@/state/studio';
 import { useTracks } from '@/state/tracks';
 import { findClip } from '@/studio/tracks/edit';
-import { isAudioClip } from '@/studio/tracks/time';
+import { isDrumClip } from '@/studio/tracks/time';
 import { nudgeBeats } from './geometry';
 import { keepsKey, tracksKey, type TracksKey } from './tracks-keys';
 
@@ -14,7 +14,7 @@ function nudgeClip(clipId: string, key: TracksKey): void {
   const { clip, track } = found;
 
   if (key === 'left' || key === 'right') {
-    const step = nudgeBeats(snap, !isAudioClip(clip), useStudio.getState().project.bpm);
+    const step = nudgeBeats(snap, isDrumClip(clip), useStudio.getState().project.bpm);
     const start = Math.max(0, clip.start + (key === 'right' ? step : -step));
     if (start !== clip.start) editClip(clipId, { type: 'move', start, trackId: track.id });
   } else {
@@ -51,6 +51,12 @@ export function useTracksKeys(): void {
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (!key || keepsKey(target, key)) return;
 
+      const { openClipId, keyboardOpen } = useTracks.getState();
+      if (openClipId !== null) {
+        // S is a note while the letters are a piano, and only the timeline deletes clips.
+        if (key === 'split' && keyboardOpen) return;
+        if (key === 'delete' && !target?.closest('[data-timeline]')) return;
+      }
       const clipId = target?.closest<HTMLElement>('[data-clip-id]')?.dataset.clipId;
       const arrow = key === 'left' || key === 'right' || key === 'up' || key === 'down';
       // Without a clip under them the arrows scroll the timeline, which the browser does itself.

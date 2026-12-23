@@ -3,11 +3,19 @@ import { clamp } from '@/lib/audio-math';
 import { defaultProject, parseProject } from '../project';
 import { SLOT_COUNT, type StudioProject } from '../types';
 import { tidyName } from './edit';
+import { DEFAULT_VELOCITY, INSTRUMENT_IDS } from '@/engine/keys/types';
 import { newId } from './ids';
+import { HIGHEST_NOTE, LOWEST_NOTE, sortNotes } from './notes';
 import {
   BEATS_PER_BAR,
   DEFAULT_VOLUME,
-  MAX_AUDIO_TRACKS,
+  MAX_ADDED_TRACKS,
+  MAX_CLIP_NOTES,
+  MIN_NOTE_BEATS,
+  type Note,
+  type NoteClip,
+  type NoteTrack,
+  type Scale,
   type AudioClip,
   type AudioTrack,
   type Cycle,
@@ -37,7 +45,7 @@ function drumTrack(clips: readonly DrumClip[]): DrumTrack {
 function songWith(name: string, beat: StudioProject, clips: readonly DrumClip[]): SongDoc {
   const now = Date.now();
   return {
-    version: 1,
+    version: 2,
     id: newId(),
     name,
     createdAt: now,
@@ -45,6 +53,7 @@ function songWith(name: string, beat: StudioProject, clips: readonly DrumClip[])
     beat: { ...beat, song: [] },
     tracks: [drumTrack(clips)],
     cycle: DEFAULT_CYCLE,
+    scale: null,
     takes: [],
   };
 }
@@ -155,6 +164,49 @@ function readAudioClip(value: Fields, takes: ReadonlyMap<string, Take>): AudioCl
   };
 }
 
+function readNote(value: Fields): Note | null {
+  const midi = value['midi'];
+  if (
+    typeof midi !== 'number' ||
+    !Number.isInteger(midi) ||
+    midi < LOWEST_NOTE ||
+    midi > HIGHEST_NOTE
+  )
+    return null;
+  const start = number(value['start'], -1, -1, 1e6);
+  const length = number(value['length'], 0, 0, 1e6);
+  if (start < 0 || length <= 0) return null;
+  return {
+    id: text(value['id']) ?? newId(),
+    midi,
+    start,
+    length: Math.max(MIN_NOTE_BEATS, length),
+    velocity: number(value['velocity'], DEFAULT_VELOCITY, 0.01, 1),
+  };
+}
+
+function readNoteClip(value: Fields): NoteClip | null {
+  const length = number(value['length'], 0, 0, 1e6);
+  if (length <= 0) return null;
+  return {
+    id: text(value['id']) ?? newId(),
+    start: number(value['start'], 0, 0, 1e6),
+    length,
+    offset: number(value['offset'], 0, 0, 1e6),
+    notes: sortNotes(list(value['notes']).flatMap((note) => readNote(note) ?? [])).slice(
+      0,
+      MAX_CLIP_NOTES,
+    ),
+  };
+}
+
+function readScale(value: unknown): Scale | null {
+  const scale = fields(value);
+  const root = scale?.['root'];
+  if (typeof root !== 'number' || !Number.isInteger(root) || root < 0 || root > 11) return null;
+  return { root, mode: scale?.['mode'] === 'minor' ? 'minor' : 'major' };
+}
+
 function readSettings(value: Fields, fallbackName: string) {
   return {
     id: text(value['id']) ?? newId(),
@@ -177,7 +229,7 @@ const inOrder = (a: { start: number }, b: { start: number }) => a.start - b.star
 export function parseSong(value: unknown): SongDoc | null {
   const record = fields(value);
   const id = text(record?.['id']);
-  if (!record || record['version'] !== 1 || id === null) return null;
+  if (!record || (record['version'] !== 1 && record['version'] !== 2) || id === null) return null;
 
   const beat = parseProject(JSON.stringify(record['beat'] ?? null)) ?? defaultProject();
   const takes = list(record['takes']).flatMap((entry) => readTake(entry) ?? []);
@@ -194,29 +246,41 @@ export function parseSong(value: unknown): SongDoc | null {
           .sort(inOrder),
       }
     : drumTrack([]);
-  const audio = saved
-    .filter((track) => track['kind'] === 'audio')
-    .slice(0, MAX_AUDIO_TRACKS)
-    .map((track, index): AudioTrack => ({
-      kind: 'audio',
-      ...readSettings(track, `Audio ${index + 1}`),
-      clips: list(track['clips'])
-        .flatMap((clip) => readAudioClip(clip, known) ?? [])
-        .sort(inOrder),
-    }));
+  const added = saved
+    .filter((track) => track['kind'] === 'audio' || track['kind'] === 'notes')
+    .slice(0, MAX_ADDED_TRACKS)
+    .map((track, index): AudioTrack | NoteTrack =>
+      track['kind'] === 'notes'
+        ? {
+            kind: 'notes',
+            ...readSettings(track, `Instrument ${index + 1}`),
+            voice: INSTRUMENT_IDS.find((voice) => voice === track['voice']) ?? 'piano',
+            clips: list(track['clips'])
+              .flatMap((clip) => readNoteClip(clip) ?? [])
+              .sort(inOrder),
+          }
+        : {
+            kind: 'audio',
+            ...readSettings(track, `Audio ${index + 1}`),
+            clips: list(track['clips'])
+              .flatMap((clip) => readAudioClip(clip, known) ?? [])
+              .sort(inOrder),
+          },
+    );
 
   const cycle = fields(record['cycle']);
   const start = number(cycle?.['start'], DEFAULT_CYCLE.start, 0, 1e6);
   const end = number(cycle?.['end'], DEFAULT_CYCLE.end, 0, 1e6);
   const createdAt = number(record['createdAt'], 0, 0, Number.MAX_SAFE_INTEGER);
   return {
-    version: 1,
+    version: 2,
     id,
     name: tidyName(String(record['name'] ?? '')) ?? 'My song',
     createdAt,
     updatedAt: number(record['updatedAt'], createdAt, 0, Number.MAX_SAFE_INTEGER),
     beat: { ...beat, song: [] },
-    tracks: [drums, ...audio],
+    tracks: [drums, ...added],
+    scale: readScale(record['scale']),
     cycle: end > start ? { on: cycle?.['on'] === true, start, end } : DEFAULT_CYCLE,
     takes,
   };

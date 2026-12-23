@@ -5,20 +5,25 @@
  * bar 1), so they follow the tempo. How much of a recording a clip plays is in
  * seconds, so a recording always sounds at the speed it was made.
  */
+import type { InstrumentId } from '@/engine/keys/types';
 import type { StudioProject } from '../types';
 
 export const BEATS_PER_BAR = 4;
-/** One drum track and fifteen for audio. */
-export const MAX_AUDIO_TRACKS = 15;
+/** One drum track, and fifteen more for recordings and instruments. */
+export const MAX_ADDED_TRACKS = 15;
 export const MAX_SONG_SEC = 15 * 60;
 export const MAX_TAKE_SEC = 10 * 60;
 /** Audio one song may use, in seconds of mono. Stereo counts double. It is all held in memory. */
 export const MAX_SONG_AUDIO_SEC = 30 * 60;
 /** Fader travel a new track starts at: the level the drums have always had. */
 export const DEFAULT_VOLUME = 0.85;
-/** The shortest a clip can be, in beats (drums) and seconds (audio). */
+/** The shortest a clip can be, in beats (drums and notes) and seconds (audio). */
 export const MIN_DRUM_CLIP_BEATS = 0.25;
 export const MIN_AUDIO_CLIP_SEC = 0.05;
+/** The shortest a note can be, in beats: a sixty-fourth. */
+export const MIN_NOTE_BEATS = 1 / 16;
+/** Far more than anyone plays; keeps a damaged song from filling the memory. */
+export const MAX_CLIP_NOTES = 5000;
 
 /** A stretch of one of the beat's loops, going round for as long as the clip lasts. */
 export interface DrumClip {
@@ -43,6 +48,28 @@ export interface AudioClip {
   readonly fadeOutSec: number;
 }
 
+export interface Note {
+  readonly id: string;
+  /** 60 is middle C. */
+  readonly midi: number;
+  /** Beats from the beginning of the clip's notes, which is `offset` before the clip's start. */
+  readonly start: number;
+  readonly length: number;
+  /** How hard it is struck, above 0 and up to 1. */
+  readonly velocity: number;
+}
+
+/** A stretch of written or played notes. */
+export interface NoteClip {
+  readonly id: string;
+  readonly start: number;
+  readonly length: number;
+  /** Beats of its notes hidden before its start, by trimming or splitting. */
+  readonly offset: number;
+  /** In order. Those outside the clip's length are kept but not heard. */
+  readonly notes: readonly Note[];
+}
+
 interface TrackSettings {
   readonly id: string;
   readonly name: string;
@@ -64,8 +91,14 @@ export interface AudioTrack extends TrackSettings {
   readonly clips: readonly AudioClip[];
 }
 
-export type Track = DrumTrack | AudioTrack;
-export type Clip = DrumClip | AudioClip;
+export interface NoteTrack extends TrackSettings {
+  readonly kind: 'notes';
+  readonly voice: InstrumentId;
+  readonly clips: readonly NoteClip[];
+}
+
+export type Track = DrumTrack | AudioTrack | NoteTrack;
+export type Clip = DrumClip | AudioClip | NoteClip;
 /** The drum track is always first and there is always exactly one. Clips are in order and never overlap. */
 export type Tracks = readonly Track[];
 
@@ -91,8 +124,16 @@ export interface Cycle {
   readonly end: number;
 }
 
+/** The notes a song keeps to. */
+export interface Scale {
+  /** 0 is C, up to 11 for B. */
+  readonly root: number;
+  readonly mode: 'major' | 'minor';
+}
+
 export interface SongDoc {
-  readonly version: 1;
+  /** 1 had no instrument tracks and no scale. */
+  readonly version: 2;
   readonly id: string;
   readonly name: string;
   readonly createdAt: number;
@@ -101,6 +142,7 @@ export interface SongDoc {
   readonly beat: StudioProject;
   readonly tracks: Tracks;
   readonly cycle: Cycle;
+  readonly scale: Scale | null;
   /** Every take made or imported in this song, used by a clip or not. Newest last. */
   readonly takes: readonly Take[];
 }

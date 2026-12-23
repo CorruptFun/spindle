@@ -31,9 +31,10 @@ export function useTimelineView(
   headWidth: number,
   /** Two fingers are down, or have just moved: whatever one finger was doing is off. */
   onPinch: () => void,
+  startZoom = START_ZOOM,
 ) {
   const [look, setLook] = useState<Look>(() => ({
-    pxPerBeat: START_ZOOM,
+    pxPerBeat: startZoom,
     window: windowFor(0, window.innerWidth),
     scrollTo: null,
   }));

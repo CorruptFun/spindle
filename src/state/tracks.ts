@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { computeDetailPeaks, type DetailPeaks } from '@/analysis/peaks';
 import { BRAND } from '@/config/brand';
 import type { AudioEngine } from '@/engine/AudioEngine';
+import { DEFAULT_VELOCITY } from '@/engine/keys/types';
 import { LIMITER_DELAY_SEC } from '@/engine/mixer/mix-law';
 import {
   MicrophoneError,
@@ -24,6 +25,19 @@ import { decodeAudioFile, isAudioFile, pickAudioFiles } from '@/sources/local';
 import { TrackLoadError } from '@/sources/types';
 import { renderKit } from '@/studio';
 import {
+  addNote,
+  addNoteClip,
+  addNoteTrack,
+  changeNotes,
+  clipEnd,
+  isNoteClip,
+  layNotes,
+  MIN_NOTE_BEATS,
+  NEW_CLIP_BARS,
+  removeNotes,
+  setVoice,
+  tidyNotes,
+  type Note,
   audibleTracks,
   addAudioTrack,
   addLoopClip,
@@ -86,6 +100,8 @@ const RUN_MS = 1000;
 /** Audio is handed to the device in pieces of this many frames, so that no single write is huge. */
 const WRITE_FRAMES = 480_000;
 const LOCK_WAIT_MS = 2000;
+/** A note this much before the first beat was meant for it: hands run a little ahead. */
+const EARLY_BEATS = 0.5;
 const COUNT_IN_BEATS = BEATS_PER_BAR;
 /** The furthest a timing correction can reasonably be. */
 const MAX_TIMING_MS = 1000;
@@ -152,6 +168,17 @@ let lastRunAt = 0;
 /** The browser is asking about the microphone. */
 let opening: Promise<boolean> | null = null;
 let session: Session | null = null;
+/** Notes being recorded: no microphone, and nothing to wait for. */
+interface NoteSession {
+  readonly trackId: string;
+  readonly from: number;
+  readonly held: Map<number, { start: number; velocity: number }>;
+  readonly played: Omit<Note, 'id'>[];
+  readonly limit: ReturnType<typeof setTimeout>;
+}
+let noteSession: NoteSession | null = null;
+/** Keys that are down, and the track each one sounds on. */
+const keysDown = new Map<number, string>();
 let finishing: Promise<void> | null = null;
 /** Counts up whenever a recording that is still starting should be given up. */
 let startToken = 0;
@@ -421,10 +448,14 @@ export const useTracks = create<TracksState>()((set, get) => {
     set({ canUndo: history.past.length > 0, canRedo: history.future.length > 0 });
 
   const showTracks = (tracks: Tracks): void => {
-    const { song, selectedClipId, selectedTrackId, armedTrackId } = get();
+    const { song, selectedClipId, selectedTrackId, armedTrackId, openClipId, noteIds } = get();
+    const open = findClip(tracks, openClipId)?.clip;
+    const notes = open && isNoteClip(open) ? open.notes : [];
     set({
       song: { ...song, tracks },
       selectedClipId: findClip(tracks, selectedClipId) ? selectedClipId : null,
+      openClipId: open ? openClipId : null,
+      noteIds: new Set(notes.filter((note) => noteIds.has(note.id)).map((note) => note.id)),
       selectedTrackId: tracks.some((track) => track.id === selectedTrackId)
         ? selectedTrackId
         : null,
@@ -451,6 +482,29 @@ export const useTracks = create<TracksState>()((set, get) => {
 
   /** Clips stay as they are while recording: the take in progress has its place among them. */
   const editable = (): boolean => !recordingNow();
+
+  /** Lay an empty clip in the bar at a beat, as long as there is room for, and open it. */
+  const makeClip = (tracks: Tracks, trackId: string, atBeat: number): void => {
+    const { bpm } = beat();
+    const track = tracks.find((each) => each.id === trackId);
+    if (!track) return;
+    const bar = Math.floor(atBeat / BEATS_PER_BAR) * BEATS_PER_BAR;
+    const before = track.clips.filter((clip) => clip.start <= atBeat);
+    const after = track.clips.find((clip) => clip.start > atBeat);
+    // Between its neighbours: making a clip never cuts another.
+    const start = Math.max(0, bar, ...before.map((clip) => clipEnd(clip, bpm)));
+    const end = Math.min(
+      bar + NEW_CLIP_BARS * BEATS_PER_BAR,
+      after?.start ?? Infinity,
+      maxBeat(bpm),
+    );
+    const id = newId();
+    if (!change(addNoteClip(tracks, trackId, start, end - start, context(), id))) {
+      notify('There is no room for a clip there.');
+      return;
+    }
+    set({ openClipId: id, noteIds: new Set(), selectedClipId: id, selectedTrackId: trackId });
+  };
 
   const applyEdit = (clipId: string, edit: ClipEdit): Tracks => {
     const { tracks } = get().song;
@@ -670,10 +724,94 @@ export const useTracks = create<TracksState>()((set, get) => {
     createdAt: Date.now(),
   });
 
+  /** Record what is played on an instrument track. */
+  const startNotes = (trackId: string): void => {
+    if (!engine) return;
+    const { cursor } = get();
+    const beatSec = secPerBeat(beat().bpm);
+    const roomSec = MAX_SONG_SEC - cursor * beatSec;
+    if (roomSec < 1) {
+      notify('The song is full: there is no time left here to record in.');
+      return;
+    }
+    closeMicrophone();
+    void engine.resume();
+    sync();
+    const soundsAt = engine.song.play({
+      fromSec: cursor * playerBeatSec,
+      countInBeats: COUNT_IN_BEATS,
+      recording: true,
+    });
+    const waitSec = Math.max(0, soundsAt - engine.context.currentTime);
+    const current: NoteSession = {
+      trackId,
+      from: cursor,
+      held: new Map(),
+      played: [],
+      limit: setTimeout(() => finishNotes(), (waitSec + roomSec) * 1000),
+    };
+    noteSession = current;
+    set({
+      recording: 'count-in',
+      recordingTrackId: trackId,
+      recordingStart: cursor,
+      armedTrackId: trackId,
+      selectedTrackId: trackId,
+      playing: true,
+    });
+    setTimeout(() => {
+      if (noteSession === current) set({ recording: 'on' });
+    }, waitSec * 1000);
+  };
+
+  /** A key that was down in a recording has come up. */
+  const endHeld = (current: NoteSession, midi: number, at: number): void => {
+    const held = current.held.get(midi);
+    if (!held) return;
+    current.held.delete(midi);
+    current.played.push({
+      midi,
+      start: held.start,
+      length: Math.max(MIN_NOTE_BEATS, at - held.start),
+      velocity: held.velocity,
+    });
+  };
+
+  const finishNotes = (): void => {
+    const current = noteSession;
+    if (!current) return;
+    const at = get().readPosition();
+    for (const midi of [...current.held.keys()]) endHeld(current, midi, at);
+    noteSession = null;
+    clearTimeout(current.limit);
+    engine?.song.stop();
+    set({ recording: 'off', recordingTrackId: null, playing: false });
+    const laid = layNotes(
+      get().song.tracks,
+      current.trackId,
+      current.from,
+      current.played,
+      context(),
+    );
+    if (!change(laid)) return;
+    // Every clip the notes fell on is now one: the clip with the first of them.
+    const first = Math.min(...current.played.map((note) => note.start));
+    const clip = laid
+      .find((track) => track.id === current.trackId)
+      ?.clips.find((each) => clipEnd(each, beat().bpm) > first);
+    if (clip) get().selectClip(clip.id);
+  };
+
   const startRecording = async (): Promise<void> => {
     if (!engine || !microphone || !get().ready) return;
     stopPlaying();
     stopAudition();
+    const { armedTrackId: armed, selectedTrackId: selected } = get();
+    const target = get().song.tracks.find((track) => track.id === (armed ?? selected));
+    if (target?.kind === 'notes') {
+      startNotes(target.id);
+      return;
+    }
     const token = (startToken += 1);
     set({ recording: 'starting' });
     // Every way out of here before the song starts goes through this.
@@ -794,6 +932,10 @@ export const useTracks = create<TracksState>()((set, get) => {
   /** Stop recording and turn what there is into a clip. Safe to call at any moment. */
   function finishRecording(): Promise<void> {
     if (finishing) return finishing;
+    if (noteSession) {
+      finishNotes();
+      return Promise.resolve();
+    }
     const current = session;
     if (!current) {
       // Still waiting for the microphone, or for nothing at all.
@@ -863,6 +1005,7 @@ export const useTracks = create<TracksState>()((set, get) => {
 
   /** Everything that must be over before the song can be put away. */
   const settle = async (): Promise<void> => {
+    get().releaseNotes();
     await finishRecording();
     stopPlaying();
     stopAudition();
@@ -881,6 +1024,8 @@ export const useTracks = create<TracksState>()((set, get) => {
       song,
       ready: true,
       cursor: 0,
+      openClipId: null,
+      noteIds: new Set(),
       selectedClipId: null,
       selectedTrackId: null,
       canUndo: false,
@@ -930,6 +1075,9 @@ export const useTracks = create<TracksState>()((set, get) => {
     snap: 'beat',
     canUndo: false,
     canRedo: false,
+    openClipId: null,
+    noteIds: new Set(),
+    keyboardOpen: false,
     armedTrackId: null,
     microphone: 'closed',
     monitor: false,
@@ -973,6 +1121,8 @@ export const useTracks = create<TracksState>()((set, get) => {
 
     leave() {
       const over = settle();
+      // A closed roll does not come back by itself.
+      set({ openClipId: null, noteIds: new Set() });
       if (session || finishing) void over.then(closeMicrophone);
       else closeMicrophone();
       if (saveTimer !== undefined) void saveNow();
@@ -1027,17 +1177,26 @@ export const useTracks = create<TracksState>()((set, get) => {
         selectedClipId: found ? id : null,
         selectedTrackId: found ? found.track.id : get().selectedTrackId,
       });
+      // With the roll open, choosing another clip of notes turns to that one.
+      if (found && get().openClipId !== null && id !== get().openClipId && isNoteClip(found.clip)) {
+        set({ openClipId: id, noteIds: new Set() });
+      }
     },
 
     setSnap(snap) {
       set({ snap });
     },
 
-    addTrack() {
+    addTrack(voice) {
       if (!editable()) return;
-      const next = addAudioTrack(get().song.tracks);
+      const { tracks } = get().song;
+      const next = voice ? addNoteTrack(tracks, voice) : addAudioTrack(tracks);
       if (change(next)) set({ selectedTrackId: next.at(-1)!.id });
       else notify('That is as many tracks as a song can have.');
+    },
+
+    setVoice(trackId, voice) {
+      change(setVoice(get().song.tracks, trackId, voice));
     },
 
     renameTrack(id, name) {
@@ -1129,6 +1288,125 @@ export const useTracks = create<TracksState>()((set, get) => {
       showHistory();
     },
 
+    openNotes(clipId) {
+      const { song, selectedClipId, selectedTrackId } = get();
+      const chosen = findClip(song.tracks, clipId ?? selectedClipId);
+      if (chosen && isNoteClip(chosen.clip)) {
+        get().selectClip(chosen.clip.id);
+        set({ openClipId: chosen.clip.id, noteIds: new Set() });
+        return;
+      }
+      if (!editable()) return;
+      const at = get().readPosition();
+      const own = song.tracks.find((track) => track.id === selectedTrackId);
+      if (own?.kind !== 'notes') {
+        const added = addNoteTrack(song.tracks);
+        if (added === song.tracks) {
+          notify('That is as many tracks as a song can have.');
+          return;
+        }
+        makeClip(added, added.at(-1)!.id, at);
+        return;
+      }
+      const { bpm } = beat();
+      const under = own.clips.find((clip) => clip.start <= at && clipEnd(clip, bpm) > at);
+      if (under) get().openNotes(under.id);
+      else makeClip(song.tracks, own.id, at);
+    },
+
+    closeNotes() {
+      get().releaseNotes();
+      set({ openClipId: null, noteIds: new Set() });
+    },
+
+    setKeyboardOpen(open) {
+      if (!open) get().releaseNotes();
+      set({ keyboardOpen: open });
+    },
+
+    newNoteClip(trackId, atBeat) {
+      if (editable()) makeClip(get().song.tracks, trackId, atBeat);
+    },
+
+    selectNotes(ids) {
+      set({ noteIds: new Set(ids) });
+    },
+
+    addNote(note) {
+      const { song, openClipId } = get();
+      if (!editable() || openClipId === null) return false;
+      const id = newId();
+      if (!change(addNote(song.tracks, openClipId, note, id))) return false;
+      set({ noteIds: new Set([id]) });
+      return true;
+    },
+
+    previewNotes(edit) {
+      const { song, openClipId, noteIds } = get();
+      if (!editable() || openClipId === null) return song.tracks;
+      return changeNotes(song.tracks, openClipId, noteIds, edit, song.scale);
+    },
+
+    changeNotes(edit) {
+      if (!editable()) return;
+      const run = edit.type === 'velocity' ? `velocity ${[...get().noteIds].join()}` : null;
+      change(get().previewNotes(edit), run);
+    },
+
+    removeNotes() {
+      const { song, openClipId, noteIds } = get();
+      if (editable() && openClipId !== null) {
+        change(removeNotes(song.tracks, openClipId, noteIds));
+      }
+    },
+
+    tidyNotes(grid) {
+      const { song, openClipId, noteIds } = get();
+      if (editable() && openClipId !== null) {
+        change(tidyNotes(song.tracks, openClipId, noteIds, grid));
+      }
+    },
+
+    setScale(scale) {
+      set({ song: { ...get().song, scale } });
+      saveSoon();
+    },
+
+    playNote(midi, velocity = DEFAULT_VELOCITY) {
+      const { song, openClipId, armedTrackId, selectedTrackId } = get();
+      const isInstrument = (id: string | null | undefined) =>
+        song.tracks.some((track) => track.id === id && track.kind === 'notes');
+      const trackId =
+        noteSession?.trackId ??
+        [findClip(song.tracks, openClipId)?.track.id, armedTrackId, selectedTrackId].find(
+          isInstrument,
+        );
+      if (!engine || !trackId) return false;
+      if (keysDown.has(midi)) get().releaseNote(midi);
+      void engine.resume();
+      engine.song.noteOn(trackId, midi, velocity);
+      keysDown.set(midi, trackId);
+      if (!noteSession) return true;
+      const at = get().readPosition();
+      if (at >= noteSession.from - EARLY_BEATS) {
+        noteSession.held.set(midi, { start: Math.max(noteSession.from, at), velocity });
+      }
+      return true;
+    },
+
+    releaseNote(midi) {
+      const trackId = keysDown.get(midi);
+      if (trackId === undefined) return false;
+      keysDown.delete(midi);
+      engine?.song.noteOff(trackId, midi);
+      if (noteSession) endHeld(noteSession, midi, get().readPosition());
+      return true;
+    },
+
+    releaseNotes() {
+      for (const midi of [...keysDown.keys()]) get().releaseNote(midi);
+    },
+
     toggleArm(trackId) {
       if (recordingNow()) return;
       const { armedTrackId, song } = get();
@@ -1136,7 +1414,13 @@ export const useTracks = create<TracksState>()((set, get) => {
         disarm();
         return;
       }
-      if (!song.tracks.some((track) => track.id === trackId && track.kind === 'audio')) return;
+      const track = song.tracks.find((each) => each.id === trackId);
+      if (!track || track.kind === 'drums') return;
+      if (track.kind === 'notes') {
+        closeMicrophone();
+        set({ armedTrackId: trackId, selectedTrackId: trackId });
+        return;
+      }
       set({ armedTrackId: trackId, selectedTrackId: trackId });
       void engine?.resume();
       void openMicrophone();
@@ -1475,7 +1759,8 @@ export const useTracks = create<TracksState>()((set, get) => {
     for (const [id, buffer] of audio) engine.song.setBuffer(id, buffer);
     // A phone call or another app can take the sound away. Keep what was recorded up to then.
     engine.context.addEventListener('statechange', () => {
-      if (session && nextEngine.context.state !== 'running') void finishRecording();
+      if ((session || noteSession) && nextEngine.context.state !== 'running')
+        void finishRecording();
     });
     microphone.onLost = () => {
       const recordingThen = session !== null;

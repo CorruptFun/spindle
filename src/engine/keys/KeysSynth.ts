@@ -2,7 +2,7 @@ import { clamp, midiToFrequency } from '@/lib/audio-math';
 import { decayAt, KEYS_PATCHES, layerPeak, panOf, ringsOutAfter } from './patches';
 import type { KeysPatch, PatchLayer } from './patches';
 import { DEFAULT_VELOCITY } from './types';
-import type { KeysControl, KeysVoiceId } from './types';
+import type { InstrumentId, KeysControl, StruckNote } from './types';
 
 /** Most notes that may ring at once; the oldest is faded out to make room. */
 const MAX_VOICES = 24;
@@ -74,17 +74,17 @@ export class KeysSynth implements KeysControl {
     this.roomLevel.connect(this.output);
   }
 
-  get voice(): KeysVoiceId {
+  get voice(): InstrumentId {
     return this.patch.id;
   }
 
-  setVoice(voice: KeysVoiceId): void {
+  setVoice(voice: InstrumentId): void {
     this.patch = KEYS_PATCHES[voice] ?? this.patch;
   }
 
-  noteOn(midi: number, velocity = DEFAULT_VELOCITY, when?: number): void {
-    if (!Number.isInteger(midi) || midi < LOWEST_NOTE || midi > HIGHEST_NOTE) return;
-    if (!(velocity > 0)) return;
+  noteOn(midi: number, velocity = DEFAULT_VELOCITY, when?: number): StruckNote | null {
+    if (!Number.isInteger(midi) || midi < LOWEST_NOTE || midi > HIGHEST_NOTE) return null;
+    if (!(velocity > 0)) return null;
     const now = this.context.currentTime;
     const start = when !== undefined && Number.isFinite(when) ? Math.max(when, now) : now;
 
@@ -104,7 +104,9 @@ export class KeysSynth implements KeysControl {
     }
     if (oldest && ringing >= MAX_VOICES) this.cut(oldest, start);
 
-    this.voices.push(this.build(midi, clamp(velocity, 0, 1), start));
+    const voice = this.build(midi, clamp(velocity, 0, 1), start);
+    this.voices.push(voice);
+    return voice;
   }
 
   noteOff(midi: number, when?: number): void {
@@ -128,6 +130,16 @@ export class KeysSynth implements KeysControl {
       if (!voice.pedalHeld) continue;
       voice.pedalHeld = false;
       this.release(voice, now);
+    }
+  }
+
+  endNote(note: StruckNote, when: number): void {
+    const voice = this.voices.find((each) => each === note);
+    if (!voice || voice.endsAt <= when) return;
+    if (voice.start >= when) this.cut(voice, when);
+    else if (voice.patch.damped && voice.releaseAt > when) {
+      voice.pedalHeld = false;
+      this.fade(voice, when, voice.patch.releaseSec);
     }
   }
 
@@ -213,7 +225,7 @@ export class KeysSynth implements KeysControl {
     const level = context.createGain();
     level.gain.value = patch.gain;
     const pan = context.createStereoPanner();
-    pan.pan.value = panOf(midi);
+    pan.pan.value = panOf(midi) * (patch.spread ?? 1);
     gate.connect(level);
     level.connect(pan);
     pan.connect(this.dry);

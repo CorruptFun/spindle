@@ -67,14 +67,18 @@ async function start(store: MemoryStore = new MemoryStore()) {
     setKit() {},
     setCycle() {},
     setClick() {},
+    noteOn: vi.fn(),
+    noteOff: vi.fn(),
     /** Sound begins at once; the song `countInBeats` later. */
     play: ({ fromSec, countInBeats = 0 }: { fromSec: number; countInBeats?: number }) => {
       song.playing = true;
       song.from = fromSec;
-      return context.currentTime + countInBeats * song.score!.secPerBeat;
+      song.startedAt = context.currentTime + countInBeats * song.score!.secPerBeat;
+      return song.startedAt;
     },
     stop: () => void (song.playing = false),
-    positionSec: () => song.from,
+    startedAt: 0,
+    positionSec: () => song.from + context.currentTime - song.startedAt,
     stripLevel: () => 0,
   };
   const microphone = {
@@ -210,7 +214,7 @@ describe('the first visit', () => {
   it('does not overwrite a song it cannot read', async () => {
     const store = new MemoryStore();
     const app = await start(store);
-    const future = { ...app.tracks().song, id: 'future', version: 2 } as unknown as SongDoc;
+    const future = { ...app.tracks().song, id: 'future', version: 3 } as unknown as SongDoc;
     await store.saveSong(future);
     localStorage.setItem('spindle.studio.song', 'future');
     const again = await start(store);
@@ -377,6 +381,124 @@ describe('recording', () => {
     expect(app.tracks().song.tracks).toBe(before);
     expect(app.studio().project.bpm).toBe(120);
     expect(app.tracks().cursor).toBe(0);
+  });
+});
+
+describe('notes', () => {
+  async function withInstrument() {
+    const app = await start();
+    app.tracks().addTrack('bass');
+    const trackId = app.tracks().song.tracks[1]!.id;
+    const noteClips = () => {
+      const track = app.tracks().song.tracks[1]!;
+      return track.kind === 'notes' ? track.clips : [];
+    };
+    /** Let time pass on the audio clock, at two beats a second. */
+    const beats = async (count: number) => {
+      app.context.currentTime += count / 2;
+      await vi.advanceTimersByTimeAsync(count * 500);
+    };
+    return { ...app, trackId, noteClips, beats };
+  }
+
+  it('records what is played where it was heard, without asking for the microphone', async () => {
+    const app = await withInstrument();
+    app.tracks().setCursor(8);
+    app.tracks().toggleRecord();
+    expect(app.tracks().recording).toBe('count-in');
+    await app.beats(1);
+    app.tracks().playNote(40); // Trying a key in the count-in is not part of the song.
+    app.tracks().releaseNote(40);
+    await app.beats(2.8);
+    app.tracks().playNote(48, 0.6); // A little ahead of the first beat.
+    await app.beats(1.2);
+    app.tracks().releaseNote(48);
+    expect(app.tracks().recording).toBe('on');
+    await app.beats(1);
+    app.tracks().playNote(50, 0.9);
+    await app.beats(2);
+    app.tracks().toggleRecord(); // Still held down.
+
+    expect(app.microphone.isOpen).toBe(false);
+    expect(app.tracks()).toMatchObject({ recording: 'off', playing: false });
+    const [clip] = app.noteClips();
+    expect(clip).toMatchObject({ start: 8, length: 4 });
+    expect(clip!.notes.map((n) => [n.midi, n.start, n.velocity])).toEqual([
+      [48, 0, 0.6],
+      [50, expect.closeTo(2), 0.9],
+    ]);
+    expect(clip!.notes[0]!.length).toBeCloseTo(1);
+    expect(clip!.notes[1]!.length).toBeCloseTo(2);
+    app.tracks().undo();
+    expect(app.noteClips()).toHaveLength(0);
+  });
+
+  it('adds a second pass to the first', async () => {
+    const app = await withInstrument();
+    for (const midi of [48, 60]) {
+      app.tracks().toggleRecord();
+      await app.beats(5);
+      app.tracks().playNote(midi);
+      await app.beats(1);
+      app.tracks().releaseNote(midi);
+      app.tracks().toggleRecord();
+    }
+    expect(app.noteClips()).toHaveLength(1);
+    expect(app.noteClips()[0]!.notes.map((note) => note.midi)).toEqual([48, 60]);
+  });
+
+  it('keeps what was played, and leaves no key ringing, when the room is left', async () => {
+    const app = await withInstrument();
+    app.tracks().toggleRecord();
+    await app.beats(5);
+    app.tracks().playNote(48);
+    await app.beats(1);
+    app.tracks().leave();
+    expect(app.noteClips()[0]!.notes).toHaveLength(1);
+    expect(app.song.noteOff).toHaveBeenCalledWith(app.trackId, 48);
+    expect(app.tracks()).toMatchObject({ recording: 'off', armedTrackId: null, openClipId: null });
+  });
+
+  it('makes nothing when nothing was played', async () => {
+    const app = await withInstrument();
+    const before = app.tracks().song.tracks;
+    app.tracks().toggleRecord();
+    await app.beats(8);
+    app.tracks().toggleRecord();
+    expect(app.tracks().song.tracks).toBe(before);
+  });
+
+  it('opens the clip under the playhead, or makes a track and a clip to write in', async () => {
+    const app = await start();
+    app.tracks().setCursor(5);
+    app.tracks().openNotes();
+    const made = app.tracks().openClipId;
+    expect(app.tracks().song.tracks[1]).toMatchObject({
+      kind: 'notes',
+      clips: [{ id: made, start: 4, length: 16 }],
+    });
+    app.tracks().closeNotes();
+    app.tracks().selectClip(null);
+    app.tracks().setCursor(12);
+    app.tracks().openNotes();
+    expect(app.tracks().openClipId).toBe(made);
+    // One step takes both the track and the clip away, and the roll with them.
+    app.tracks().undo();
+    expect(app.tracks().song.tracks).toHaveLength(1);
+    expect(app.tracks().openClipId).toBeNull();
+  });
+
+  it('writes, changes and removes the chosen notes, and saves them', async () => {
+    const app = await start();
+    app.tracks().openNotes();
+    app.tracks().addNote({ midi: 60, start: 1, length: 1, velocity: 0.8 });
+    app.tracks().changeNotes({ type: 'move', beats: 1, semitones: 2 });
+    await app.settle();
+    const saved = (await app.store.loadSong(app.tracks().song.id)) as SongDoc;
+    expect(saved.tracks[1]!.clips[0]).toMatchObject({ notes: [{ midi: 62, start: 2 }] });
+    app.tracks().removeNotes();
+    expect(app.tracks().song.tracks[1]!.clips[0]).toMatchObject({ notes: [] });
+    expect(app.tracks().noteIds.size).toBe(0);
   });
 });
 

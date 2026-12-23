@@ -1,11 +1,24 @@
 /** From the song as it is edited to the things that happen when it plays. */
 import { STEPS_PER_BAR, STEPS_PER_BEAT } from '@/engine/sequencer/types';
 import { stepDurationSec, swingDelaySec } from '@/engine/sequencer/core';
-import type { AudioEvent, DrumHit, SongScore, StripSettings } from '@/engine/tracks/types';
+import type {
+  AudioEvent,
+  DrumHit,
+  NoteEvent,
+  SongScore,
+  StripSettings,
+} from '@/engine/tracks/types';
 import { mixLoop } from '../layers';
 import type { StudioProject } from '../types';
+import { heardNotes } from './notes';
 import { secPerBeat, songEnd } from './time';
-import { BEATS_PER_BAR, type AudioTrack, type DrumTrack, type Tracks } from './types';
+import {
+  BEATS_PER_BAR,
+  type AudioTrack,
+  type DrumTrack,
+  type NoteTrack,
+  type Tracks,
+} from './types';
 
 /** Two pieces of a take this close to continuous are one. A tenth of a millisecond. */
 const JOIN_SEC = 1e-4;
@@ -78,13 +91,31 @@ function drumHits(track: DrumTrack, beat: StudioProject): DrumHit[] {
   return hits.sort((a, b) => a.atSec - b.atSec);
 }
 
+function noteEvents(track: NoteTrack, beatSec: number): NoteEvent[] {
+  return track.clips.flatMap((clip) =>
+    heardNotes(clip).map((note) => ({
+      stripId: track.id,
+      midi: note.midi,
+      velocity: note.velocity,
+      atSec: (clip.start + note.start - clip.offset) * beatSec,
+      // A note does not outlast its clip.
+      durationSec: Math.min(note.length, clip.offset + clip.length - note.start) * beatSec,
+    })),
+  );
+}
+
 export function buildScore(tracks: Tracks, beat: StudioProject): SongScore {
   const beatSec = secPerBeat(beat.bpm);
   const drums = tracks.find((track): track is DrumTrack => track.kind === 'drums');
+  const instruments = tracks.filter((track): track is NoteTrack => track.kind === 'notes');
   return {
     events: tracks.flatMap((track) => (track.kind === 'audio' ? audioEvents(track, beatSec) : [])),
     hits: drums ? drumHits(drums, beat) : [],
     drumStripId: drums?.id ?? '',
+    instruments: new Map(instruments.map((track) => [track.id, track.voice])),
+    notes: instruments
+      .flatMap((track) => noteEvents(track, beatSec))
+      .sort((a, b) => a.atSec - b.atSec),
     secPerBeat: beatSec,
     beatsPerBar: BEATS_PER_BAR,
     endSec: songEnd(tracks, beat.bpm) * beatSec,

@@ -16,6 +16,11 @@ export type IconName =
   | 'loop'
   | 'minus'
   | 'more'
+  | 'notes'
+  | 'keyboard'
+  | 'midi'
+  | 'tidy'
+  | 'close'
   | 'place'
   | 'play'
   | 'record'
@@ -59,6 +64,19 @@ const ICONS: Record<IconName, ReactNode> = {
   loop: <path d="M4.5 4.5h5v5h-5zM14.5 4.5h5v5h-5zM4.5 14.5h5v5h-5zM17 14v6M14 17h6" />,
   minus: <path d="M5 12h14" />,
   more: <path d="M7 10l5 5 5-5" />,
+  // Notes of a piano roll, one after another.
+  notes: <path d="M4 17.5h5M9.5 12h5M15 6.5h5M4 7h2M18 17.5h2" />,
+  keyboard: <path d="M4 5.5h16v13H4zM9.3 5.5v7M14.7 5.5v7M9.3 12.5v6M14.7 12.5v6" />,
+  // The round plug of a MIDI lead, with its pins.
+  midi: (
+    <>
+      <path d="M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17z" />
+      <path d="M8 13v.01M9.5 9.2v.01M14.5 9.2v.01M16 13v.01M12 15.5v.01" />
+    </>
+  ),
+  // Marks pulled onto a line.
+  tidy: <path d="M12 3.5v17M4 8h4.5M6.5 5.8 8.7 8l-2.2 2.2M20 16h-4.5M17.5 13.8 15.3 16l2.2 2.2" />,
+  close: <path d="M6 6l12 12M18 6 6 18" />,
   // A clip coming down onto the line.
   place: <path d="M12 3.5v8M8.5 8.5l3.5 3.5 3.5-3.5M4 16h16v4H4z" />,
   play: (

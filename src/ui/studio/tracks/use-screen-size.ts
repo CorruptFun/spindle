@@ -22,3 +22,20 @@ function read(): ScreenSize {
 export function useScreenSize(): ScreenSize {
   return useSyncExternalStore(subscribe, read, () => 'tablet');
 }
+
+const TALL = '(min-height: 860px)';
+
+function subscribeTall(onChange: () => void): () => void {
+  const list = window.matchMedia(TALL);
+  list.addEventListener('change', onChange);
+  return () => list.removeEventListener('change', onChange);
+}
+
+/** There is room for the timeline and the piano roll, one above the other. */
+export function useTall(): boolean {
+  return useSyncExternalStore(
+    subscribeTall,
+    () => window.matchMedia(TALL).matches,
+    () => false,
+  );
+}

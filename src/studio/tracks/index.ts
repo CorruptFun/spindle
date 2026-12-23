@@ -10,3 +10,4 @@ export * from './edit';
 export * from './score';
 export * from './document';
 export * from './history';
+export * from './notes';
