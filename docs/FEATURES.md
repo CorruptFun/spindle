@@ -88,9 +88,10 @@ the same abilities are reachable at three skill levels. This is the checklist th
 | Swing                                         |  –   |  –  |  ●  |   S1   |                                                     |
 | Beat kept on the device                       |  ●   |  ●  |  ●  |   S1   |                                                     |
 | The whole beat as a grid (desk-sized screens) |  –   |  ●  |  ●  |   S1   | Eight rows of steps, both bars where they fit       |
-| Bass, keys and lead instruments               |  ◐   |  ●  |  ●  |   S2   | Play: a keyboard that cannot hit a wrong note       |
-| Note editor                                   |  –   |  ●  |  ●  |   S2   |                                                     |
-| Song timeline: loops, recordings and files    |  –   |  ●  |  ●  | Tracks | One drum track, up to fifteen audio                 |
+| Bass, keys, lead and pad tracks               |  –   |  ●  |  ●  |   S2   | Eight sounds; played, recorded or written           |
+| A keyboard that cannot hit a wrong note       |  ●   |  –  |  –  | later  | Play mode, in the Studio                            |
+| Piano roll, with a scale to keep to           |  –   |  ●  |  ●  |   S2   | Fingers, mouse, letter keys or MIDI                 |
+| Song timeline: loops, recordings and files    |  –   |  ●  |  ●  | Tracks | One drum track, up to fifteen more                  |
 | Record from the microphone, with a count-in   |  –   |  ●  |  ●  | Tracks | Asked for when used; delay corrected                |
 | Move, trim, fade, split and duplicate clips   |  –   |  ●  |  ●  | Tracks | Fifty steps of undo                                 |
 | Volume, pan, mute, solo, meter per track      |  –   |  ●  |  ●  | Tracks |                                                     |

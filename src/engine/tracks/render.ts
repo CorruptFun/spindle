@@ -27,7 +27,7 @@ export interface RenderingSong {
  * Every node there is costs time in every block, playing yet or not, so a long
  * song laid down all at once would take a time that grows with its square.
  */
-const PART_SEC = 4;
+const PART_SEC = 0.5;
 
 /**
  * The whole song as audio, faster than it plays: the same player, faders and

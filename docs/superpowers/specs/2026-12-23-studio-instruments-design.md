@@ -1,6 +1,6 @@
 # Studio: Instruments (stage 2 of the recording studio)
 
-Status: the owner asked for this stage to be planned and built in one go. Decisions they have not
+Status: built. The owner asked for this stage to be planned and built in one go. Decisions they have not
 seen are marked **Decided**.
 
 ## Intent

@@ -302,6 +302,14 @@ const TIMELINE_TIPS: readonly Tip[] = [
     text: 'Tap a clip to choose it. Drag it to move it, drag its ends to trim it, and drag its top corners to fade a recording in or out.',
   },
   {
+    mark: SONG,
+    text: 'Press Track to add a bass, keys, a lead or a pad, then Notes to open its piano roll. Tap an empty place for a note, drag it to move it, and drag its right end to change its length. Pick a scale and new notes stay in it.',
+  },
+  {
+    mark: KEY,
+    text: 'Keyboard, in the piano roll, brings out keys to play. Press record and what you play becomes notes; record again to add more on top. Tidy pulls them onto the grid.',
+  },
+  {
     mark: STEPS,
     text: 'M silences a track. S plays only the tracks that have it on.',
   },
@@ -315,7 +323,7 @@ const TIMELINE_TIPS: readonly Tip[] = [
   },
   {
     mark: KEY,
-    text: 'Space plays and stops, R records, S splits, Delete removes a clip, and Ctrl or Cmd with Z undoes.',
+    text: 'Space plays and stops, R records, S splits, Delete removes a clip or the chosen notes, and Ctrl or Cmd with Z undoes. In the piano roll, arrows move notes, and with Shift change their length or octave.',
     desk: 'only',
   },
 ];

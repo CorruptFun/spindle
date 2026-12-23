@@ -1,6 +1,7 @@
 import { clamp, faderToGain } from '@/lib/audio-math';
 import { KeysSynth } from '../keys/KeysSynth';
 import { KEYS_PATCHES } from '../keys/patches';
+import { Room } from '../keys/room';
 import type { StruckNote } from '../keys/types';
 import { peakOf } from '../mixer/levels';
 import { PadBank } from '../sampler/PadBank';
@@ -124,6 +125,11 @@ export class SongPlayer implements SongPlayerControl {
   private readonly strips = new Map<string, Strip>();
   /** One instrument for each instrument track, playing into its strip. */
   private readonly synths = new Map<string, KeysSynth>();
+  /**
+   * The room all the instruments stand in, which costs more than their notes do.
+   * It hears them after their faders, so each one's share of it is as loud as it is.
+   */
+  private room: Room | null = null;
   private readonly buffers = new Map<string, AudioBuffer>();
   private progress = new WeakMap<Run, Progress>();
   private score = SILENCE;
@@ -309,6 +315,7 @@ export class SongPlayer implements SongPlayerControl {
     this.stop();
     this.onEnded = null;
     this.setStrips(new Map());
+    this.room?.dispose();
     this.pads.dispose();
     this.buffers.clear();
     if (typeof document !== 'undefined') {
@@ -429,8 +436,13 @@ export class SongPlayer implements SongPlayerControl {
       if (!strip) continue;
       let synth = this.synths.get(stripId);
       if (!synth) {
-        synth = new KeysSynth(this.context);
+        synth = new KeysSynth(this.context, false);
         synth.output.connect(strip.input);
+        if (!this.room) {
+          this.room = new Room(this.context);
+          this.room.output.connect(this.output);
+        }
+        strip.merge.connect(this.room.input);
         this.synths.set(stripId, synth);
       }
       synth.setVoice(voice);

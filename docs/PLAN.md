@@ -182,7 +182,7 @@ The first stage of the recording studio, and the parts of S3, S4 and S5 it neede
 in [the spec](superpowers/specs/2026-12-23-studio-tracks-design.md).
 
 - A timeline in Mix and Pro, beside the drum machine. A drum track plays the loops, and follows
-  them when they are changed; up to fifteen audio tracks hold recordings and files.
+  them when they are changed; up to fifteen more tracks hold recordings and files.
 - Recording from the microphone with a count-in, corrected for the delay of the device, saved as
   it is made. Every take is kept.
 - Clips: move, trim, fade, split, duplicate, with fifty steps of undo.
@@ -195,10 +195,18 @@ exported file in another app.
 Sample positions, levels and the export are measured in a browser. Real microphones, and timing
 on an iPhone, an iPad and an Android phone, have not been tried.
 
-### S2 · Instruments
+### S2 · Instruments — built for the timeline, waiting on ears and real devices
 
-Next for the timeline too: instrument tracks. Bass, keys and lead sounds from the same synth. A keyboard locked to a scale, so no note is
-wrong. A note editor for melodies. Loops that hold notes as well as drums.
+The second stage of the recording studio. The design is in
+[the spec](superpowers/specs/2026-12-23-studio-instruments-design.md).
+
+- Instrument tracks with eight sounds: the Piano's four, two basses, a lead and a pad.
+- A piano roll to write notes and put right what was played, with a scale to keep to, a grid with
+  triplets, and Tidy to pull notes onto it.
+- Recording what is played on the screen, the computer's letter keys or a MIDI keyboard.
+
+Still to come: a keyboard for Play mode that is locked to a scale, so no note is wrong, and loops
+in the drum machine that hold notes as well as drums.
 
 ### S3 · Songs
 
@@ -271,8 +279,7 @@ owns, which includes anything bought from the iTunes Store. The detail and the s
 ## Decisions needed from the owner
 
 The next piece of work is a choice between the rooms: **M2** (waveforms and tempo at the
-decks), **S2** (instruments in the Studio, which can now use the Piano's keyboard and sounds)
-or **P2** (playing in time).
+decks), **S3** (effects, vocal tuning and automation in the Studio) or **P2** (playing in time).
 
 | #   | Decision                                                                                                                                                                    | Needed by | Default if nobody decides                 |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ----------------------------------------- |

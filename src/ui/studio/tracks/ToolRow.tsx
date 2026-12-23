@@ -46,7 +46,7 @@ export function ToolRow({ size, onOpen, onZoom }: ToolRowProps) {
         <Cap
           icon="recordings"
           label="Recordings"
-          word={words ? 'Recordings' : undefined}
+          word={size === 'wide' ? 'Recordings' : undefined}
           enabled={!still}
           opensSheet
           onPress={() => onOpen('recordings')}

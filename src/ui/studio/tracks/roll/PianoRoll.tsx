@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent } from 'react';
 import { INSTRUMENT_IDS } from '@/engine/keys/types';
 import { isBlackKey, noteName, spokenName } from '@/piano/notes';
@@ -236,6 +236,7 @@ function Roll({ clip, track, row, size }: RollProps) {
     <section
       className={styles.roll}
       data-size={size}
+      data-playing={keyboardOpen}
       aria-label={`Notes of ${track.name}`}
       style={{ ...trackStyle(row), '--keys-width': `${KEYS_WIDTH}px` } as CSSProperties}
     >
@@ -382,7 +383,7 @@ interface NoteViewProps {
   outside: boolean;
 }
 
-function NoteView({ note, x, width, at, chosen, outside }: NoteViewProps) {
+const NoteView = memo(function NoteView({ note, x, width, at, chosen, outside }: NoteViewProps) {
   const name = `${spokenName(note.midi)}, ${spokenPosition(at)}, ${spokenLength(note.length)}`;
   return (
     <button
@@ -405,10 +406,10 @@ function NoteView({ note, x, width, at, chosen, outside }: NoteViewProps) {
       <span className={styles.end} data-part="end" />
     </button>
   );
-}
+});
 
 /** A band for every pitch: darker where the scale does not go, or, without one, for the black keys. */
-function Rows({ scale }: { scale: Scale | null }) {
+const Rows = memo(function Rows({ scale }: { scale: Scale | null }) {
   return PITCHES.map((midi) => (
     <div
       key={midi}
@@ -418,10 +419,10 @@ function Rows({ scale }: { scale: Scale | null }) {
       style={{ top: pitchTop(midi), height: PITCH_HEIGHT }}
     />
   ));
-}
+});
 
 /** The piano on its side, down the left. A press sounds the key, and sliding plays along. */
-function SideKeys({ scale }: { scale: Scale | null }) {
+const SideKeys = memo(function SideKeys({ scale }: { scale: Scale | null }) {
   const playNote = useTracks((state) => state.playNote);
   const releaseNote = useTracks((state) => state.releaseNote);
   const held = useRef<number | null>(null);
@@ -469,4 +470,4 @@ function SideKeys({ scale }: { scale: Scale | null }) {
       ))}
     </div>
   );
-}
+});

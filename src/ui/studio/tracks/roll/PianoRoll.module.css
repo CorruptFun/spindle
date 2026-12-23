@@ -11,6 +11,11 @@
   min-height: 0;
 }
 
+/* The keyboard takes its height from the timeline, not from the notes. */
+.roll[data-playing='true'] {
+  flex-grow: 3;
+}
+
 .roll[data-size='phone'] {
   gap: var(--space-1);
 }

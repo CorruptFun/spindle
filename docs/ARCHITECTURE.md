@@ -50,7 +50,7 @@ src/
     keys/         The keyboard instrument: notes built from oscillators as keys go down.
     sequencer/    Keeps the beat and plays drum loops on the pads.
     sync/         Tempo maths, beat grids, sync, quantize, key lock.
-    tracks/       Plays a song's recordings and drum hits on a timeline, live or into a file.
+    tracks/       Plays a song's recordings, drum hits and notes on a timeline, live or into a file.
     recorder/     The microphone: capture in pieces, and measuring the way out and back.
     worklets/     Code that runs on the audio thread.
   analysis/     Web Workers: waveform peaks, BPM, beat grid, key.
@@ -203,7 +203,7 @@ place, `keyDown` in `state/piano.ts`, so a lesson cannot tell them apart.
 
 `studio/tracks` is plain data and pure functions. A song is tracks of clips; places are in beats,
 and how much of a recording a clip plays is in seconds, so a tempo change moves recordings but
-never stretches them. `buildScore` works a song out into events and hits at times in seconds, and
+never stretches them. `buildScore` works a song out into events, hits and notes at times in seconds, and
 that flat list is all `engine/tracks` knows. `SongPlayer` schedules it a moment ahead on the live
 context; an export gives the same class an offline context, whose clock is stopped every few seconds for
 the next part to be scheduled, so the file is what was heard.
@@ -213,6 +213,13 @@ song's first beat was due, plus the limiter's delay, plus the way out of the spe
 which the browser reports or Check timing measures. Each piece is written to IndexedDB as it
 arrives, with its place in the song, so a crash costs less than a second. Audio is erased only
 when no saved song lists it.
+
+Instrument tracks hold clips of notes, in beats, and `buildScore` adds them to that list. Each has
+a `KeysSynth` of its own playing into its strip, and all of them share one room, which costs more
+than the notes. A note already laid down can be taken back by the handle `noteOn` returned, which
+is how an edit or a cycle's jump ends it. Notes played by hand go to the same synth at once, from
+`playNote` in `state/tracks`; while recording they are kept with the place the song was heard at.
+Songs are saved as version 2; version 1, from before instruments, is still read.
 
 The open song's beat belongs to `state/studio` and is put into the song whenever it is saved.
 
