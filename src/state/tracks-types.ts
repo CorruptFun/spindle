@@ -1,0 +1,131 @@
+import type { WaveformPeaks, DetailPeaks } from '@/analysis/peaks';
+import type { InputDevice } from '@/engine/recorder/types';
+import type { SongSummary, UnfinishedTake } from '@/library/song-store-types';
+import type { Cycle, SnapUnit, SongDoc } from '@/studio/tracks/types';
+
+export type { WaveformPeaks, DetailPeaks };
+
+/** Where a drag or a trim leaves a clip. Beats for places, seconds for fades. */
+export type ClipEdit =
+  | { type: 'move'; start: number; trackId: string }
+  | { type: 'trim-start'; start: number }
+  | { type: 'trim-end'; end: number }
+  | { type: 'fade'; fadeInSec?: number; fadeOutSec?: number };
+
+export type RecordingPhase = 'off' | 'starting' | 'count-in' | 'on' | 'finishing';
+
+export interface TracksState {
+  /** The songs have been read from the device and one is open. */
+  ready: boolean;
+  /** Which face of the Studio is showing (Mix and Pro). */
+  view: 'beat' | 'tracks';
+  /** The open song. Its `beat` is only up to date when it is saved: read the beat from useStudio. */
+  song: SongDoc;
+  songs: readonly SongSummary[];
+  /** False when songs cannot be kept on this device (a private window). */
+  lasting: boolean;
+  /** Takes whose audio is ready to play and draw. */
+  peaks: ReadonlyMap<string, DetailPeaks>;
+
+  playing: boolean;
+  recording: RecordingPhase;
+  /** What is being recorded: where its clip is growing. Its length is read with readRecording. */
+  recordingTrackId: string | null;
+  recordingStart: number;
+  /** Where play begins, in beats. */
+  cursor: number;
+  click: boolean;
+
+  selectedTrackId: string | null;
+  selectedClipId: string | null;
+  snap: SnapUnit;
+  canUndo: boolean;
+  canRedo: boolean;
+
+  armedTrackId: string | null;
+  /** 'asking' while the browser's question is up. */
+  microphone: 'closed' | 'asking' | 'open';
+  monitor: boolean;
+  inputs: readonly InputDevice[];
+  /** The chosen input, '' for the browser's own choice. */
+  inputId: string;
+  /** Correction in ms for the input in use, or null for the browser's own figure. */
+  timingMs: number | null;
+  /** The browser's own figure, in ms. 0 until the microphone is open. */
+  reportedTimingMs: number;
+  checkingTiming: boolean;
+
+  exporting: boolean;
+  unfinished: readonly UnfinishedTake[];
+
+  setView: (view: 'beat' | 'tracks') => void;
+  togglePlay: () => void;
+  stop: () => void;
+  /** Stop, keep what was recorded, and let go of the microphone. For leaving the room or the view. */
+  leave: () => void;
+  setCursor: (beat: number) => void;
+  setClick: (on: boolean) => void;
+  setCycle: (cycle: Cycle) => void;
+  setTempo: (bpm: number) => void;
+  toggleRecord: () => void;
+
+  selectTrack: (id: string | null) => void;
+  selectClip: (id: string | null) => void;
+  setSnap: (snap: SnapUnit) => void;
+  addTrack: () => void;
+  renameTrack: (id: string, name: string) => void;
+  removeTrack: (id: string) => void;
+  /** Up (-1) or down (1) one place. */
+  shiftTrack: (id: string, by: -1 | 1) => void;
+  setVolume: (id: string, volume: number) => void;
+  setPan: (id: string, pan: number) => void;
+  toggleMute: (id: string) => void;
+  toggleSolo: (id: string) => void;
+
+  /** What the tracks would be after an edit, for drawing it while the finger is still down. */
+  previewEdit: (clipId: string, edit: ClipEdit) => SongDoc['tracks'];
+  editClip: (clipId: string, edit: ClipEdit) => void;
+  /** Split the selected clip at the playhead. */
+  splitSelected: () => void;
+  duplicateSelected: () => void;
+  deleteSelected: () => void;
+  /** Put a loop at the end of the drum track, or at a beat. */
+  addLoop: (slot: number, atBeat?: number) => void;
+  undo: () => void;
+  redo: () => void;
+
+  toggleArm: (trackId: string) => void;
+  setMonitor: (on: boolean) => void;
+  chooseInput: (id: string) => void;
+  setTimingMs: (ms: number | null) => void;
+  checkTiming: () => Promise<void>;
+
+  /** Ask for a file, or take ones that were dropped. */
+  importFiles: (files?: readonly File[], trackId?: string, atBeat?: number) => Promise<void>;
+  placeTake: (takeId: string) => void;
+  deleteTake: (takeId: string) => void;
+  /** Play a take on its own, or stop it. */
+  auditionTake: (takeId: string) => void;
+  auditioning: string | null;
+
+  newSong: () => Promise<void>;
+  openSong: (id: string) => Promise<void>;
+  renameSong: (name: string) => void;
+  duplicateSong: () => Promise<void>;
+  deleteSong: (id: string) => Promise<void>;
+  keepUnfinished: () => Promise<void>;
+  discardUnfinished: () => Promise<void>;
+
+  /** Resolves to true once the file has been handed to the browser. */
+  exportSong: (options: { sampleRate: 44100 | 48000; bits: 16 | 24 }) => Promise<boolean>;
+  cancelExport: () => void;
+
+  /** Frame-loop readers: never put these in React state. All cheap. */
+  /** Where the song is, in beats: the playhead. The cursor when stopped. */
+  readPosition: () => number;
+  readTrackLevel: (id: string) => number;
+  readMasterLevel: () => number;
+  readInputLevel: () => number;
+  /** 0..1 */
+  readExportProgress: () => number;
+}

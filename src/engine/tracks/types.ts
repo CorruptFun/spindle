@@ -1,0 +1,81 @@
+import type { PadSound } from '../sampler/types';
+
+/** A stretch of recorded audio, placed in the song. All times in seconds. */
+export interface AudioEvent {
+  /** The track it plays through. */
+  readonly stripId: string;
+  /** The buffer it plays: see SongPlayerControl.setBuffer. */
+  readonly bufferId: string;
+  readonly atSec: number;
+  readonly offsetSec: number;
+  readonly durationSec: number;
+  readonly fadeInSec: number;
+  readonly fadeOutSec: number;
+}
+
+export interface DrumHit {
+  readonly pad: number;
+  readonly velocity: number;
+  readonly atSec: number;
+}
+
+/** A song worked out as things that happen at times: all a player needs to know. */
+export interface SongScore {
+  readonly events: readonly AudioEvent[];
+  /** In order of time. They play through `drumStripId`. */
+  readonly hits: readonly DrumHit[];
+  readonly drumStripId: string;
+  readonly secPerBeat: number;
+  readonly beatsPerBar: number;
+  /** Where the last clip ends. */
+  readonly endSec: number;
+}
+
+/** How one track sits in the mix. */
+export interface StripSettings {
+  /** Fader travel, 0..1. */
+  readonly volume: number;
+  readonly pan: number;
+  /** False when it is muted, or another track is soloed. */
+  readonly audible: boolean;
+}
+
+export interface SongCycle {
+  readonly startSec: number;
+  readonly endSec: number;
+}
+
+export interface PlayOptions {
+  readonly fromSec: number;
+  /** Beats of clicks before the song starts. */
+  readonly countInBeats?: number;
+  /** Play straight through: ignore the cycle and do not stop at the end. */
+  readonly recording?: boolean;
+}
+
+/** Everything the rest of the app may do to the player of songs. */
+export interface SongPlayerControl {
+  /** Change what plays. While playing, whatever did not change carries on undisturbed. */
+  setScore(score: SongScore): void;
+  setStrips(strips: ReadonlyMap<string, StripSettings>): void;
+  setBuffer(id: string, buffer: AudioBuffer | null): void;
+  setKit(sounds: readonly PadSound[]): void;
+  setCycle(cycle: SongCycle | null): void;
+  /** A click on every beat while playing. */
+  setClick(on: boolean): void;
+
+  /** Returns the time on the audio context's clock at which `fromSec` sounds. */
+  play(options: PlayOptions): number;
+  stop(): void;
+  readonly playing: boolean;
+  /**
+   * Where in the song is being heard, in seconds; before `fromSec` during a
+   * count-in. The last place when stopped. Cheap enough to call every frame.
+   */
+  positionSec(): number;
+  /** Peak level of a track after its fader. For meters: call every frame. */
+  stripLevel(id: string): number;
+  /** The song played out and stopped by itself. */
+  onEnded: (() => void) | null;
+  dispose(): void;
+}
