@@ -1,6 +1,6 @@
 # Studio: Tracks (stage 1 of the recording studio)
 
-Status: draft, waiting for the owner's approval.
+Status: approved and built.
 
 ## Intent
 
