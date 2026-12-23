@@ -49,8 +49,8 @@ function Loops() {
               className={styles.loop}
               aria-label={`Add ${name}, ${slot.bars === 1 ? '1 bar' : `${slot.bars} bars`}`}
               onClick={() => {
-                if (place === 'end') addLoop(index);
-                else addLoop(index, useTracks.getState().readPosition());
+                const at = place === 'end' ? undefined : useTracks.getState().readPosition();
+                if (!addLoop(index, at)) return;
                 setAdded((last) => ({
                   name,
                   times: last?.name === name ? last.times + 1 : 1,

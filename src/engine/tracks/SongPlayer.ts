@@ -88,8 +88,9 @@ const SILENCE: SongScore = {
  * Plays a song: recordings and drum hits, each through its own track's fader.
  *
  * It works on any audio context. Live, it wakes on a timer and schedules what
- * is due a moment ahead, at exact times. For a file, `playWhole` schedules
- * everything at once, so what is exported is what was heard.
+ * is due a moment ahead, at exact times. For a file, renderSong stops the
+ * offline clock now and then and has it do the same, so what is exported is
+ * what was heard.
  */
 export class SongPlayer implements SongPlayerControl {
   onEnded: (() => void) | null = null;
@@ -105,8 +106,10 @@ export class SongPlayer implements SongPlayerControl {
   private progress = new WeakMap<Run, Progress>();
   private score = SILENCE;
   private keys: string[] = [];
+  private cycle: SongCycle | null = null;
   private clickOn = false;
   private recording = false;
+  private offline = false;
   private startedAt = 0;
   private startedFrom = 0;
   private lastPosition = 0;
@@ -195,13 +198,16 @@ export class SongPlayer implements SongPlayerControl {
   }
 
   setCycle(cycle: SongCycle | null): void {
+    // Handed over again with every edit, and mostly the same: nothing may be disturbed then.
+    if (cycle?.startSec === this.cycle?.startSec && cycle?.endSec === this.cycle?.endSec) return;
+    this.cycle = cycle;
     this.transport.setCycle(cycle);
     if (!this.playing || this.recording) return;
-    // A jump may already be laid down a moment ahead. Carrying on from here is simpler than unpicking it.
-    if (this.transport.runs.some((run) => run.endsAt !== Infinity)) {
-      const from = this.transport.position(this.context.currentTime);
-      this.play({ fromSec: from });
-    }
+    const from = this.transport.position(this.context.currentTime);
+    // A jump may already be laid down a moment ahead, or the song may be past where the new cycle
+    // would have caught it. Carrying on from here is simpler than unpicking either.
+    const jumping = this.transport.runs.some((run) => run.endsAt !== Infinity);
+    if (jumping || (cycle && from >= cycle.endSec)) this.play({ fromSec: from });
   }
 
   setClick(on: boolean): void {
@@ -214,10 +220,19 @@ export class SongPlayer implements SongPlayerControl {
     return this.begin(this.context.currentTime + START_DELAY_SEC, fromSec, countInBeats, recording);
   }
 
-  /** Lay down the whole song at once, from the top. For an offline context. */
-  playWhole(): void {
-    this.lookahead = Infinity;
+  /**
+   * Play from the top on an offline context, whose clock no timer can follow:
+   * lays down what is due before `untilSec`. Ask for the rest with `layDown`.
+   */
+  playOffline(untilSec: number): void {
+    this.offline = true;
+    this.lookahead = untilSec;
     this.begin(0, 0, 0, true);
+  }
+
+  /** Lay down everything due before `untilSec` that is not yet. */
+  layDown(untilSec: number): void {
+    this.fill(this.context.currentTime, untilSec);
   }
 
   stop(): void {
@@ -267,7 +282,7 @@ export class SongPlayer implements SongPlayerControl {
     this.startedFrom = fromSec;
     this.transport.start(at, fromSec, countInSec);
     this.fill(this.context.currentTime, this.context.currentTime + this.lookahead);
-    if (this.lookahead !== Infinity) this.timer = setInterval(this.tick, TICK_MS);
+    if (!this.offline) this.timer = setInterval(this.tick, TICK_MS);
     return this.startedAt + countInSec;
   }
 

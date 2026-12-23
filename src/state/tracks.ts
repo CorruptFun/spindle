@@ -24,6 +24,7 @@ import { decodeAudioFile, isAudioFile, pickAudioFiles } from '@/sources/local';
 import { TrackLoadError } from '@/sources/types';
 import { renderKit } from '@/studio';
 import {
+  audibleTracks,
   addAudioTrack,
   addLoopClip,
   audioSeconds,
@@ -70,7 +71,7 @@ import {
   type Tracks,
 } from '@/studio/tracks';
 import { useBooth } from './booth';
-import { stopKeepingBeat, useStudio } from './studio';
+import { beatOwner, setBeatOwner, stopKeepingBeat, useStudio } from './studio';
 import type { ClipEdit, TracksState } from './tracks-types';
 
 export type { ClipEdit, RecordingPhase, TracksState } from './tracks-types';
@@ -104,6 +105,10 @@ const MICROPHONE_PROBLEMS: Record<MicrophoneProblem, string> = {
 
 const FULL = 'There is no room left on this device.';
 const TOO_MUCH_AUDIO = `A song can hold ${MAX_SONG_AUDIO_SEC / 60} minutes of recordings (stereo files count double). Remove a clip to make room.`;
+
+const NO_TRACK = 'This song has no room for another track. The sound is in Recordings.';
+const NOT_KEPT =
+  'This browser is not keeping songs on this device. Export what you want to keep before you close the app.';
 
 type Audio = readonly Float32Array[];
 
@@ -158,6 +163,11 @@ let playerBeatSec = secPerBeat(120);
 let kitInPlayer: string | null = null;
 const toldAboutTempo = new Set<string>();
 let toldAboutSaving = false;
+let remindedNotKept = false;
+/** The song that was asked to be left although it is not all saved. Asking again leaves it. */
+let leavingUnsaved: string | null = null;
+/** Takes the device refused: in memory until the app closes, or another song is opened. */
+const unstored = new Set<string>();
 
 function notify(message: string): void {
   useBooth.getState().notify(message);
@@ -227,13 +237,15 @@ function withRecording(
   take: Take,
   place: Omit<TakePlace, 'songId'>,
   bpm: number,
-): { takes: readonly Take[]; tracks: Tracks; clipId: string } {
+): { takes: readonly Take[]; tracks: Tracks; clipId: string; noTrack: boolean } {
   const takes = [...song.takes.filter((known) => known.id !== take.id), take];
   const clipId = newId();
   const lengthSec = takeSeconds(take) - place.offsetSec;
-  if (lengthSec < MIN_AUDIO_CLIP_SEC) return { takes, tracks: song.tracks, clipId };
+  if (lengthSec < MIN_AUDIO_CLIP_SEC) return { takes, tracks: song.tracks, clipId, noTrack: false };
   const known = song.tracks.some((track) => track.id === place.trackId && track.kind === 'audio');
   const tracks = known ? song.tracks : addAudioTrack(song.tracks);
+  // Full of tracks: what is on the last one is not this take's to replace.
+  if (!known && tracks === song.tracks) return { takes, tracks, clipId, noTrack: true };
   const clip = {
     id: clipId,
     start: place.startBeat,
@@ -244,7 +256,12 @@ function withRecording(
     fadeOutSec: 0,
   };
   const trackId = known ? place.trackId : tracks.at(-1)!.id;
-  return { takes, tracks: placeClip(tracks, trackId, clip, { bpm, takes }), clipId };
+  return {
+    takes,
+    tracks: placeClip(tracks, trackId, clip, { bpm, takes }),
+    clipId,
+    noTrack: false,
+  };
 }
 
 function importProblem(error: unknown): string {
@@ -324,12 +341,14 @@ export const useTracks = create<TracksState>()((set, get) => {
     set({ playing: true });
   };
 
+  let tempoTimer: ReturnType<typeof setTimeout> | undefined;
+
   const stopPlaying = (): void => {
+    clearTimeout(tempoTimer);
     engine?.song.stop();
     if (get().playing) set({ playing: false });
   };
 
-  let tempoTimer: ReturnType<typeof setTimeout> | undefined;
   /** The beat changed under the song: a loop, the kit, the swing or the tempo. */
   const beatChanged = (): void => {
     if (!get().playing || secPerBeat(beat().bpm) === playerBeatSec) {
@@ -338,6 +357,7 @@ export const useTracks = create<TracksState>()((set, get) => {
     }
     clearTimeout(tempoTimer);
     tempoTimer = setTimeout(() => {
+      if (recordingNow()) return;
       const at = get().readPosition();
       const playing = get().playing;
       if (playing) engine?.song.stop();
@@ -368,6 +388,7 @@ export const useTracks = create<TracksState>()((set, get) => {
       try {
         await store.saveSong(song);
         toldAboutSaving = false;
+        leavingUnsaved = null;
         set({ songs: await store.songs() });
         return true;
       } catch (error) {
@@ -525,6 +546,15 @@ export const useTracks = create<TracksState>()((set, get) => {
     }
   };
 
+  /** What is recorded or added now is gone when the app closes. */
+  const remindNotKept = (): void => {
+    if (!store || store.lasting || remindedNotKept) return;
+    // Whatever else is being said comes first. There is always the next recording.
+    if (useBooth.getState().notice !== null) return;
+    remindedNotKept = true;
+    notify(NOT_KEPT);
+  };
+
   const roomFor = (monoSeconds: number): boolean => {
     const { tracks, takes } = get().song;
     return audioSeconds(tracks, takes) + monoSeconds <= MAX_SONG_AUDIO_SEC;
@@ -607,6 +637,7 @@ export const useTracks = create<TracksState>()((set, get) => {
       current.writing = (store?.beginTake(take, place) ?? Promise.resolve()).catch(
         (error: unknown) => {
           current.failed = error;
+          if (session === current) void finishRecording();
         },
       );
     }
@@ -734,6 +765,7 @@ export const useTracks = create<TracksState>()((set, get) => {
     const next = withRecording(song, take, place, beat().bpm);
     set({ song: { ...song, takes: next.takes } });
     if (change(next.tracks)) get().selectClip(next.clipId);
+    if (next.noTrack) notify(NO_TRACK);
   };
 
   /** A recording cut short by the app closing goes where it was being made, or else into the open song. */
@@ -751,7 +783,7 @@ export const useTracks = create<TracksState>()((set, get) => {
       const next = withRecording(other, whole, place, other.beat.bpm);
       if (!(await saveDoc({ ...other, takes: next.takes, tracks: next.tracks }))) return;
       await store.finishTake(take.id);
-      notify(`The recording is back in “${other.name}”.`);
+      notify(next.noTrack ? NO_TRACK : `The recording is back in “${other.name}”.`);
       return;
     }
     holdAudio(take.id, found.channels, found.sampleRate);
@@ -785,6 +817,11 @@ export const useTracks = create<TracksState>()((set, get) => {
       if (current.offsetSec === null || seconds < MIN_AUDIO_CLIP_SEC) {
         // Stopped during the count-in: nothing was recorded, so nothing is left behind.
         await store?.discardTake(current.id).catch(() => undefined);
+        if (current.failed !== null) {
+          notify(
+            `${current.failed instanceof StoreFullError ? FULL : 'Recordings cannot be saved on this device.'} Nothing was recorded.`,
+          );
+        }
         return;
       }
 
@@ -803,6 +840,8 @@ export const useTracks = create<TracksState>()((set, get) => {
       if (saved && (current.failed === null || kept)) {
         await store?.finishTake(take.id).catch(() => undefined);
       }
+      if (current.failed !== null && !kept) unstored.add(take.id);
+      if (saved && current.failed === null) remindNotKept();
       if (current.failed !== null) {
         notify(
           `${current.failed instanceof StoreFullError ? FULL : 'The recording could not be saved.'} ${
@@ -834,7 +873,10 @@ export const useTracks = create<TracksState>()((set, get) => {
   /** Make a song the open one. Its beat goes to the Beat view, unless that is where it came from. */
   const show = (song: SongDoc, beatIsLive = false): void => {
     forgetAudio();
+    unstored.clear();
+    leavingUnsaved = null;
     history = EMPTY_HISTORY;
+    closeMicrophone();
     set({
       song,
       ready: true,
@@ -844,10 +886,28 @@ export const useTracks = create<TracksState>()((set, get) => {
       canUndo: false,
       canRedo: false,
     });
+    setBeatOwner(song.id);
     if (!beatIsLive) useStudio.getState().openBeat(song.beat);
     if (store?.lasting) write(OPEN_SONG_KEY, song.id);
     sync();
     void loadUsedAudio();
+  };
+
+  /**
+   * Finish with the open song before another is shown. False when that would
+   * lose something, which the person has been told and has not yet accepted.
+   */
+  const finishWithSong = async (): Promise<boolean> => {
+    await settle();
+    const { song } = get();
+    const saved = await saveNow();
+    if (saved && !song.takes.some((take) => unstored.has(take.id))) return true;
+    if (leavingUnsaved === song.id) return true;
+    leavingUnsaved = song.id;
+    notify(
+      `“${song.name}” is not all saved on this device. Export it first, or choose again to leave it as it is.`,
+    );
+    return false;
   };
 
   const songNames = () => get().songs.map((song) => song.name);
@@ -1042,14 +1102,15 @@ export const useTracks = create<TracksState>()((set, get) => {
 
     addLoop(slot, atBeat) {
       const loop = beat().slots[slot];
-      if (!editable() || !loop) return;
+      if (!editable() || !loop) return false;
       const id = newId();
       const { tracks } = get().song;
       if (change(addLoopClip(tracks, slot, loop.bars, context(), atBeat, id))) {
         set({ selectedClipId: id, selectedTrackId: tracks[0]!.id });
-      } else {
-        notify('The song is full: there is no room for another loop there.');
+        return true;
       }
+      notify('The song is full: there is no room for another loop there.');
+      return false;
     },
 
     undo() {
@@ -1160,14 +1221,28 @@ export const useTracks = create<TracksState>()((set, get) => {
             return;
           }
           await storeTake(take, channels);
-          // The song was changed, or a recording begun, while the file was being read.
-          if (get().song.id !== songId || !editable()) {
+          if (get().song.id !== songId) {
             await store?.discardTake(take.id);
+            notify(
+              'The file was not added, because another song was opened while it was being read.',
+            );
             return;
           }
           holdAudio(take.id, channels, take.sampleRate);
+          if (!editable()) {
+            // Clips stay as they are while recording. It can be placed afterwards.
+            set({ song: { ...get().song, takes: [...get().song.takes, take] } });
+            if (await saveNow()) await store?.finishTake(take.id);
+            notify(
+              `“${take.name}” is in Recordings, to be placed when you have finished recording.`,
+            );
+            continue;
+          }
           addRecording(take, { trackId: target ?? '', startBeat: at, offsetSec: 0 });
-          if (await saveNow()) await store?.finishTake(take.id);
+          if (await saveNow()) {
+            await store?.finishTake(take.id);
+            remindNotKept();
+          }
           // Each file after the first gets a track of its own.
           target = undefined;
         } catch (error) {
@@ -1253,16 +1328,14 @@ export const useTracks = create<TracksState>()((set, get) => {
     },
 
     async newSong() {
-      await settle();
-      await saveNow();
+      if (!(await finishWithSong())) return;
       show(newSong(freeName(NEW_SONG, songNames())));
       await saveNow();
     },
 
     async openSong(id) {
       if (id === get().song.id) return;
-      await settle();
-      await saveNow();
+      if (!(await finishWithSong())) return;
       const song = parseSong(await store?.loadSong(id).catch(() => null));
       if (song) show(song);
       else notify('That song could not be opened. It has been left as it is.');
@@ -1276,8 +1349,7 @@ export const useTracks = create<TracksState>()((set, get) => {
     },
 
     async duplicateSong() {
-      await settle();
-      await saveNow();
+      if (!(await finishWithSong())) return;
       const { song } = get();
       show(copySong({ ...song, beat: beat() }, freeName(song.name, songNames())));
       await saveNow();
@@ -1337,9 +1409,17 @@ export const useTracks = create<TracksState>()((set, get) => {
       try {
         // A render that was cancelled cannot be stopped, only ignored. Two at once would need twice the memory.
         await rendering?.done.catch(() => undefined);
-        const used = usedTakes(song.tracks);
+        // A track that is not heard holds nothing up.
+        const heard = audibleTracks(song.tracks);
+        const used = usedTakes(song.tracks.filter((track) => heard.has(track.id)));
         for (const id of used) {
-          if (!(await loadAudio(id))) throw new Error('A recording is missing');
+          if (await loadAudio(id)) continue;
+          if (token !== renderToken) return false;
+          const name = song.takes.find((take) => take.id === id)?.name ?? 'A recording';
+          notify(
+            `“${name}” could not be read from this device. Mute its track or delete its clip to export without it.`,
+          );
+          return false;
         }
         if (token !== renderToken) return false;
         const project = beat();
@@ -1371,6 +1451,7 @@ export const useTracks = create<TracksState>()((set, get) => {
 
     cancelExport() {
       renderToken += 1;
+      rendering?.cancel();
       set({ exporting: false });
     },
 
@@ -1420,8 +1501,8 @@ export const useTracks = create<TracksState>()((set, get) => {
     const known = lastId !== null && songs.some((song) => song.id === lastId);
     const last = known ? parseSong(await store.loadSong(lastId)) : null;
     if (last) {
-      // The Beat view was reading its beat from the device before this one arrived, and that is the newer.
-      show(last, true);
+      // The beat on the device is the newer, when it is this song's: it is written at once.
+      show(last, beatOwner() === last.id);
     } else {
       // Either there were no songs before, or the last one cannot be read. Both ways the beat on
       // the device is worth keeping, and becomes a song. A song with no beat of its own is opened.
@@ -1481,7 +1562,9 @@ function onlyCopy(): Promise<boolean> {
 export async function openSongs(): Promise<void> {
   if (await onlyCopy()) {
     try {
-      await wiring.load(await openSongStore());
+      const opened = await openSongStore();
+      await wiring.load(opened);
+      if (!opened.lasting) notify(NOT_KEPT);
       return;
     } catch (error) {
       console.warn('The songs on this device could not be read:', error);

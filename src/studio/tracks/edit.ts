@@ -97,6 +97,25 @@ function withClip(clips: readonly Clip[], clip: Clip, bpm: number): Clip[] {
   return next.sort((a, b) => a.start - b.start);
 }
 
+/**
+ * A clip with one edge moved, making room only on the side of that edge and
+ * only if it grew. Clips may already overlap, after a change of tempo, and
+ * pulling an edge about must not cut a neighbour it was not pulled over.
+ */
+function withEdgeMoved(track: Track, was: Clip, next: Clip, bpm: number): Track {
+  const left = next.start < was.start;
+  const right = clipEnd(next, bpm) > clipEnd(was, bpm) + EPSILON;
+  const others = track.clips.filter((clip) => clip.id !== was.id);
+  const inTheWay = (clip: Clip) =>
+    (left && clip.start < was.start) || (right && clip.start >= was.start);
+  const made = withClip(others.filter(inTheWay), next, bpm);
+  const clips = [...made, ...others.filter((clip) => !inTheWay(clip))];
+  return withClips(
+    track,
+    clips.sort((a, b) => a.start - b.start),
+  );
+}
+
 function mapTrack(tracks: Tracks, id: string, change: (track: Track) => Track): Tracks {
   let changed = false;
   const next = tracks.map((track) => {
@@ -191,7 +210,7 @@ export function trimClipStart(
       length: clip.length - moved,
       offset: wrapOffset(clip.offset + moved),
     };
-    return placeClip(tracks, track.id, next, context);
+    return mapTrack(tracks, track.id, (owner) => withEdgeMoved(owner, clip, next, context.bpm));
   }
   const beat = secPerBeat(context.bpm);
   const at = clamp(start, Math.max(0, clip.start - clip.offsetSec / beat), last);
@@ -203,7 +222,7 @@ export function trimClipStart(
     offsetSec: Math.max(0, clip.offsetSec + movedSec),
     lengthSec: clip.lengthSec - movedSec,
   });
-  return placeClip(tracks, track.id, next, context);
+  return mapTrack(tracks, track.id, (owner) => withEdgeMoved(owner, clip, next, context.bpm));
 }
 
 /** Drag a clip's right edge. A loop goes round again; a recording stops where it stops. */
@@ -221,7 +240,8 @@ export function trimClipEnd(
   if (!isAudioClip(clip)) {
     const length = clamp(toStep(end), least, Math.max(least, limit)) - clip.start;
     if (length === clip.length) return tracks;
-    return placeClip(tracks, track.id, { ...clip, length }, context);
+    const next = { ...clip, length };
+    return mapTrack(tracks, track.id, (owner) => withEdgeMoved(owner, clip, next, context.bpm));
   }
   const take = context.takes.find((known) => known.id === clip.takeId);
   if (!take) return tracks;
@@ -229,7 +249,8 @@ export function trimClipEnd(
   const wanted = (clamp(end, least, Math.max(least, limit)) - clip.start) * beat;
   const lengthSec = Math.min(wanted, takeSeconds(take) - clip.offsetSec);
   if (Math.abs(lengthSec - clip.lengthSec) < EPSILON) return tracks;
-  return placeClip(tracks, track.id, fitFades({ ...clip, lengthSec }), context);
+  const next = fitFades({ ...clip, lengthSec });
+  return mapTrack(tracks, track.id, (owner) => withEdgeMoved(owner, clip, next, context.bpm));
 }
 
 export function fadeClip(

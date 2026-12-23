@@ -156,6 +156,36 @@ describe('changing a clip', () => {
   });
 });
 
+describe('trimming where a faster tempo has made clips overlap', () => {
+  // Two seconds each: at 120 four beats long, so the first runs two beats into the second.
+  const two = (): Tracks => {
+    const base = addAudioTrack([newSong('Song').tracks[0]!], 'a');
+    const clip = (id: string, start: number): AudioClip => ({
+      id,
+      start,
+      takeId: TAKE.id,
+      offsetSec: 1,
+      lengthSec: 2,
+      fadeInSec: 0,
+      fadeOutSec: 0,
+    });
+    return base.map((track) =>
+      track.id === 'a'
+        ? ({ ...track, clips: [clip('one', 2), clip('two', 4)] } as typeof track)
+        : track,
+    );
+  };
+  const context = { bpm: 120, takes: [TAKE] };
+  const second = (tracks: Tracks) => tracks[1]!.clips.find((clip) => clip.id === 'two');
+
+  it('leaves the neighbour whole when an edge is pulled in, or out on the other side', () => {
+    const before = two();
+    expect(second(trimClipStart(before, 'one', 3, context))).toEqual(second(before));
+    expect(second(trimClipStart(before, 'one', 1, context))).toEqual(second(before));
+    expect(second(trimClipEnd(before, 'one', 5, context))).toEqual(second(before));
+  });
+});
+
 describe('tracks', () => {
   it('stops at fifteen audio tracks and keeps the drums first', () => {
     let tracks = newSong('t').tracks;

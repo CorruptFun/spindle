@@ -26,6 +26,7 @@ import {
 /** The beat of the song that is open. The song itself is kept with the others: see state/tracks. */
 const STORAGE_KEY = `${BRAND.storagePrefix}.studio.v2`;
 /** Where the beat was kept before there were songs. Read once, never written, so an older version still finds it. */
+const OWNER_KEY = `${STORAGE_KEY}.song`;
 const OLD_STORAGE_KEY = `${BRAND.storagePrefix}.studio.v1`;
 /** Wait for a pause in the edits before writing the beat to the device. */
 const SAVE_DELAY_MS = 400;
@@ -49,6 +50,28 @@ function loadProject(): StudioProject {
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let keeping = true;
+/** The song the beat on the device belongs to. */
+let owner = readOwner();
+
+function readOwner(): string | null {
+  try {
+    return localStorage.getItem(OWNER_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function beatOwner(): string | null {
+  return owner;
+}
+
+/**
+ * Say which song the beat belongs to from here on. It is written with the
+ * beat, so that a beat is never taken for the newest of another song.
+ */
+export function setBeatOwner(songId: string): void {
+  owner = songId;
+}
 
 /**
  * Do not write the beat to the device from here on. For a second copy of the
@@ -70,6 +93,7 @@ function saveNow(project: StudioProject): void {
   if (!keeping) return;
   try {
     localStorage.setItem(STORAGE_KEY, serializeProject(project));
+    if (owner !== null) localStorage.setItem(OWNER_KEY, owner);
   } catch {
     // Nothing to do: see loadProject.
   }

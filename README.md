@@ -74,10 +74,12 @@ The app runs entirely on your device.
   microphone's timing is corrected, and in the Piano room your settings and the stars you have
   earned. Clearing the browser's data for the site erases them, so export songs you want to keep.
 - **It asks for nothing unless you ask it to.** No camera, location or notifications. Two
-  controls make the browser ask you something:
+  things make the browser ask you something:
   - **Recording in the Studio** (Mix and Pro) asks for the microphone, the first time you arm a
     track, press record or check the timing. The microphone is let go when no track is armed or
-    you leave the song. Recordings are kept on the device and go nowhere else.
+    you leave the song. Recordings are kept on the device and go nowhere else. The first one may
+    also make the browser ask whether the site can store data for good, so that it is not cleared
+    to make room.
   - **The MIDI switch in the Piano room** asks whether the app may listen to a MIDI keyboard
     plugged into the device. The notes you play are used to make sound on the device and go
     nowhere else.

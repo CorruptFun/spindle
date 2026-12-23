@@ -89,8 +89,8 @@ export interface TracksState {
   splitSelected: () => void;
   duplicateSelected: () => void;
   deleteSelected: () => void;
-  /** Put a loop at the end of the drum track, or at a beat. */
-  addLoop: (slot: number, atBeat?: number) => void;
+  /** Put a loop at the end of the drum track, or at a beat. False when it could not be. */
+  addLoop: (slot: number, atBeat?: number) => boolean;
   undo: () => void;
   redo: () => void;
 

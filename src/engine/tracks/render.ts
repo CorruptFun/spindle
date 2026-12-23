@@ -18,7 +18,16 @@ export interface RenderingSong {
   readonly done: Promise<Float32Array<ArrayBuffer>[]>;
   /** 0..1. Cheap enough to call every frame. */
   progress(): number;
+  /** Not wanted any more. `done` still settles, soon, with nothing useful. */
+  cancel(): void;
 }
+
+/**
+ * The clock stops this often for the next part of the song to be laid down.
+ * Every node there is costs time in every block, playing yet or not, so a long
+ * song laid down all at once would take a time that grows with its square.
+ */
+const PART_SEC = 4;
 
 /**
  * The whole song as audio, faster than it plays: the same player, faders and
@@ -36,12 +45,33 @@ export function renderSong({ score, strips, buffers, kit, sampleRate }: SongRend
   buffers.forEach((buffer, id) => player.setBuffer(id, buffer));
   player.setKit(kit);
   player.setScore(score);
-  player.playWhole();
+  let cancelled = false;
+  // Firefox cannot stop an offline clock. There the whole song is laid down at once.
+  if (typeof context.suspend === 'function') {
+    player.playOffline(PART_SEC * 2);
+    for (let at = PART_SEC; at < seconds; at += PART_SEC) {
+      void context.suspend(at).then(() => {
+        if (!cancelled) player.layDown(at + PART_SEC * 2);
+        return context.resume();
+      });
+    }
+  } else {
+    player.playOffline(Infinity);
+  }
 
   const done = context.startRendering().then((audio) => {
-    player.dispose();
+    if (!cancelled) player.dispose();
     // The limiter holds everything back a little: take that off the front, so beat one is at zero.
     return [0, 1].map((channel) => audio.getChannelData(channel).subarray(held));
   });
-  return { done, progress: () => Math.min(1, context.currentTime / (seconds || 1)) };
+  return {
+    done,
+    progress: () => Math.min(1, context.currentTime / (seconds || 1)),
+    // An offline context cannot be stopped, but with nothing in it, it is soon over.
+    cancel: () => {
+      cancelled = true;
+      player.dispose();
+      mixer.output.disconnect();
+    },
+  };
 }

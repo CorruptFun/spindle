@@ -67,8 +67,7 @@ function AddToSong({ slot, name }: { slot: number; name: string }) {
       disabled={!ready}
       aria-label={`Add ${name} to the song`}
       onClick={() => {
-        addLoop(slot);
-        setAdded(true);
+        if (addLoop(slot)) setAdded(true);
       }}
     >
       <span aria-live="polite">{added ? 'Added' : 'Add to song'}</span>

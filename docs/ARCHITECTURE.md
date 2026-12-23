@@ -205,8 +205,8 @@ place, `keyDown` in `state/piano.ts`, so a lesson cannot tell them apart.
 and how much of a recording a clip plays is in seconds, so a tempo change moves recordings but
 never stretches them. `buildScore` works a song out into events and hits at times in seconds, and
 that flat list is all `engine/tracks` knows. `SongPlayer` schedules it a moment ahead on the live
-context; an export gives the same class an offline context and lets it schedule everything, so
-the file is what was heard.
+context; an export gives the same class an offline context, whose clock is stopped every few seconds for
+the next part to be scheduled, so the file is what was heard.
 
 A recording is stamped with the audio clock as it is captured. Where it belongs is the time the
 song's first beat was due, plus the limiter's delay, plus the way out of the speaker and back in,
