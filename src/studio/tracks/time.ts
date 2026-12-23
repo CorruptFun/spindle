@@ -1,0 +1,63 @@
+/** Where things are on the timeline: beats, seconds and the ends of clips. */
+import {
+  MAX_SONG_SEC,
+  takeSeconds,
+  type AudioClip,
+  type Clip,
+  type DrumClip,
+  type Take,
+  type Tracks,
+} from './types';
+
+export function secPerBeat(bpm: number): number {
+  return 60 / bpm;
+}
+
+export function isAudioClip(clip: Clip): clip is AudioClip {
+  return 'takeId' in clip;
+}
+
+export function isDrumClip(clip: Clip): clip is DrumClip {
+  return 'slot' in clip;
+}
+
+/** How long a clip lasts, in beats, at a tempo. */
+export function clipBeats(clip: Clip, bpm: number): number {
+  return isAudioClip(clip) ? clip.lengthSec / secPerBeat(bpm) : clip.length;
+}
+
+export function clipEnd(clip: Clip, bpm: number): number {
+  return clip.start + clipBeats(clip, bpm);
+}
+
+/** The beat at which the last clip ends. 0 for an empty song. */
+export function songEnd(tracks: Tracks, bpm: number): number {
+  let end = 0;
+  for (const track of tracks) {
+    for (const clip of track.clips) end = Math.max(end, clipEnd(clip, bpm));
+  }
+  return end;
+}
+
+/** The last beat a song may reach. */
+export function maxBeat(bpm: number): number {
+  return MAX_SONG_SEC / secPerBeat(bpm);
+}
+
+/** The takes that clips play. */
+export function usedTakes(tracks: Tracks): Set<string> {
+  const used = new Set<string>();
+  for (const track of tracks) {
+    if (track.kind === 'audio') for (const clip of track.clips) used.add(clip.takeId);
+  }
+  return used;
+}
+
+/** Audio held in memory for the song, in seconds of mono: stereo counts double, a take used twice once. */
+export function audioSeconds(tracks: Tracks, takes: readonly Take[]): number {
+  const used = usedTakes(tracks);
+  return takes.reduce(
+    (sum, take) => (used.has(take.id) ? sum + takeSeconds(take) * take.channels : sum),
+    0,
+  );
+}

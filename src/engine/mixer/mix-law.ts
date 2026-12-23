@@ -23,6 +23,13 @@ export const LIMITER = {
 } as const;
 
 /**
+ * How far a browser's DynamicsCompressorNode holds the sound back so that it
+ * can see peaks coming. The specification leaves the figure out, but all three
+ * browser engines share the code it comes from.
+ */
+export const LIMITER_DELAY_SEC = 0.006;
+
+/**
  * The gain a browser's DynamicsCompressorNode adds by itself. The node boosts
  * everything to make up for the level its curve takes off a full-scale signal
  * (to the power 0.6), which would make the whole mix about 1 dB louder than

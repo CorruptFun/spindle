@@ -1,0 +1,411 @@
+import { clamp, faderToGain } from '@/lib/audio-math';
+import { peakOf } from '../mixer/levels';
+import { PadBank } from '../sampler/PadBank';
+import type { PadSound } from '../sampler/types';
+import { Click } from '../sequencer/click';
+import { firstAtOrAfter, Transport, type Run } from './transport';
+import type {
+  AudioEvent,
+  PlayOptions,
+  SongCycle,
+  SongPlayerControl,
+  SongScore,
+  StripSettings,
+} from './types';
+
+const TICK_MS = 25;
+const LOOKAHEAD_VISIBLE_SEC = 0.12;
+/** Hidden pages get their timers slowed to about once a second: see Sequencer. */
+const LOOKAHEAD_HIDDEN_SEC = 1.5;
+/** Room to get the first sounds scheduled before they are due. */
+const START_DELAY_SEC = 0.05;
+/** Every edge of a recording is rounded off over this long, so that a cut never clicks. */
+const EDGE_SEC = 0.003;
+const SMOOTHING_SECONDS = 0.008;
+/** How long after the last clip the song plays on, for whatever is still ringing. */
+export const SONG_TAIL_SEC = 2;
+/** Hides rounding when a beat or a hit falls exactly on a boundary. */
+const EPSILON = 1e-7;
+
+interface Voice {
+  readonly source: AudioBufferSourceNode;
+  readonly envelope: GainNode;
+  /** Closes when the voice is cut off early, whatever its envelope is doing. */
+  readonly gate: GainNode;
+  cutAt: number;
+}
+
+interface Strip {
+  readonly input: GainNode;
+  readonly fader: GainNode;
+  readonly split: ChannelSplitterNode;
+  readonly left: GainNode;
+  readonly right: GainNode;
+  readonly merge: ChannelMergerNode;
+  readonly analyser: AnalyserNode;
+  readonly buffer: Float32Array<ArrayBuffer>;
+}
+
+/** What has been handed to the audio clock for one run through the song. */
+interface Progress {
+  readonly voices: Map<string, Voice>;
+  /** Hits and clicks have been scheduled up to this place in the song. */
+  upTo: number;
+}
+
+function keyOf(event: AudioEvent): string {
+  return [
+    event.stripId,
+    event.bufferId,
+    event.atSec,
+    event.offsetSec,
+    event.durationSec,
+    event.fadeInSec,
+    event.fadeOutSec,
+  ].join('|');
+}
+
+/**
+ * Left and right levels for a place between the speakers. A balance: turning
+ * to one side takes the other away and never makes anything louder.
+ */
+function balance(pan: number): [number, number] {
+  const p = clamp(pan, -1, 1);
+  const away = (amount: number) => (amount <= 0 ? 1 : Math.cos((amount * Math.PI) / 2));
+  return [away(p), away(-p)];
+}
+
+const SILENCE: SongScore = {
+  events: [],
+  hits: [],
+  drumStripId: '',
+  secPerBeat: 0.5,
+  beatsPerBar: 4,
+  endSec: 0,
+};
+
+/**
+ * Plays a song: recordings and drum hits, each through its own track's fader.
+ *
+ * It works on any audio context. Live, it wakes on a timer and schedules what
+ * is due a moment ahead, at exact times. For a file, `playWhole` schedules
+ * everything at once, so what is exported is what was heard.
+ */
+export class SongPlayer implements SongPlayerControl {
+  onEnded: (() => void) | null = null;
+
+  private readonly context: BaseAudioContext;
+  private readonly output: AudioNode;
+  /** A bank of its own: the pads under the fingers keep their own level and are not muted with the track. */
+  private readonly pads: PadBank;
+  private readonly click: Click;
+  private readonly transport = new Transport();
+  private readonly strips = new Map<string, Strip>();
+  private readonly buffers = new Map<string, AudioBuffer>();
+  private progress = new WeakMap<Run, Progress>();
+  private score = SILENCE;
+  private keys: string[] = [];
+  private clickOn = false;
+  private recording = false;
+  private startedAt = 0;
+  private startedFrom = 0;
+  private lastPosition = 0;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private lookahead = LOOKAHEAD_VISIBLE_SEC;
+
+  private readonly tick = (): void => {
+    const now = this.context.currentTime;
+    this.fill(now, now + this.lookahead);
+    if (this.recording || this.transport.runs.length !== 1) return;
+    const end = Math.max(this.score.endSec, this.startedFrom) + SONG_TAIL_SEC;
+    if (this.transport.position(now) < end) return;
+    this.stop();
+    this.onEnded?.();
+  };
+
+  private readonly onVisibility = (): void => {
+    this.lookahead = document.hidden ? LOOKAHEAD_HIDDEN_SEC : LOOKAHEAD_VISIBLE_SEC;
+    if (this.playing) this.tick();
+  };
+
+  constructor(context: BaseAudioContext, output: AudioNode) {
+    this.context = context;
+    this.output = output;
+    this.pads = new PadBank(context);
+    this.click = new Click(context, output);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onVisibility);
+      if (document.hidden) this.lookahead = LOOKAHEAD_HIDDEN_SEC;
+    }
+  }
+
+  get playing(): boolean {
+    return this.transport.playing;
+  }
+
+  setScore(score: SongScore): void {
+    if (score.drumStripId !== this.score.drumStripId) this.plugDrums(score.drumStripId);
+    this.score = score;
+    this.keys = score.events.map(keyOf);
+    if (!this.playing) return;
+    const now = this.context.currentTime;
+    const wanted = new Set(this.keys);
+    for (const run of this.transport.runs) {
+      const progress = this.progress.get(run);
+      if (!progress) continue;
+      for (const [key, voice] of progress.voices) {
+        if (wanted.has(key)) continue;
+        this.cut(voice, now);
+        progress.voices.delete(key);
+      }
+    }
+    this.fill(now, now + this.lookahead);
+  }
+
+  setStrips(settings: ReadonlyMap<string, StripSettings>): void {
+    for (const [id, strip] of this.strips) {
+      if (settings.has(id)) continue;
+      const { input, fader, split, left, right, merge, analyser } = strip;
+      for (const node of [input, fader, split, left, right, merge, analyser]) node.disconnect();
+      this.strips.delete(id);
+    }
+    const now = this.context.currentTime;
+    for (const [id, { volume, pan, audible }] of settings) {
+      const gain = audible ? faderToGain(volume) : 0;
+      const strip = this.strips.get(id);
+      if (strip) {
+        strip.fader.gain.setTargetAtTime(gain, now, SMOOTHING_SECONDS);
+        const [left, right] = balance(pan);
+        strip.left.gain.setTargetAtTime(left, now, SMOOTHING_SECONDS);
+        strip.right.gain.setTargetAtTime(right, now, SMOOTHING_SECONDS);
+      } else {
+        this.strips.set(id, this.createStrip(gain, pan));
+      }
+    }
+    this.plugDrums(this.score.drumStripId);
+  }
+
+  setBuffer(id: string, buffer: AudioBuffer | null): void {
+    if (buffer) this.buffers.set(id, buffer);
+    else this.buffers.delete(id);
+  }
+
+  setKit(sounds: readonly PadSound[]): void {
+    sounds.forEach((sound, pad) => this.pads.setSound(pad, sound));
+  }
+
+  setCycle(cycle: SongCycle | null): void {
+    this.transport.setCycle(cycle);
+    if (!this.playing || this.recording) return;
+    // A jump may already be laid down a moment ahead. Carrying on from here is simpler than unpicking it.
+    if (this.transport.runs.some((run) => run.endsAt !== Infinity)) {
+      const from = this.transport.position(this.context.currentTime);
+      this.play({ fromSec: from });
+    }
+  }
+
+  setClick(on: boolean): void {
+    this.clickOn = on;
+    if (!on) this.click.silence();
+  }
+
+  play({ fromSec, countInBeats = 0, recording = false }: PlayOptions): number {
+    if (this.playing) this.stop();
+    return this.begin(this.context.currentTime + START_DELAY_SEC, fromSec, countInBeats, recording);
+  }
+
+  /** Lay down the whole song at once, from the top. For an offline context. */
+  playWhole(): void {
+    this.lookahead = Infinity;
+    this.begin(0, 0, 0, true);
+  }
+
+  stop(): void {
+    this.lastPosition = this.positionSec();
+    if (this.timer !== null) clearInterval(this.timer);
+    this.timer = null;
+    const now = this.context.currentTime;
+    for (const run of this.transport.runs) {
+      for (const voice of this.progress.get(run)?.voices.values() ?? []) this.cut(voice, now);
+    }
+    this.transport.stop();
+    this.progress = new WeakMap();
+    this.pads.silence();
+    this.click.silence();
+  }
+
+  positionSec(): number {
+    if (!this.playing) return this.lastPosition;
+    // What is heard trails the clock by the device's output delay.
+    const { outputLatency = 0 } = this.context as BaseAudioContext & { outputLatency?: number };
+    const heard = this.context.currentTime - (Number.isFinite(outputLatency) ? outputLatency : 0);
+    return this.transport.position(heard);
+  }
+
+  stripLevel(id: string): number {
+    const strip = this.strips.get(id);
+    if (!strip) return 0;
+    strip.analyser.getFloatTimeDomainData(strip.buffer);
+    return peakOf(strip.buffer);
+  }
+
+  dispose(): void {
+    this.stop();
+    this.onEnded = null;
+    this.setStrips(new Map());
+    this.pads.dispose();
+    this.buffers.clear();
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibility);
+    }
+  }
+
+  private begin(at: number, fromSec: number, countInBeats: number, recording: boolean): number {
+    const countInSec = countInBeats * this.score.secPerBeat;
+    this.recording = recording;
+    this.startedAt = at;
+    this.startedFrom = fromSec;
+    this.transport.start(at, fromSec, countInSec);
+    this.fill(this.context.currentTime, this.context.currentTime + this.lookahead);
+    if (this.lookahead !== Infinity) this.timer = setInterval(this.tick, TICK_MS);
+    return this.startedAt + countInSec;
+  }
+
+  /** Schedule everything due before `horizon` that is not scheduled yet. */
+  private fill(now: number, horizon: number): void {
+    // Neither a recording nor a file goes round a cycle.
+    if (!this.recording) this.transport.extend(horizon);
+    this.transport.drop(now - 1);
+    for (const run of this.transport.runs) {
+      let progress = this.progress.get(run);
+      if (!progress) {
+        progress = { voices: new Map(), upTo: run.from };
+        this.progress.set(run, progress);
+      }
+      this.fillRun(run, progress, now, Math.min(horizon, run.endsAt));
+    }
+  }
+
+  private fillRun(run: Run, progress: Progress, now: number, until: number): void {
+    const clockAt = (place: number) => run.startsAt + (place - run.from);
+    const from = progress.upTo;
+    const to = run.from + (until - run.startsAt);
+
+    // Recordings: whatever should be sounding, or is about to, and is not yet.
+    const here = Math.max(run.audibleFrom, run.from + (now - run.startsAt));
+    this.score.events.forEach((event, index) => {
+      const key = this.keys[index]!;
+      const end = event.atSec + event.durationSec;
+      if (event.atSec >= to || end <= here + EDGE_SEC || progress.voices.has(key)) return;
+      const place = Math.max(event.atSec, here);
+      const voice = this.startEvent(event, clockAt(place), place - event.atSec);
+      if (voice) progress.voices.set(key, voice);
+    });
+    if (run.endsAt !== Infinity) {
+      for (const voice of progress.voices.values()) this.cut(voice, run.endsAt);
+    }
+
+    if (to <= from) return;
+    const { hits, secPerBeat, beatsPerBar } = this.score;
+    const audible = Math.max(from, run.audibleFrom) - EPSILON;
+    for (let i = firstAtOrAfter(hits, audible, (hit) => hit.atSec); i < hits.length; i += 1) {
+      const hit = hits[i]!;
+      if (hit.atSec >= to - EPSILON) break;
+      this.pads.trigger(hit.pad, hit.velocity, clockAt(hit.atSec));
+    }
+
+    const lastBeat = to === Infinity ? -1 : Math.ceil((to - EPSILON) / secPerBeat) - 1;
+    for (let beat = Math.ceil((from - EPSILON) / secPerBeat); beat <= lastBeat; beat += 1) {
+      const place = beat * secPerBeat;
+      if (this.clickOn || place < run.audibleFrom - EPSILON) {
+        this.click.at(clockAt(place), beat % beatsPerBar === 0);
+      }
+    }
+    progress.upTo = to;
+  }
+
+  /** Start a recording `into` seconds after its beginning, at `when` on the audio clock. */
+  private startEvent(event: AudioEvent, when: number, into: number): Voice | null {
+    const buffer = this.buffers.get(event.bufferId);
+    const strip = this.strips.get(event.stripId);
+    if (!buffer || !strip) return null;
+
+    const source = this.context.createBufferSource();
+    source.buffer = buffer;
+    const envelope = this.context.createGain();
+    const gate = this.context.createGain();
+    source.connect(envelope).connect(gate).connect(strip.input);
+
+    const length = event.durationSec;
+    const edge = Math.min(EDGE_SEC, length / 2);
+    const fadeOut = Math.min(Math.max(event.fadeOutSec, edge), length - edge);
+    const fadeIn = Math.min(Math.max(event.fadeInSec, edge), length - fadeOut);
+    const levelAt = (t: number) => clamp(Math.min(t / fadeIn, (length - t) / fadeOut), 0, 1);
+    const { gain } = envelope;
+    const clock = (t: number) => when + (t - into);
+    if (into > 0) {
+      // Joining part way through: up to the level it should be at by now, quickly but not at once.
+      const joined = Math.min(into + EDGE_SEC, length);
+      gain.setValueAtTime(0, when);
+      gain.linearRampToValueAtTime(levelAt(joined), clock(joined));
+      if (joined < fadeIn) gain.linearRampToValueAtTime(levelAt(fadeIn), clock(fadeIn));
+    } else {
+      gain.setValueAtTime(0, when);
+      gain.linearRampToValueAtTime(levelAt(fadeIn), clock(fadeIn));
+    }
+    const fall = length - fadeOut;
+    if (fall > into + EDGE_SEC) gain.setValueAtTime(levelAt(fall), clock(Math.max(fall, fadeIn)));
+    gain.linearRampToValueAtTime(0, clock(length));
+
+    const voice: Voice = { source, envelope, gate, cutAt: Infinity };
+    source.onended = () => {
+      source.disconnect();
+      envelope.disconnect();
+      gate.disconnect();
+    };
+    source.start(when, event.offsetSec + into, length - into);
+    return voice;
+  }
+
+  private cut(voice: Voice, at: number): void {
+    if (voice.cutAt <= at) return;
+    voice.cutAt = at;
+    const { gain } = voice.gate;
+    gain.cancelScheduledValues(at);
+    gain.setValueAtTime(1, at);
+    gain.linearRampToValueAtTime(0, at + EDGE_SEC);
+    voice.source.stop(at + EDGE_SEC);
+  }
+
+  private createStrip(gain: number, pan: number): Strip {
+    const input = this.context.createGain();
+    // Always stereo inside, so that a mono recording in the middle keeps its full level.
+    input.channelCount = 2;
+    input.channelCountMode = 'explicit';
+    input.channelInterpretation = 'speakers';
+    const fader = this.context.createGain();
+    fader.gain.value = gain;
+    const split = this.context.createChannelSplitter(2);
+    const merge = this.context.createChannelMerger(2);
+    const [left, right] = balance(pan).map((level, side) => {
+      const node = this.context.createGain();
+      node.gain.value = level;
+      split.connect(node, side);
+      node.connect(merge, 0, side);
+      return node;
+    }) as [GainNode, GainNode];
+    const analyser = this.context.createAnalyser();
+    analyser.fftSize = 512;
+    input.connect(fader).connect(split);
+    merge.connect(this.output);
+    merge.connect(analyser);
+    const buffer = new Float32Array(analyser.fftSize);
+    return { input, fader, split, left, right, merge, analyser, buffer };
+  }
+
+  private plugDrums(stripId: string): void {
+    this.pads.output.disconnect();
+    const strip = this.strips.get(stripId);
+    if (strip) this.pads.output.connect(strip.input);
+  }
+}
