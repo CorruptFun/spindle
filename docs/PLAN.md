@@ -170,37 +170,51 @@ host. The aim is a drum machine that grows into a small, friendly studio.
   it, then pick the next. A layer can be switched off or emptied without touching the others.
   Beats saved before layers existed are split into layers by drum family, with nothing lost.
 - Tempo, and swing in Pro. The beat is kept on the device between visits.
-- A song in Mix and Pro: up to sixteen loops in a row, each played all the way through once,
-  then the next, and round again, never out of time. Touching a loop leaves the song and keeps
-  that loop going.
 - On a desk-sized screen the Studio is a small workstation: the whole beat as a grid (a row of
-  steps for every pad, both bars where they fit), the layers above it, the song as a strip on
-  screen, and compact pads. Keyboard: play and stop, record, the eight pads, the four layers,
+  steps for every pad, both bars where they fit), the layers above it, and compact pads. Keyboard: play and stop, record, the eight pads, the four layers,
   undo.
 
 **Done when** a child can make a beat they are proud of with no instructions.
 
+### Tracks — built, waiting on ears and real devices
+
+The first stage of the recording studio, and the parts of S3, S4 and S5 it needed. The design is
+in [the spec](superpowers/specs/2026-12-23-studio-tracks-design.md).
+
+- A timeline in Mix and Pro, beside the drum machine. A drum track plays the loops, and follows
+  them when they are changed; up to fifteen audio tracks hold recordings and files.
+- Recording from the microphone with a count-in, corrected for the delay of the device, saved as
+  it is made. Every take is kept.
+- Clips: move, trim, fade, split, duplicate, with fifty steps of undo.
+- Volume, pan, mute, solo and a meter for each track.
+- Songs are kept on the device and exported as WAV files.
+
+**Done when** someone can record a voice over a beat in time, balance the two, and play the
+exported file in another app.
+
+Sample positions, levels and the export are measured in a browser. Real microphones, and timing
+on an iPhone, an iPad and an Android phone, have not been tried.
+
 ### S2 · Instruments
 
-Bass, keys and lead sounds from the same synth. A keyboard locked to a scale, so no note is
+Next for the timeline too: instrument tracks. Bass, keys and lead sounds from the same synth. A keyboard locked to a scale, so no note is
 wrong. A note editor for melodies. Loops that hold notes as well as drums.
 
 ### S3 · Songs
 
-Grow the chain of loops (built in S1) into a song timeline: sections of different lengths,
-a loop repeated a set number of times, and a view of the whole song. Mute and solo. A mixer
-channel and effects for each sound.
+The timeline, mute and solo are built (Tracks, above). Still to come: effects on each track (EQ,
+compressor, reverb, delay), vocal tuning, and volume that changes along the song.
 
 ### S4 · Record
 
-Record a voice or an instrument through the microphone, and put your own recorded sounds on
-the pads. This is the first feature that needs a permission; it is asked for only at the moment
-of recording, and the recording stays on the device.
+Recording is built (Tracks, above). Still to come: joining the best parts of several takes,
+recording round a loop, humming a melody to get its notes, and your own recorded sounds on the
+pads.
 
 ### S5 · Finish and share
 
-Save the song as an audio file. Save and open projects as files. Send a beat from the Studio
-to a deck.
+Saving the song as an audio file is built (Tracks, above). Still to come: each track as a file of
+its own, saving and opening projects as files, and sending a song from the Studio to a deck.
 
 ## Piano track
 

@@ -42,6 +42,13 @@
     transform var(--dur-fast) var(--ease-out);
 }
 
+/* On a phone, tiles with names give some height to the pads. */
+@media (max-width: 639px) {
+  .slots[data-names='true'] .tile {
+    padding-block: var(--space-2);
+  }
+}
+
 /* Without names (Play mode) a tile is a Play-mode touch target. */
 .slots[data-names='false'] .tile {
   min-height: var(--touch-play);

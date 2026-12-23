@@ -1,0 +1,26 @@
+/*
+ * The Tracks view fills the room it is given: the transport and the tools take
+ * what they need and the timeline gets the rest, scrolling inside itself.
+ */
+.view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+}
+
+.view[data-size='phone'] {
+  gap: var(--space-1);
+  padding: var(--space-1);
+}
+
+/* On a screen too short for everything the timeline keeps room for a ruler and a track. */
+.view > [data-timeline] {
+  min-height: calc(var(--touch-min) * 4);
+}

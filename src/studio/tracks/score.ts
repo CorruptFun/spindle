@@ -91,13 +91,21 @@ export function buildScore(tracks: Tracks, beat: StudioProject): SongScore {
   };
 }
 
-/** Each track's place in the mix. When anything is soloed, only soloed tracks sound, muted or not. */
-export function stripSettings(tracks: Tracks): Map<string, StripSettings> {
+/** The tracks that can be heard. When anything is soloed, only soloed tracks sound, muted or not. */
+export function audibleTracks(tracks: Tracks): Set<string> {
   const solo = tracks.some((track) => track.soloed);
+  return new Set(
+    tracks.filter((track) => (solo ? track.soloed : !track.muted)).map((track) => track.id),
+  );
+}
+
+/** Each track's place in the mix. */
+export function stripSettings(tracks: Tracks): Map<string, StripSettings> {
+  const audible = audibleTracks(tracks);
   return new Map(
     tracks.map((track) => [
       track.id,
-      { volume: track.volume, pan: track.pan, audible: solo ? track.soloed : !track.muted },
+      { volume: track.volume, pan: track.pan, audible: audible.has(track.id) },
     ]),
   );
 }

@@ -1,0 +1,220 @@
+/*
+ * The buttons of the Tracks view. There are many of them side by side, so the
+ * cap that is seen is a little smaller than the target that is felt: the button
+ * is a full touch target and its face is drawn inside it.
+ */
+.icon {
+  --line: 2.5;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--line);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.solid {
+  fill: currentColor;
+  stroke-width: 1;
+}
+
+.cap {
+  --face: calc(var(--touch-min) - var(--space-2));
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: var(--touch-min);
+  height: var(--touch-min);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-s);
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cap[data-word='true'] {
+  padding: 0 calc(var(--space-1) / 2);
+}
+
+.face {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: var(--face);
+  height: var(--face);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--panel-raised);
+  transition:
+    background-color var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out),
+    opacity var(--dur) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.cap[data-word='true'] .face {
+  padding: 0 var(--space-3);
+}
+
+.mark {
+  flex: none;
+  width: calc(var(--space-4) + 2px);
+  height: calc(var(--space-4) + 2px);
+}
+
+.cap:focus-visible {
+  outline: none;
+}
+
+.cap:focus-visible .face {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .cap:not([aria-disabled='true']):hover .face {
+    border-color: var(--ink-faint);
+  }
+}
+
+.cap:active .face {
+  transform: scale(0.94);
+}
+
+/* On, or the one light cap of a group: ink with a dark mark. */
+.cap[aria-pressed='true'] .face,
+.cap[data-look='strong'] .face {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--chassis);
+}
+
+/* Play and record: round, like every transport in the app. */
+.cap[data-look='main'] .face,
+.cap[data-look='record'] .face {
+  min-width: calc(var(--touch-min) - 2px);
+  height: calc(var(--touch-min) - 2px);
+  border-radius: 50%;
+}
+
+.cap[data-look='main'] .mark,
+.cap[data-look='record'] .mark {
+  width: calc(var(--space-5) - 2px);
+  height: calc(var(--space-5) - 2px);
+}
+
+.cap[data-look='record'] .face {
+  color: var(--record);
+}
+
+.cap[data-look='record'][aria-pressed='true'] .face {
+  border-color: var(--record);
+  background: var(--record);
+  color: var(--chassis);
+}
+
+/* Counting in, or waiting for the microphone: a slow breath until it is really on. */
+.cap[aria-busy='true'] .face {
+  animation: breathe var(--dur-pulse) ease-in-out infinite alternate;
+}
+
+@keyframes breathe {
+  to {
+    opacity: 0.55;
+  }
+}
+
+.cap[aria-disabled='true'] {
+  cursor: default;
+}
+
+.cap[aria-disabled='true'] .face {
+  opacity: 0.4;
+}
+
+.cap[aria-disabled='true']:active .face {
+  transform: none;
+}
+
+/* A recessed slot with a light cap, like the switches at the top of the app. */
+.segments {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--well);
+}
+
+.segment {
+  min-width: var(--touch-min);
+  min-height: calc(var(--touch-min) - 8px);
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: calc(var(--radius-control) - 3px);
+  background: transparent;
+  color: var(--ink-dim);
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out);
+}
+
+.segment[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--chassis);
+}
+
+.segment[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.word {
+  min-height: var(--touch-min);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--panel-raised);
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    border-color var(--dur) var(--ease-out),
+    opacity var(--dur) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.word[data-strong='true'] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--chassis);
+}
+
+.word:active {
+  transform: scale(0.97);
+}
+
+.word[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.word[aria-disabled='true']:active {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cap:active .face,
+  .word:active {
+    transform: none;
+  }
+}

@@ -1,0 +1,136 @@
+import { useState } from 'react';
+import { useTracks } from '@/state/tracks';
+import { Sheet } from '@/ui/components/Sheet';
+import { Cap, WordButton } from './controls';
+import { NameField } from './NameField';
+import { SheetNotice } from './SheetNotice';
+import styles from './sheets.module.css';
+
+interface SheetProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+/** The songs on this device: this one's name, the others to open, and a new one. */
+export function SongsSheet({ open, onClose }: SheetProps) {
+  return (
+    <Sheet open={open} onClose={onClose} heading="Songs">
+      <Songs onClose={onClose} />
+    </Sheet>
+  );
+}
+
+function Songs({ onClose }: { onClose: () => void }) {
+  const id = useTracks((state) => state.song.id);
+  const name = useTracks((state) => state.song.name);
+  const songs = useTracks((state) => state.songs);
+  const lasting = useTracks((state) => state.lasting);
+  const newSong = useTracks((state) => state.newSong);
+  const openSong = useTracks((state) => state.openSong);
+  const renameSong = useTracks((state) => state.renameSong);
+  const duplicateSong = useTracks((state) => state.duplicateSong);
+  const deleteSong = useTracks((state) => state.deleteSong);
+  /** The song whose deletion is being asked about. */
+  const [asking, setAsking] = useState<string | null>(null);
+  const others = songs.filter((song) => song.id !== id);
+
+  const ask = (songId: string, songName: string) => (
+    <div className={styles.ask} role="alertdialog" aria-label={`Delete ${songName}?`}>
+      <p>
+        Delete “{songName}”? Its recordings go with it, except any that another song uses. This
+        cannot be undone.
+      </p>
+      <div className={styles.line}>
+        <WordButton autoFocus onClick={() => setAsking(null)}>
+          Keep
+        </WordButton>
+        <WordButton
+          strong
+          onClick={() => {
+            setAsking(null);
+            void deleteSong(songId);
+          }}
+        >
+          Delete
+        </WordButton>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className={styles.stack}>
+      <SheetNotice />
+      {!lasting && (
+        <p className={styles.note}>
+          This browser window does not let the app keep songs. They are gone when it closes: export
+          what you want to keep.
+        </p>
+      )}
+
+      <div>
+        <label className={styles.label} htmlFor="song-name">
+          This song
+        </label>
+        <NameField key={id} id="song-name" name={name} onRename={renameSong} />
+        {asking === id ? (
+          ask(id, name)
+        ) : (
+          <div className={styles.line} style={{ marginTop: 'var(--space-2)' }}>
+            <WordButton onClick={() => void duplicateSong()}>Duplicate</WordButton>
+            <WordButton onClick={() => setAsking(id)}>Delete</WordButton>
+          </div>
+        )}
+      </div>
+
+      <div>
+        <div className={`${styles.line} ${styles.between}`}>
+          <span className={styles.label}>Other songs</span>
+          <WordButton
+            strong
+            onClick={() => {
+              void newSong();
+              onClose();
+            }}
+          >
+            New song
+          </WordButton>
+        </div>
+        {others.length > 0 && (
+          <ul className={styles.rows} style={{ marginTop: 'var(--space-3)' }}>
+            {others.map((song) => (
+              <li key={song.id} className={styles.row}>
+                {asking === song.id ? (
+                  ask(song.id, song.name)
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.open}
+                      aria-label={`Open ${song.name}`}
+                      onClick={() => {
+                        void openSong(song.id);
+                        onClose();
+                      }}
+                    >
+                      <span className={styles.title}>{song.name}</span>
+                      <span className={styles.note}>
+                        {new Date(song.updatedAt).toLocaleDateString(undefined, {
+                          dateStyle: 'medium',
+                        })}
+                      </span>
+                    </button>
+                    <Cap
+                      icon="bin"
+                      label={`Delete ${song.name}`}
+                      onPress={() => setAsking(song.id)}
+                    />
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}

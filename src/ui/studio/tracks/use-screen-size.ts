@@ -1,0 +1,24 @@
+import { useSyncExternalStore } from 'react';
+
+/** How much room the Tracks view has: a phone, a tablet, or a screen where everything has its word. */
+export type ScreenSize = 'phone' | 'tablet' | 'wide';
+
+const PHONE = '(max-width: 719px)';
+const WIDE = '(min-width: 1200px)';
+
+function subscribe(onChange: () => void): () => void {
+  const lists = [window.matchMedia(PHONE), window.matchMedia(WIDE)];
+  for (const list of lists) list.addEventListener('change', onChange);
+  return () => {
+    for (const list of lists) list.removeEventListener('change', onChange);
+  };
+}
+
+function read(): ScreenSize {
+  if (window.matchMedia(PHONE).matches) return 'phone';
+  return window.matchMedia(WIDE).matches ? 'wide' : 'tablet';
+}
+
+export function useScreenSize(): ScreenSize {
+  return useSyncExternalStore(subscribe, read, () => 'tablet');
+}

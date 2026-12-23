@@ -23,6 +23,34 @@
   gap: var(--space-2);
 }
 
+/* The way to the song on its timeline, and a way to send it this loop. */
+.songRow {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.addToSong {
+  min-height: var(--touch-min);
+  padding-inline: var(--space-4);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--panel-raised);
+  color: var(--ink);
+  font-size: var(--text-s);
+  font-weight: 650;
+}
+
+.addToSong:active {
+  transform: translateY(1px);
+}
+
+.addToSong:disabled {
+  color: var(--ink-faint);
+}
+
 /* The pads are the instrument. Never smaller than two rows a finger can hit. */
 .pads {
   flex: 1 1 0;
@@ -54,6 +82,14 @@
 .unavailable p {
   margin-top: var(--space-2);
   color: var(--ink-dim);
+}
+
+/* With the way to the song on top, a phone needs its parts a little closer together to show them all. */
+@media (max-width: 639px) {
+  .studio:not([data-mode='play']) {
+    gap: var(--space-2);
+    padding: var(--space-2);
+  }
 }
 
 @media (min-width: 900px) {

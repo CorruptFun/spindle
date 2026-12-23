@@ -20,8 +20,10 @@ first.
    belonging to it: the record label, the ring, its side of the crossfader, later its waveform.
    In the Studio, where there are no decks, the same four colours mark the four families of
    drum sound: low drums, snares and claps, hi-hats, percussion. In the Piano room two of them
-   mark the hands: blue is what the right hand plays, orange the left. Everything else is
-   neutral. There is no decorative colour.
+   mark the hands: blue is what the right hand plays, orange the left. In the Studio's Tracks
+   view, where whole songs are laid out, the four colours mark the tracks, taking turns down the
+   song, and the track's name always stands beside its colour. Everything else is neutral. There
+   is no decorative colour.
 3. **One of everything.** One typeface. One spacing grid. One radius scale. One set of motion
    timings. A new value needs a reason and goes in the tokens file.
 4. **Same parts at every size.** Play mode is not a different app. It is the same record, the
@@ -33,7 +35,9 @@ first.
 
 7. **It fits the screen.** The app is exactly the size of the device and does not scroll. Each
    room fits itself into the space: records and pads grow to fill a tablet and shrink for a
-   phone. Anything that can be tapped looks like a button: raised, and it goes down.
+   phone. A panel may scroll inside itself where what it holds is longer than any screen, such as
+   a song's timeline; the app around it stays still. Anything that can be tapped looks like a
+   button: raised, and it goes down.
 
 8. **The instrument is the screen.** No headlines, explanations or plans on it, and as few
    words as possible. Whatever needs explaining lives behind the ? button, in the guide.

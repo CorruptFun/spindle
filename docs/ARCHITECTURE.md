@@ -50,11 +50,13 @@ src/
     keys/         The keyboard instrument: notes built from oscillators as keys go down.
     sequencer/    Keeps the beat and plays drum loops on the pads.
     sync/         Tempo maths, beat grids, sync, quantize, key lock.
-    recorder/     Capture the master bus to a file.
+    tracks/       Plays a song's recordings and drum hits on a timeline, live or into a file.
+    recorder/     The microphone: capture in pieces, and measuring the way out and back.
     worklets/     Code that runs on the audio thread.
   analysis/     Web Workers: waveform peaks, BPM, beat grid, key.
   synth/        Sounds made by code: drums, basses, keys and the DSP under them. No audio files.
   studio/       Making music: drum kits, ready-made loops, loop edits, saving a beat. Plain data.
+    tracks/       The song on a timeline: clips, edits, undo, and the score the engine plays.
   piano/        Notes, where the keys sit, lessons and tunes, the rules for following one. Plain data.
   sources/      Where music comes from. One folder per source, one contract.
     crate/        Starter songs, synthesised in code. Full decks.
@@ -121,6 +123,8 @@ flowchart LR
   eq -. "pre-fader" .-> cue["Cue bus"] --> phones["Headphones"]
   fader --> xf["Crossfader"] --> beatfx["Beat FX"] --> master["Master bus"]
   pads["Sampler pads"] --> master
+  song["Song tracks<br/>fader, balance"] --> master
+  mic["Microphone"] -. "monitor" .-> master
   keys["Keyboard instrument"] --> master
   master --> limiter["Limiter + safe-volume cap"] --> out["Speakers"]
   master --> rec["Recorder"]
@@ -146,12 +150,13 @@ in `state/` hold only what changes at human speed.
 
 ## Storage
 
-| What                                      | Where                             |
-| ----------------------------------------- | --------------------------------- |
-| Imported audio, cached waveform peaks     | Origin-private file system (OPFS) |
-| Track records, cues, grids, crates        | IndexedDB                         |
-| Preferences, the Studio beat, Piano stars | localStorage (through `state/`)   |
-| App code and bundled crate                | Service worker cache              |
+| What                                     | Where                             |
+| ---------------------------------------- | --------------------------------- |
+| Imported audio, cached waveform peaks    | Origin-private file system (OPFS) |
+| Track records, cues, grids, crates       | IndexedDB                         |
+| Studio songs, recordings, imported files | IndexedDB (`library/`)            |
+| Preferences, the open beat, Piano stars  | localStorage (through `state/`)   |
+| App code and bundled crate               | Service worker cache              |
 
 Nothing leaves the device. The app asks the browser for persistent storage once the listener
 has imported something worth keeping.
@@ -194,6 +199,23 @@ keys works), and the falling notes are a canvas drawn from the same key position
 A key pressed on screen, on the computer keyboard or on a MIDI keyboard all arrive at the same
 place, `keyDown` in `state/piano.ts`, so a lesson cannot tell them apart.
 
+## The Studio's songs
+
+`studio/tracks` is plain data and pure functions. A song is tracks of clips; places are in beats,
+and how much of a recording a clip plays is in seconds, so a tempo change moves recordings but
+never stretches them. `buildScore` works a song out into events and hits at times in seconds, and
+that flat list is all `engine/tracks` knows. `SongPlayer` schedules it a moment ahead on the live
+context; an export gives the same class an offline context and lets it schedule everything, so
+the file is what was heard.
+
+A recording is stamped with the audio clock as it is captured. Where it belongs is the time the
+song's first beat was due, plus the limiter's delay, plus the way out of the speaker and back in,
+which the browser reports or Check timing measures. Each piece is written to IndexedDB as it
+arrives, with its place in the song, so a crash costs less than a second. Audio is erased only
+when no saved song lists it.
+
+The open song's beat belongs to `state/studio` and is put into the song whenever it is saved.
+
 ## Decisions made so far
 
 | Decision                                         | Why                                                                                                  |
@@ -205,4 +227,5 @@ place, `keyDown` in `state/piano.ts`, so a lesson cannot tell them apart.
 | Streaming is listen-only                         | The audio is encrypted and both services' terms forbid mixing it. See [STREAMING.md](STREAMING.md).  |
 | Service worker updates on request only           | An automatic reload could stop the music mid-mix.                                                    |
 | The keyboard is oscillators, not recordings      | Nothing to download or license, no wait before the first note, and four sounds for the price of one. |
+| A song plays and exports through one class       | Two paths would drift apart, and the file would not be what was heard.                               |
 | MIDI only when its switch is pressed             | Opening the app never brings up a permission question. It is remembered once granted.                |

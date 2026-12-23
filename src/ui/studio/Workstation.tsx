@@ -4,7 +4,7 @@ import styles from './Workstation.module.css';
 interface WorkstationProps {
   /** The kits and the loops to hand. */
   shelf: ReactNode;
-  /** The song as a strip, in the modes that have a song. */
+  /** The way to the song, in the modes that have one. */
   song?: ReactNode;
   /** The grid of the whole beat. */
   beat: ReactNode;

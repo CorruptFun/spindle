@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Workspace } from '@/state/settings';
+import { useTracks } from '@/state/tracks';
 import { Sheet } from '@/ui/components/Sheet';
 import styles from './HelpSheet.module.css';
 import { useIsDesktop } from './use-desktop';
@@ -226,15 +227,8 @@ const TIPS: Readonly<Record<Workspace, readonly Tip[]>> = {
     },
     {
       mark: SONG,
-      text: 'Song puts loops in a row and plays them one after another.',
+      text: 'Add to song puts this loop at the end of your song. Tracks is where the song is built, and where you record your voice.',
       beyondPlay: true,
-      desk: 'never',
-    },
-    {
-      mark: SONG,
-      text: 'The song row plays loops one after another. The plus adds the loop you are on; click one in the row to take it out.',
-      beyondPlay: true,
-      desk: 'only',
     },
     {
       mark: KEY,
@@ -293,6 +287,39 @@ const TIPS: Readonly<Record<Workspace, readonly Tip[]>> = {
   ],
 };
 
+/** The Studio's other view has a guide of its own. */
+const TIMELINE_TIPS: readonly Tip[] = [
+  {
+    mark: LAYERS,
+    text: 'The Drums track plays the loops from Beat. Add one, then drag its right edge to repeat it. Change the loop in Beat and the song changes too.',
+  },
+  {
+    mark: DOT,
+    text: 'Press record to sing or play along: four clicks, then the song starts. The browser asks about the microphone the first time. Headphones keep the song out of the recording.',
+  },
+  {
+    mark: GRID,
+    text: 'Tap a clip to choose it. Drag it to move it, drag its ends to trim it, and drag its top corners to fade a recording in or out.',
+  },
+  {
+    mark: STEPS,
+    text: 'M silences a track. S plays only the tracks that have it on.',
+  },
+  {
+    mark: PLAY,
+    text: 'If recordings sound early or late, open Input, take your headphones out and press Check timing.',
+  },
+  {
+    mark: CLEAR,
+    text: 'Every recording stays in the Recordings list, even after its clip is deleted. Export makes a sound file of the whole song.',
+  },
+  {
+    mark: KEY,
+    text: 'Space plays and stops, R records, S splits, Delete removes a clip, and Ctrl or Cmd with Z undoes.',
+    desk: 'only',
+  },
+];
+
 const HEADINGS: Readonly<Record<Workspace, string>> = {
   decks: 'How to play',
   studio: 'How to make a beat',
@@ -311,14 +338,20 @@ interface HelpSheetProps {
 /** The guide. The instrument itself carries no explanations; they all live here. */
 export function HelpSheet({ workspace, simple, open, onClose }: HelpSheetProps) {
   const desk = useIsDesktop();
-  const tips = [...TIPS[workspace], ...EVERYWHERE].filter(
+  const timeline = useTracks((state) => state.view === 'tracks');
+  const onTimeline = timeline && workspace === 'studio' && !simple;
+  const tips = [...(onTimeline ? TIMELINE_TIPS : TIPS[workspace]), ...EVERYWHERE].filter(
     (tip) =>
       !(simple && tip.beyondPlay) &&
       !(!simple && tip.onlyPlay) &&
       tip.desk !== (desk ? 'never' : 'only'),
   );
   return (
-    <Sheet open={open} onClose={onClose} heading={HEADINGS[workspace]}>
+    <Sheet
+      open={open}
+      onClose={onClose}
+      heading={onTimeline ? 'How to make a song' : HEADINGS[workspace]}
+    >
       <ul className={styles.tips}>
         {tips.map((tip) => (
           <li key={tip.text} className={styles.tip}>
