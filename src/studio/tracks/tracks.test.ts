@@ -392,6 +392,7 @@ describe('notes', () => {
     expect(heard(halves)).toEqual([
       [36, 2, 0.5],
       [43, 3.5, 0.5],
+      [43, 4, 0.5],
       [48, 5, 1],
     ]);
   });
@@ -435,7 +436,7 @@ describe('notes', () => {
       { type: 'move', beats: 0, semitones: 2 },
       scale,
     );
-    expect(e().midi).toBe(65);
+    expect(e().midi).toBe(67);
   });
 
   it('are tidied to the grid of the song, not of the clip, and stay inside', () => {
@@ -471,6 +472,66 @@ describe('notes', () => {
     broken.tracks[1]!.clips[0]!.notes.push({ midi: 400, start: 0, length: 1 }, null, { midi: 60 });
     expect(parseSong(broken)!.tracks[1]).toMatchObject({ voice: 'piano' });
     expect(clips(parseSong(broken)!.tracks)[0]!.notes).toHaveLength(3);
+  });
+
+  it('never share a name after a duplicate is recorded over', () => {
+    const twice = duplicateClip(written(), 'clip', context, 'copy');
+    const laid = layNotes(twice, 'b', 8, [note(60, 8, 8)], context);
+    const ids = clips(laid)[0]!.notes.map((n) => n.id);
+    expect(clips(laid)).toHaveLength(1);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('make a clip of their own beside one they only touch', () => {
+    const laid = layNotes(written(), 'b', 12, [note(60, 12)], context);
+    expect(clips(laid).map(({ start, length }) => [start, length])).toEqual([
+      [4, 8],
+      [12, 4],
+    ]);
+    const before = layNotes(written(), 'b', 0, [note(60, 3)], context);
+    expect(clips(before).map(({ start, length }) => [start, length])).toEqual([
+      [0, 4],
+      [4, 8],
+    ]);
+  });
+
+  it('that are hidden by a trim outlive a recording over their clip', () => {
+    const trimmed = trimClipEnd(trimClipStart(written(), 'clip', 5, context), 'clip', 8, context);
+    const laid = layNotes(trimmed, 'b', 5, [note(60, 6)], context);
+    expect(heard(laid).map(([midi]) => midi)).toEqual([60, 43]);
+    const back = trimClipEnd(trimClipStart(laid, 'clip', 4, context), 'clip', 12, context);
+    expect(heard(back).map(([midi]) => midi)).toEqual([36, 60, 43, 48]);
+  });
+
+  it('are not lost when the clip under a recording runs past the longest song', () => {
+    const fast = { bpm: 120, takes: [] };
+    let tracks = addNoteTrack([newSong('Song').tracks[0]!], 'bass', 'b');
+    tracks = addNoteClip(tracks, 'b', 1000, 100, fast, 'long');
+    const laid = layNotes(tracks, 'b', 1004, [note(60, 1005)], { bpm: 70, takes: [] });
+    expect(clips(laid)[0]).toMatchObject({ start: 1000, length: 100 });
+    expect(clips(laid)[0]!.notes).toHaveLength(1);
+  });
+
+  it('go on sounding in the second half when they are held across a split', () => {
+    const halves = splitClip(written(), 'clip', 7.5, context);
+    expect(heard(halves)).toEqual([
+      [36, 2, 0.5],
+      [43, 3.5, 0.25],
+      [43, 3.75, 0.75],
+      [48, 5, 1],
+    ]);
+  });
+
+  it('climb the scale a step at a time', () => {
+    const scale = { root: 0, mode: 'major' } as const;
+    let tracks = addNote(written(), 'clip', note(60, 1), 'c');
+    const c = () => clips(tracks)[0]!.notes.find((n) => n.id === 'c')!.midi;
+    const step = (semitones: number) => {
+      const move = { type: 'move', beats: 0, semitones } as const;
+      tracks = changeNotes(tracks, 'clip', new Set(['c']), move, scale);
+      return c();
+    };
+    expect([1, 1, 1, 1, -1, -1].map(step)).toEqual([62, 64, 65, 67, 65, 64]);
   });
 
   it('name their track after its sound until someone names it', () => {

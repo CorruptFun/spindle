@@ -45,6 +45,8 @@ export interface TimelineHandle {
 interface TimelineProps {
   ref?: Ref<TimelineHandle>;
   size: ScreenSize;
+  /** Out of sight behind the piano roll. It stays on the page, to come back as it was left. */
+  away: boolean;
   onOpenTrack: (trackId: string) => void;
   onAddTrack: () => void;
 }
@@ -85,7 +87,7 @@ function inView(
 }
 
 /** The song, laid out: a ruler along the top, the tracks' heads down the side, and the clips between them. */
-export function Timeline({ ref, size, onOpenTrack, onAddTrack }: TimelineProps) {
+export function Timeline({ ref, size, away, onOpenTrack, onAddTrack }: TimelineProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const lanes = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLDivElement>(null);
@@ -305,6 +307,8 @@ export function Timeline({ ref, size, onOpenTrack, onAddTrack }: TimelineProps) 
       tabIndex={0}
       role="region"
       data-timeline=""
+      data-away={away}
+      inert={away}
       aria-label="Timeline"
       onScroll={onScroll}
       onDragOver={onDragOver}

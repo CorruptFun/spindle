@@ -66,7 +66,7 @@ export function RollKeyboard({ home, letters }: { home: number; letters: boolean
   useEffect(() => onOutsideKey((note, down) => keys.current?.setDown(note, down)), []);
 
   return (
-    <div className={styles.playing} role="group" aria-label="Keyboard">
+    <div className={styles.playing} role="group" aria-label="Keyboard" data-roll-keyboard="">
       <div className={styles.beside}>
         <Cap
           icon="down"

@@ -151,6 +151,8 @@ function Roll({ clip, track, row, size }: RollProps) {
         ? (Math.min(...pitches) + Math.max(...pitches)) / 2
         : homeKey(track.voice) + 8;
     panel.scrollTop = pitchTop(middle) - panel.clientHeight / 2 + PITCH_HEIGHT;
+    // What was pressed to come here may be gone from the page, and the focus with it.
+    if (document.activeElement === document.body) panel.focus({ preventScroll: true });
     // Only when it opens: after that it stays where the person put it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

@@ -55,6 +55,14 @@ export function useTracksKeys(): void {
       if (openClipId !== null) {
         // S is a note while the letters are a piano, and only the timeline deletes clips.
         if (key === 'split' && keyboardOpen) return;
+        if (
+          (key === 'split' || key === 'duplicate') &&
+          document.querySelector('[data-timeline][data-away="true"]')
+        ) {
+          // The clip is out of sight: nothing is done to it unseen.
+          event.preventDefault();
+          return;
+        }
         if (key === 'delete' && !target?.closest('[data-timeline]')) return;
       }
       const clipId = target?.closest<HTMLElement>('[data-clip-id]')?.dataset.clipId;

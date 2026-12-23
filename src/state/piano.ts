@@ -169,12 +169,21 @@ export const usePiano = create<PianoState>()(
         });
       };
 
+      /** Keys of a MIDI keyboard that are down. */
+      const midiHeld = new Set<number>();
+      /** Its keys cannot come up any more: it is unplugged, or not listened to. */
+      const letGoOfMidi = (): void => {
+        for (const midi of [...midiHeld]) onMidi({ kind: 'off', midi });
+      };
+
       const onMidi = (event: MidiEvent): void => {
         if (event.kind === 'sustain') {
           pedalDown = event.on;
           applySustain();
           return;
         }
+        if (event.kind === 'on') midiHeld.add(event.midi);
+        else midiHeld.delete(event.midi);
         if (midiTaker?.(event)) {
           // The Piano room has nothing to play.
         } else if (event.kind === 'on') get().keyDown(event.midi, event.velocity);
@@ -186,7 +195,10 @@ export const usePiano = create<PianoState>()(
         if (connection || get().midi === 'asking') return;
         set({ midi: 'asking' });
         try {
-          connection = await openMidiInputs(onMidi, (midiDevices) => set({ midiDevices }));
+          connection = await openMidiInputs(onMidi, (midiDevices) => {
+            if (midiDevices.length < get().midiDevices.length) letGoOfMidi();
+            set({ midiDevices });
+          });
           set({ midi: 'on', midiWanted: true });
         } catch {
           set({ midi: 'refused', midiDevices: [], midiWanted: false });
@@ -196,6 +208,7 @@ export const usePiano = create<PianoState>()(
       const disconnectMidi = (): void => {
         connection?.close();
         connection = null;
+        letGoOfMidi();
         pedalDown = false;
         applySustain();
         set({ midi: 'off', midiDevices: [], midiWanted: false });

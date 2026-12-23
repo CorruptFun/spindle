@@ -48,20 +48,28 @@ export function TracksView({ mode }: { mode: ModeDefinition }) {
   const tall = useTall();
   const rollAlone = useTracks((state) => state.openClipId !== null) && (size === 'phone' || !tall);
 
+  // Back from the notes: the keyboard goes on from the clip they belong to.
+  const wasAway = useRef(false);
+  useEffect(() => {
+    if (wasAway.current && !rollAlone && document.activeElement === document.body) {
+      document
+        .querySelector<HTMLElement>('[data-clip-id][data-selected="true"] > button')
+        ?.focus({ preventScroll: true });
+    }
+    wasAway.current = rollAlone;
+  }, [rollAlone]);
+
   return (
     <section className={styles.view} data-size={size} aria-label="Tracks" aria-busy={!ready}>
       <TracksBar size={size} onOpen={setSheet} />
-      {!rollAlone && (
-        <>
-          <ToolRow size={size} onOpen={setSheet} onZoom={zoom} />
-          <Timeline
-            ref={timeline}
-            size={size}
-            onOpenTrack={setOpenTrack}
-            onAddTrack={() => setSheet('track')}
-          />
-        </>
-      )}
+      {!rollAlone && <ToolRow size={size} onOpen={setSheet} onZoom={zoom} />}
+      <Timeline
+        ref={timeline}
+        size={size}
+        away={rollAlone}
+        onOpenTrack={setOpenTrack}
+        onAddTrack={() => setSheet('track')}
+      />
       <PianoRoll size={size} />
 
       <SongsSheet open={sheet === 'songs'} onClose={close} />

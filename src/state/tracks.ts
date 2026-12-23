@@ -499,7 +499,8 @@ export const useTracks = create<TracksState>()((set, get) => {
       maxBeat(bpm),
     );
     const id = newId();
-    if (!change(addNoteClip(tracks, trackId, start, end - start, context(), id))) {
+    const made = addNoteClip(tracks, trackId, start, end - start, context(), id);
+    if (made === tracks || !change(made)) {
       notify('There is no room for a clip there.');
       return;
     }
@@ -786,6 +787,7 @@ export const useTracks = create<TracksState>()((set, get) => {
     clearTimeout(current.limit);
     engine?.song.stop();
     set({ recording: 'off', recordingTrackId: null, playing: false });
+    const { openClipId } = get();
     const laid = layNotes(
       get().song.tracks,
       current.trackId,
@@ -799,7 +801,10 @@ export const useTracks = create<TracksState>()((set, get) => {
     const clip = laid
       .find((track) => track.id === current.trackId)
       ?.clips.find((each) => clipEnd(each, beat().bpm) > first);
-    if (clip) get().selectClip(clip.id);
+    if (!clip) return;
+    get().selectClip(clip.id);
+    // The clip whose notes were open may have been joined to the one before it.
+    if (openClipId !== null && get().openClipId === null) get().openNotes(clip.id);
   };
 
   const startRecording = async (): Promise<void> => {

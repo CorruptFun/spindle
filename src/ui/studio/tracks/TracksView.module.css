@@ -3,6 +3,7 @@
  * what they need and the timeline gets the rest, scrolling inside itself.
  */
 .view {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;

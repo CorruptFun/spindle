@@ -459,6 +459,29 @@ describe('notes', () => {
     expect(app.tracks()).toMatchObject({ recording: 'off', armedTrackId: null, openClipId: null });
   });
 
+  it('keeps the notes open when a recording joins their clip to the one before', async () => {
+    const app = await withInstrument();
+    app.tracks().newNoteClip(app.trackId, 0);
+    app.tracks().newNoteClip(app.trackId, 16);
+    app.tracks().setCursor(12);
+    app.tracks().toggleRecord();
+    await app.beats(5);
+    app.tracks().playNote(48);
+    await app.beats(6);
+    app.tracks().toggleRecord();
+    expect(app.noteClips()).toHaveLength(1);
+    expect(app.tracks().openClipId).toBe(app.noteClips()[0]!.id);
+  });
+
+  it('adds nothing when there is no room for a clip', async () => {
+    const app = await start();
+    const { tracks } = app.tracks().song;
+    app.tracks().setCursor(900 / app.song.score!.secPerBeat);
+    app.tracks().openNotes();
+    expect(app.tracks().song.tracks).toBe(tracks);
+    expect(app.tracks().openClipId).toBeNull();
+  });
+
   it('makes nothing when nothing was played', async () => {
     const app = await withInstrument();
     const before = app.tracks().song.tracks;

@@ -40,9 +40,13 @@ export function inScale(midi: number, scale: Scale | null): boolean {
   return (STEPS_IN[scale.mode] as readonly number[]).includes(step);
 }
 
-/** The nearest note of the scale, the lower of two as near. */
-export function toScale(midi: number, scale: Scale | null): number {
+/** The nearest note of the scale, the lower of two as near. With a `way` to go, the first one that way. */
+export function toScale(midi: number, scale: Scale | null, way = 0): number {
   const at = clamp(Math.round(midi), LOWEST_NOTE, HIGHEST_NOTE);
+  for (let away = 0; way !== 0 && away < 12; away += 1) {
+    const next = at + Math.sign(way) * away;
+    if (next >= LOWEST_NOTE && next <= HIGHEST_NOTE && inScale(next, scale)) return next;
+  }
   for (let away = 0; away < 12; away += 1) {
     for (const near of [at - away, at + away]) {
       if (near >= LOWEST_NOTE && near <= HIGHEST_NOTE && inScale(near, scale)) return near;
@@ -169,7 +173,7 @@ function changeOne(
     ...note,
     start: note.start + beats,
     // Only a note that changes pitch is held to the scale: moving in time leaves it alone.
-    midi: semitones === 0 ? note.midi : toScale(note.midi + semitones, scale),
+    midi: semitones === 0 ? note.midi : toScale(note.midi + semitones, scale, semitones),
   });
 }
 
@@ -216,44 +220,65 @@ export function layNotes(
   if (track?.kind !== 'notes' || played.length === 0) return tracks;
   const barStart = (beat: number) => Math.floor(beat / BEATS_PER_BAR + EPSILON) * BEATS_PER_BAR;
   const barEnd = (beat: number) => Math.ceil(beat / BEATS_PER_BAR - EPSILON) * BEATS_PER_BAR;
-  let start = Math.min(barStart(from), ...played.map((note) => barStart(Math.max(0, note.start))));
-  let end = Math.max(...played.map((note) => barEnd(note.start + note.length)));
-  end = Math.min(Math.max(end, start + BEATS_PER_BAR), maxBeat(context.bpm));
+  const first = Math.min(from, ...played.map((note) => Math.max(0, note.start)));
+  const last = Math.max(...played.map((note) => note.start + note.length));
+  const endOf = (clip: NoteClip) => clipEnd(clip, context.bpm);
+  // Whole bars, but a clip that is there already only grows if it has to.
+  const opening = track.clips.find(
+    (clip) => clip.start <= first + EPSILON && endOf(clip) > first + EPSILON,
+  );
+  const closing = track.clips.find(
+    (clip) => clip.start < last - EPSILON && endOf(clip) >= last - EPSILON,
+  );
+  let start = opening?.start ?? barStart(first);
+  let end = closing
+    ? endOf(closing)
+    : Math.min(Math.max(barEnd(last), start + BEATS_PER_BAR), maxBeat(context.bpm));
 
-  // Only clips that a note falls on, or that the new clip would lie over, are taken in.
   const under = track.clips.filter(
-    (clip) => clip.start < end - EPSILON && clipEnd(clip, context.bpm) > start + EPSILON,
+    (clip) => clip.start < end - EPSILON && endOf(clip) > start + EPSILON,
   );
   for (const clip of under) {
     start = Math.min(start, clip.start);
-    end = Math.max(end, clipEnd(clip, context.bpm));
+    end = Math.max(end, endOf(clip));
   }
-  const old = under.flatMap((clip) =>
-    heardNotes(clip).map((note) => ({
-      ...note,
-      start: clip.start + note.start - clip.offset - start,
-      length: Math.min(note.length, clip.offset + clip.length - note.start),
-    })),
-  );
+
+  // Everything by its place in the song. What a trim has hidden stays, as long as it stays hidden.
+  const used = new Set<string>();
+  const old = under.flatMap((clip) => {
+    const toSong = clip.start - clip.offset;
+    const heard = new Set(heardNotes(clip));
+    return clip.notes.flatMap((note): Note[] => {
+      const at = toSong + note.start;
+      if (!heard.has(note) && at > start - EPSILON && at < end - EPSILON) return [];
+      // A duplicated clip has notes by the same names.
+      const id = used.has(note.id) ? newId() : note.id;
+      used.add(id);
+      const cutShort = heard.has(note) && endOf(clip) < end - EPSILON;
+      const length = cutShort ? Math.min(note.length, endOf(clip) - at) : note.length;
+      return [{ ...note, id, start: at, length }];
+    });
+  });
   const fresh = played.map((note) => ({
     ...note,
     id: newId(),
-    start: Math.max(0, note.start) - start,
+    start: Math.max(0, note.start),
     length: Math.max(MIN_NOTE_BEATS, note.length),
   }));
+  const notes = [...old, ...fresh].slice(0, MAX_CLIP_NOTES);
+  const origin = Math.min(start, ...notes.map((note) => note.start));
+  const joined: NoteClip = {
+    id: under[0]?.id ?? id,
+    start,
+    length: end - start,
+    offset: start - origin,
+    notes: sortNotes(notes.map((note) => ({ ...note, start: note.start - origin }))),
+  };
   const without = mapTrack(tracks, trackId, (each) =>
     withClips(
       each,
       each.clips.filter((clip) => !under.some((gone) => gone.id === clip.id)),
     ),
   );
-  return addNoteClip(
-    without,
-    trackId,
-    start,
-    end - start,
-    context,
-    under[0]?.id ?? id,
-    [...old, ...fresh].slice(0, MAX_CLIP_NOTES),
-  );
+  return placeClip(without, trackId, joined, context);
 }

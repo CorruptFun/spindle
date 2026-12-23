@@ -55,6 +55,8 @@ export function useRollKeys(grid: number, addAtPlayhead: () => void): void {
       const focused = target?.closest<HTMLElement>('[data-note-id]')?.dataset.noteId;
       const arrow = key === 'left' || key === 'right' || key === 'up' || key === 'down';
       if (!arrow && key !== 'delete') return;
+      // On the keyboard to play, arrows go from key to key.
+      if (arrow && target?.closest('[data-roll-keyboard]')) return;
       if (focused && !state.noteIds.has(focused)) state.selectNotes([focused]);
       if (useTracks.getState().noteIds.size === 0) return;
       take();

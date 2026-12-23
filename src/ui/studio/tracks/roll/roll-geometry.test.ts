@@ -41,4 +41,10 @@ describe('the piano roll', () => {
     const free = changeForDrag(note, 'end', clip, { beats: -5, semitones: 0 }, 0);
     expect(free.type === 'length' && note.length + free.beats).toBeCloseTo(1 / 16);
   });
+
+  it('shortens a note from where it is seen to end, not from beyond its clip', () => {
+    const long = { ...note, start: 7, length: 8 };
+    const change = changeForDrag(long, 'end', clip, { beats: -1, semitones: 0 }, 0);
+    expect(change.type === 'length' && long.length + change.beats).toBeCloseTo(1);
+  });
 });

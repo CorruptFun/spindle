@@ -23,6 +23,12 @@
   scrollbar-width: thin;
 }
 
+.timeline[data-away='true'] {
+  position: absolute;
+  inset: var(--space-3);
+  visibility: hidden;
+}
+
 .timeline:focus-visible {
   outline-color: var(--ink-faint);
   outline-offset: -2px;

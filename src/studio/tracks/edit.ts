@@ -24,6 +24,7 @@ import {
   MAX_ADDED_TRACKS,
   MIN_AUDIO_CLIP_SEC,
   MIN_DRUM_CLIP_BEATS,
+  MIN_NOTE_BEATS,
   takeSeconds,
   type AudioClip,
   type AudioTrack,
@@ -310,6 +311,25 @@ export function fadeClip(
   );
 }
 
+/**
+ * The second half of a split. A note held across the cut goes on in it as a
+ * note of its own: the first half stops sounding at the cut.
+ */
+function withHeldNotes(clip: Clip): Clip {
+  if (!isNoteClip(clip)) return clip;
+  const at = clip.offset;
+  return {
+    ...clip,
+    notes: clip.notes
+      .map((note) => {
+        const rest = note.start + note.length - at;
+        const held = note.start < at - EPSILON && rest > MIN_NOTE_BEATS - EPSILON;
+        return held ? { ...note, id: newId(), start: at, length: rest } : note;
+      })
+      .sort((a, b) => a.start - b.start || a.midi - b.midi),
+  };
+}
+
 /** Cut a clip in two at a beat. Nothing happens unless both halves are long enough to keep. */
 export function splitClip(
   tracks: Tracks,
@@ -330,7 +350,7 @@ export function splitClip(
     withClips(
       owner,
       owner.clips.flatMap((other) =>
-        other.id === clipId ? [first, { ...second, id: newId() }] : [other],
+        other.id === clipId ? [first, { ...withHeldNotes(second), id: newId() }] : [other],
       ),
     ),
   );

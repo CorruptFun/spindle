@@ -16,6 +16,8 @@ export interface PianoKeyActions {
 /** The focus is somewhere that uses the keyboard itself, or a sheet is open over the room. */
 function keysAreElsewhere(event: KeyboardEvent): boolean {
   if (document.querySelector('dialog[open]')) return true;
+  // A slider wants arrows, not letters: a volume just set does not silence the keys.
+  if (event.target instanceof HTMLInputElement && event.target.type === 'range') return false;
   return event.target instanceof Element && takesKeys(event.target);
 }
 

@@ -51,7 +51,9 @@ export function changeForDrag(
   grid: number,
 ): NoteChange {
   const toSong = clip.start - clip.offset;
-  const edge = toSong + note.start + (part === 'end' ? note.length : 0);
+  // It is seen, and heard, no further than the end of its clip.
+  const seen = Math.min(note.length, clip.offset + clip.length - note.start);
+  const edge = toSong + note.start + (part === 'end' ? seen : 0);
   let to = snapTo(edge + delta.beats, grid);
   if (part === 'body') {
     // A press that has not gone anywhere leaves a loosely played note where it was played.
