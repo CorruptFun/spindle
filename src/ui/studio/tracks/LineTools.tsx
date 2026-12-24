@@ -26,6 +26,8 @@ export function AutomationCap({ size }: { size: ScreenSize }) {
 export function LineTools({ param, size }: { param: RideParam; size: ScreenSize }) {
   const showAutomation = useTracks((state) => state.showAutomation);
   const clearLine = useTracks((state) => state.clearLine);
+  const removePoint = useTracks((state) => state.removePoint);
+  const onPoint = useTracks((state) => state.selectedPoint !== null);
   const still = useTracks((state) => state.recording !== 'off');
   const track = useTracks((state) =>
     state.song.tracks.find((each) => each.id === state.selectedTrackId),
@@ -36,11 +38,18 @@ export function LineTools({ param, size }: { param: RideParam; size: ScreenSize 
       <Pick label="Line" options={LINES} value={param} onChange={showAutomation} />
       <Cap
         icon="bin"
-        label={track ? `Clear the ${line} line of ${track.name}` : 'Clear the line of a track'}
-        word={size === 'phone' ? undefined : 'Clear'}
+        label={
+          onPoint
+            ? 'Delete the chosen point'
+            : track
+              ? `Clear the ${line} line of ${track.name}`
+              : 'Clear the line of a track'
+        }
+        word={size === 'phone' ? undefined : onPoint ? 'Point' : 'Clear'}
         enabled={!still && (track?.automation[param]?.length ?? 0) > 0}
         onPress={() => {
-          if (track) clearLine(track.id);
+          if (onPoint) removePoint();
+          else if (track) clearLine(track.id);
         }}
       />
     </div>

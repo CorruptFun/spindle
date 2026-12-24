@@ -36,6 +36,7 @@ export function Sheet({
   children,
 }: SheetProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
   // Read by the dialog's own events, which can arrive after the parent has already closed it.
   const openRef = useRef(open);
@@ -56,6 +57,8 @@ export function Sheet({
     if (open && !dialog.open) {
       if (modal) dialog.showModal();
       else dialog.setAttribute('open', '');
+      // The browser chooses the first control. A text field would bring up a phone's keyboard, over the sheet.
+      if (document.activeElement instanceof HTMLInputElement) headingRef.current?.focus();
     }
     if (!open && dialog.open) {
       if (modal) dialog.close();
@@ -106,7 +109,7 @@ export function Sheet({
         <div className={styles.content}>
           <header className={styles.header}>
             {lead}
-            <h2 id={headingId} className={styles.heading}>
+            <h2 ref={headingRef} id={headingId} className={styles.heading} tabIndex={-1}>
               {heading}
             </h2>
           </header>

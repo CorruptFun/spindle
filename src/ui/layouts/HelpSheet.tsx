@@ -328,7 +328,7 @@ const TIMELINE_TIPS: readonly Tip[] = [
   },
   {
     mark: SONG,
-    text: 'Hum a tune, choose its clip, press Clip and then Turn into notes: any instrument can play it.',
+    text: 'Hum a tune, choose its clip, open it with the Clip key above the tracks, and press Turn into notes: any instrument can play it.',
   },
   {
     mark: STEPS,

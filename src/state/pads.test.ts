@@ -81,6 +81,7 @@ async function start(store: MemoryStore | null = new MemoryStore()) {
     setStrips() {},
     setBuffer() {},
     setKit: (sounds: readonly PadSound[]) => void (player.kit = sounds),
+    clear() {},
     setSpace() {},
     setCycle() {},
     setClick() {},
@@ -405,6 +406,34 @@ describe('a file for a pad', () => {
   });
 });
 
+describe('a file that is still being read when another song is opened', () => {
+  it('is not put on a pad of that song', async () => {
+    const app = await start();
+    await app.record(2);
+    const second = app.own(2);
+    const first = app.tracks().song.id;
+    await app.tracks().newSong();
+    await app.settle();
+    const local = await import('@/sources/local');
+    let read = (): void => undefined;
+    const audio = { sampleRate: RATE, channels: [hit(0, 1)] };
+    vi.spyOn(local, 'decodeAudioFile').mockReturnValue(
+      new Promise((resolve) => {
+        read = () => resolve({ audio, meta: { title: 'Door' } } as never);
+      }),
+    );
+    const importing = app.pads().importPad(2, new File(['x'], 'Door.wav', { type: 'audio/wav' }));
+    await app.settle();
+    await app.tracks().openSong(first);
+    await app.settle();
+    read();
+    await importing;
+    expect(app.own(2)).toEqual(second);
+    expect(app.tracks().song.takes.map(({ name }) => name)).not.toContain('Door');
+    expect(app.notice()).toMatch(/another song was opened/);
+  });
+});
+
 describe('a recording of the song on a pad', () => {
   /** A song with four seconds sung on a track, silent for the first of them. */
   async function sung() {
@@ -520,7 +549,7 @@ describe('a file of the song', () => {
       await app.settle();
       return renders.splice(0)[0];
     };
-    return { ...app, render };
+    return { ...app, render, rendered: () => renders.length };
   }
 
   it('has the own sounds in it, at the rate of the file', async () => {
@@ -547,6 +576,36 @@ describe('a file of the song', () => {
     // The tom is not in this loop, so it holds nothing up.
     app.pads().clearPad(0);
     expect(await app.render()).toBeDefined();
+  });
+
+  it('is not made of another song that is opened while its sound is being read', async () => {
+    const store = lastingStore();
+    const before = await start(store);
+    before.tracks().addLoop(0);
+    await before.record(0);
+    const first = before.tracks().song.id;
+    await before.tracks().newSong();
+    before.tracks().addLoop(0);
+    await before.settle();
+    const second = before.tracks().song.id;
+    await before.tracks().openSong(first);
+    await before.settle();
+
+    const app = await exporting(store);
+    let read = (): void => undefined;
+    const slow = new Promise<null>((resolve) => (read = () => resolve(null)));
+    vi.spyOn(store, 'loadTake').mockReturnValue(slow);
+    await app.tracks().openSong(second);
+    await app.tracks().openSong(first);
+    const exported = app.tracks().exportSong({ sampleRate: 44100, bits: 16 });
+    await app.tracks().openSong(second);
+    read();
+    await app.settle();
+    expect(await exported).toBe(false);
+    expect(app.rendered()).toBe(0);
+    expect(app.notice()).toMatch(/another song was opened/);
+    expect(app.notice()).not.toMatch(/could not be read/);
+    expect(app.tracks().exporting).toBe(false);
   });
 });
 

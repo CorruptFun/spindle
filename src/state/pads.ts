@@ -255,6 +255,7 @@ export const usePads = create<PadsState>()((set, get) => {
       const chosen = file ?? (await pickAudioFiles())[0];
       if (!chosen || !isPad(pad) || !free()) return;
       const desk = padDesk();
+      const songId = useTracks.getState().song.id;
       set({ busyPad: pad });
       try {
         const { take: long, channels: all } = await desk.readFile(chosen);
@@ -272,7 +273,8 @@ export const usePads = create<PadsState>()((set, get) => {
           notify(TOO_MUCH_AUDIO);
           return;
         }
-        if (!(await desk.addTake(take, channels))) {
+        const sameSong = useTracks.getState().song.id === songId;
+        if (!sameSong || !(await desk.addTake(take, channels))) {
           notify(
             'The file was not added, because another song was opened while it was being read.',
           );

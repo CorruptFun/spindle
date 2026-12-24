@@ -88,6 +88,7 @@ async function start(store: MemoryStore = new MemoryStore()) {
     setStrips() {},
     setBuffer() {},
     setKit() {},
+    clear() {},
     setSpace() {},
     setCycle: (cycle: SongCycle | null) => void (song.cycle = cycle),
     setClick() {},

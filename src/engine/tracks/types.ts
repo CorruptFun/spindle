@@ -93,6 +93,8 @@ export interface SongPlayerControl {
   /** Returns the time on the audio context's clock at which `fromSec` sounds. */
   play(options: PlayOptions): number;
   stop(): void;
+  /** Put the song away: its tracks, and what still rings in the reverb and the echo. */
+  clear(): void;
   readonly playing: boolean;
   /**
    * Where in the song is being heard, in seconds; before `fromSec` during a

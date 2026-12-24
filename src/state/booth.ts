@@ -13,6 +13,7 @@ import {
   audioFilesFromDataTransfer,
   decodeAudioFile,
   describeAudioFile,
+  isAudioFile,
   MAX_TRACK_SECONDS,
   pickAudioFiles,
 } from '@/sources/local';
@@ -309,7 +310,13 @@ export const useBooth = create<BoothState>()((set, get) => {
     },
 
     async addMusic(deck) {
-      const [first] = addFiles(await pickAudioFiles());
+      const chosen = await pickAudioFiles();
+      const files = chosen.filter(isAudioFile);
+      if (files.length === 0 && chosen.length > 0) {
+        set({ notice: LOAD_PROBLEMS.unsupported, noticeDeck: deck });
+        return;
+      }
+      const [first] = addFiles(files);
       if (first) await get().pickTrack(deck, first);
     },
 

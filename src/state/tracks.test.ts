@@ -7,6 +7,7 @@ import type { SongScore } from '@/engine/tracks/types';
 import { MemoryStore } from '@/library/memory-store';
 import { defaultProject, serializeProject } from '@/studio';
 import type { AudioClip, SongDoc } from '@/studio/tracks';
+import { unpackProject } from '@/studio/tracks/project-file';
 
 const RATE = 1000;
 const ROUND_TRIP = 0.1;
@@ -74,6 +75,7 @@ async function start(store: MemoryStore = new MemoryStore()) {
     setStrips() {},
     setBuffer() {},
     setKit() {},
+    clear() {},
     setSpace() {},
     setCycle() {},
     setClick() {},
@@ -1167,6 +1169,9 @@ describe('tuning', () => {
     expect(app.played()).toEqual([expect.stringContaining('0-major')]);
     expect(app.song.setBuffer).toHaveBeenCalledWith(tuned, null);
 
+    // The scale, and then the tuning.
+    app.tracks().undo();
+    expect(app.tracks().song.scale).toBeNull();
     app.tracks().undo();
     expect(app.played()).toEqual([app.take]);
   });
@@ -1357,6 +1362,28 @@ describe('the song as a file', () => {
     },
   );
 
+  it('has the whole of a recording that the device had room for only the start of', async () => {
+    const app = await start();
+    app.tracks().addTrack();
+    app.tracks().toggleArm(app.tracks().song.tracks.at(-1)!.id);
+    app.tracks().toggleRecord();
+    await app.settle();
+    // Two seconds of count-in fit, and then nothing does.
+    app.hear(2);
+    await app.settle();
+    vi.spyOn(app.store, 'appendTake').mockRejectedValue(await full());
+    app.hear(3);
+    await app.settle();
+    const [clip] = app.clips();
+    const { frames } = app.tracks().song.takes[0]!;
+    expect(frames).toBe(5000);
+    const saved = downloads();
+    expect(await app.tracks().saveProject()).toBe(true);
+    const packed = unpackProject(new Uint8Array(await saved[0]!.blob.arrayBuffer()))!;
+    expect([...packed.audio.values()][0]!.channels[0]).toHaveLength(frames);
+    expect(packed.song.tracks[1]!.clips).toMatchObject([{ lengthSec: clip!.lengthSec }]);
+  });
+
   it('names a recording that cannot be read and saves no file', async () => {
     const app = await start();
     app.tracks().addTrack();
@@ -1374,5 +1401,36 @@ describe('the song as a file', () => {
     expect(await app.tracks().saveProject()).toBe(false);
     expect(app.notice()).toContain(name);
     expect(saved).toHaveLength(0);
+  });
+});
+
+describe('undo of what the whole song shares', () => {
+  it('takes back the scale and the space, a step each, and nothing else', async () => {
+    const app = await start();
+    app.tracks().addTrack();
+    const { tracks, space, scale } = app.tracks().song;
+    app.tracks().setSpace({ reverb: 'hall' });
+    app.tracks().setScale({ root: 2, mode: 'major' });
+    app.tracks().undo();
+    expect(app.tracks().song).toMatchObject({ scale, space: { ...space, reverb: 'hall' } });
+    app.tracks().undo();
+    expect(app.tracks().song).toMatchObject({ scale, space, tracks });
+    app.tracks().redo();
+    app.tracks().redo();
+    expect(app.tracks().song.scale).toEqual({ root: 2, mode: 'major' });
+    expect(app.tracks().song.space.reverb).toBe('hall');
+    expect(app.tracks().canRedo).toBe(false);
+  });
+
+  it('is one step for a drag, and none for choosing what is there', async () => {
+    const app = await start();
+    const { space } = app.tracks().song;
+    app.tracks().setSpace({ reverb: space.reverb });
+    app.tracks().setScale(null);
+    expect(app.tracks().canUndo).toBe(false);
+    for (const delayRepeats of [0.4, 0.5, 0.6]) app.tracks().setSpace({ delayRepeats });
+    app.tracks().undo();
+    expect(app.tracks().song.space).toEqual(space);
+    expect(app.tracks().canUndo).toBe(false);
   });
 });

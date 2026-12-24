@@ -89,6 +89,9 @@ const SILENCE: SongScore = {
   endSec: 0,
 };
 
+/** How fast the reverb and echo of a song go when another is opened. */
+const FADE_AWAY_SEC = 0.03;
+
 /**
  * Plays a song: recordings and drum hits, each through its own track's fader.
  *
@@ -121,6 +124,7 @@ export class SongPlayer implements SongPlayerControl {
   /** Shared by every track that sends to them, and not there until one does. */
   private reverb: Reverb | null = null;
   private echo: Echo | null = null;
+  private wet: GainNode | null = null;
   private readonly buffers = new Map<string, AudioBuffer>();
   private progress = new WeakMap<Run, Progress>();
   private score = SILENCE;
@@ -327,15 +331,22 @@ export class SongPlayer implements SongPlayerControl {
     return this.strips.get(id)?.squeezeDb() ?? 0;
   }
 
+  clear(): void {
+    this.stop();
+    this.setStrips(new Map());
+    const now = this.context.currentTime;
+    this.wet?.gain.setValueAtTime(1, now);
+    this.wet?.gain.linearRampToValueAtTime(0, now + FADE_AWAY_SEC);
+    // Once it cannot be heard. Cut off at once it would click.
+    setTimeout(this.takeWet(), FADE_AWAY_SEC * 4000);
+  }
+
   dispose(): void {
     this.stop();
     this.onEnded = null;
     this.setStrips(new Map());
     this.room?.dispose();
-    this.reverb?.dispose();
-    this.reverb = null;
-    this.echo?.dispose();
-    this.echo = null;
+    this.takeWet()();
     this.pads.dispose();
     this.buffers.clear();
     if (typeof document !== 'undefined') {
@@ -543,10 +554,32 @@ export class SongPlayer implements SongPlayerControl {
     );
   }
 
+  /** Where the reverb and the echo come out, so that both can be faded away. */
+  private theWet(): GainNode {
+    if (!this.wet) {
+      this.wet = this.context.createGain();
+      this.wet.connect(this.output);
+    }
+    return this.wet;
+  }
+
+  /** Have new ones made when they are next needed. The result ends the old ones. */
+  private takeWet(): () => void {
+    const { reverb, echo, wet } = this;
+    this.reverb = null;
+    this.echo = null;
+    this.wet = null;
+    return () => {
+      reverb?.dispose();
+      echo?.dispose();
+      wet?.disconnect();
+    };
+  }
+
   private theReverb(): Reverb {
     if (!this.reverb) {
       this.reverb = new Reverb(this.context, this.space.reverb);
-      this.reverb.output.connect(this.output);
+      this.reverb.output.connect(this.theWet());
     }
     return this.reverb;
   }
@@ -554,7 +587,7 @@ export class SongPlayer implements SongPlayerControl {
   private theEcho(): Echo {
     if (!this.echo) {
       this.echo = new Echo(this.context, this.echoSec(), this.space.delayRepeats);
-      this.echo.output.connect(this.output);
+      this.echo.output.connect(this.theWet());
     }
     return this.echo;
   }

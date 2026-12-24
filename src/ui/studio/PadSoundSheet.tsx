@@ -86,6 +86,8 @@ function SoundSources({ pad, isOwn }: { pad: number; isOwn: boolean }) {
   const clearPad = usePads((state) => state.clearPad);
   const hasTakes = useTracks((state) => state.song.takes.length > 0);
   const [listing, setListing] = useState(false);
+  /** Undo does not reach the pads, so this is asked first. */
+  const [clearing, setClearing] = useState(false);
   const recording = recordingPad !== null;
   const free = !recording && busyPad === null;
 
@@ -119,8 +121,15 @@ function SoundSources({ pad, isOwn }: { pad: number; isOwn: boolean }) {
             </WordButton>
           )}
           {isOwn && (
-            <WordButton enabled={free} onClick={() => clearPad(pad)}>
-              Kit’s sound
+            <WordButton
+              enabled={free}
+              onClick={() => {
+                if (clearing) clearPad(pad);
+                setClearing(!clearing);
+              }}
+              onBlur={() => setClearing(false)}
+            >
+              {clearing ? 'Take mine off' : 'Kit’s sound'}
             </WordButton>
           )}
         </div>

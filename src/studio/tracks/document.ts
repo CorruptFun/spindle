@@ -20,8 +20,10 @@ import {
   type TrackEffects,
 } from '@/engine/fx/types';
 import { DEFAULT_VELOCITY, INSTRUMENT_IDS } from '@/engine/keys/types';
+import { MAX_BPM } from '@/engine/sequencer/types';
 import { newId } from './ids';
 import { HIGHEST_NOTE, LOWEST_NOTE, sortNotes } from './notes';
+import { maxBeat } from './time';
 import {
   BEATS_PER_BAR,
   DEFAULT_VOLUME,
@@ -128,6 +130,11 @@ export function freeName(wanted: string, taken: readonly string[]): string {
   return `${wanted} ${number}`;
 }
 
+/** The end of the longest song at the fastest tempo. A slower one can be chosen later, and moves nothing. */
+const LAST_BEAT = maxBeat(MAX_BPM);
+/** Beats. Clips side by side can be this far over each other from adding up. */
+const ROUNDING = 1e-6;
+
 type Fields = Record<string, unknown>;
 
 function fields(value: unknown): Fields | null {
@@ -169,13 +176,14 @@ function readTake(value: Fields): Take | null {
 
 function readDrumClip(value: Fields): DrumClip | null {
   const slot = value['slot'];
-  const length = number(value['length'], 0, 0, 1e6);
+  const start = number(value['start'], 0, 0, LAST_BEAT);
+  const length = number(value['length'], 0, 0, LAST_BEAT - start);
   if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 0 || slot >= SLOT_COUNT)
     return null;
   if (length <= 0) return null;
   return {
     id: text(value['id']) ?? newId(),
-    start: number(value['start'], 0, 0, 1e6),
+    start,
     length,
     offset: number(value['offset'], 0, 0, 1e6),
     slot,
@@ -201,7 +209,7 @@ function readAudioClip(value: Fields, takes: ReadonlyMap<string, Take>): AudioCl
   const layers = repairLayers(saved, take.id);
   return {
     id: text(value['id']) ?? newId(),
-    start: number(value['start'], 0, 0, 1e6),
+    start: number(value['start'], 0, 0, LAST_BEAT),
     takeId: take.id,
     offsetSec,
     lengthSec,
@@ -234,11 +242,12 @@ function readNote(value: Fields): Note | null {
 }
 
 function readNoteClip(value: Fields): NoteClip | null {
-  const length = number(value['length'], 0, 0, 1e6);
+  const start = number(value['start'], 0, 0, LAST_BEAT);
+  const length = number(value['length'], 0, 0, LAST_BEAT - start);
   if (length <= 0) return null;
   return {
     id: text(value['id']) ?? newId(),
-    start: number(value['start'], 0, 0, 1e6),
+    start,
     length,
     offset: number(value['offset'], 0, 0, 1e6),
     notes: sortNotes(list(value['notes']).flatMap((note) => readNote(note) ?? [])).slice(
@@ -337,6 +346,19 @@ function readSettings(value: Fields, fallbackName: string) {
 const inOrder = (a: { start: number }, b: { start: number }) => a.start - b.start;
 
 /**
+ * In order, each ending where the next begins. The editor never lets loops or notes lie on top of
+ * each other. A file made by hand could, thousands deep, and playing them all would bring the app
+ * down each time it opened that song.
+ */
+function oneAtATime<C extends DrumClip | NoteClip>(clips: C[]): C[] {
+  return clips.sort(inOrder).flatMap((clip, index) => {
+    const room = (clips[index + 1]?.start ?? Infinity) - clip.start;
+    if (clip.length <= room + ROUNDING) return [clip];
+    return room > 0 ? [{ ...clip, length: room }] : [];
+  });
+}
+
+/**
  * A song as read back from the device. Like parseProject it never throws: what
  * can be repaired is, clips that point at nothing are left out, and null means
  * it is not a song this version can read (it must then be left alone, since a
@@ -357,9 +379,7 @@ export function parseSong(value: unknown): SongDoc | null {
     ? {
         kind: 'drums',
         ...readSettings(savedDrums, 'Drums'),
-        clips: list(savedDrums['clips'])
-          .flatMap((clip) => readDrumClip(clip) ?? [])
-          .sort(inOrder),
+        clips: oneAtATime(list(savedDrums['clips']).flatMap((clip) => readDrumClip(clip) ?? [])),
       }
     : drumTrack([]);
   const added = saved
@@ -371,9 +391,7 @@ export function parseSong(value: unknown): SongDoc | null {
             kind: 'notes',
             ...readSettings(track, `Instrument ${index + 1}`),
             voice: INSTRUMENT_IDS.find((voice) => voice === track['voice']) ?? 'piano',
-            clips: list(track['clips'])
-              .flatMap((clip) => readNoteClip(clip) ?? [])
-              .sort(inOrder),
+            clips: oneAtATime(list(track['clips']).flatMap((clip) => readNoteClip(clip) ?? [])),
           }
         : {
             kind: 'audio',
@@ -386,8 +404,8 @@ export function parseSong(value: unknown): SongDoc | null {
     );
 
   const cycle = fields(record['cycle']);
-  const start = number(cycle?.['start'], DEFAULT_CYCLE.start, 0, 1e6);
-  const end = number(cycle?.['end'], DEFAULT_CYCLE.end, 0, 1e6);
+  const start = number(cycle?.['start'], DEFAULT_CYCLE.start, 0, LAST_BEAT);
+  const end = number(cycle?.['end'], DEFAULT_CYCLE.end, 0, LAST_BEAT);
   const createdAt = number(record['createdAt'], 0, 0, Number.MAX_SAFE_INTEGER);
   return {
     version: 3,

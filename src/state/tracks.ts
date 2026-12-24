@@ -98,6 +98,7 @@ import {
   type EditContext,
   type History,
   type SongDoc,
+  type Step,
   type Take,
   type Tracks,
 } from '@/studio/tracks';
@@ -648,17 +649,39 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     saveSoon();
   };
 
-  /** Make an edit. Edits in quick succession with the same `run` are one step to undo. */
-  const change = (tracks: Tracks, run: string | null = null): boolean => {
-    const { song } = get();
-    if (tracks === song.tracks) return false;
+  const stepNow = (): Step => {
+    const { tracks, scale, space } = get().song;
+    return { tracks, scale, space };
+  };
+
+  /** Edits in quick succession with the same `run` are one step to undo. */
+  const rememberNow = (run: string | null): void => {
     const now = Date.now();
     if (now - lastRunAt > RUN_MS) history = { ...history, run: null };
     lastRunAt = now;
-    history = remember(history, song.tracks, run);
+    history = remember(history, stepNow(), run);
+    showHistory();
+  };
+
+  const change = (tracks: Tracks, run: string | null = null): boolean => {
+    if (tracks === get().song.tracks) return false;
+    rememberNow(run);
+    showTracks(tracks);
+    return true;
+  };
+
+  /** What belongs to the whole song: its scale, and the reverb and delay all tracks share. */
+  const changeSong = (to: Partial<Pick<Step, 'scale' | 'space'>>, run: string | null): void => {
+    rememberNow(run);
+    set({ song: { ...get().song, ...to } });
+    sync();
+    saveSoon();
+  };
+
+  const goBackTo = ({ tracks, scale, space }: Step): void => {
+    set({ song: { ...get().song, scale, space } });
     showTracks(tracks);
     showHistory();
-    return true;
   };
 
   /** Clips stay as they are while recording: the take in progress has its place among them. */
@@ -1317,6 +1340,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
 
   /** Make a song the open one. Its beat goes to the Beat view, unless that is where it came from. */
   const show = (song: SongDoc, beatIsLive = false): void => {
+    engine?.song.clear();
     forgetAudio();
     unstored.clear();
     leavingUnsaved = null;
@@ -1400,16 +1424,35 @@ export const useTracks = create<TracksState>()((set, get, self) => {
    * Everything a render of the song needs. Null when it cannot be had, which the
    * person has been told, or when it is not wanted any more.
    */
-  const soundForRender = async (wanted: () => boolean): Promise<SoundForRender | null> => {
+  const soundForRender = async (
+    wanted: () => boolean,
+    { id: songId, name: songName } = get().song,
+  ): Promise<SoundForRender | null> => {
     const { song } = get();
+    /** Cancelled, or the song has been put away meanwhile. */
+    const over = (): boolean => {
+      if (!wanted()) return true;
+      if (get().song.id === songId) return false;
+      notify(
+        `“${songName}” was not finished, because another song was opened. Open it to try again.`,
+      );
+      return true;
+    };
     // A render that was cancelled cannot be stopped, only ignored. Two at once would need twice the memory.
     await rendering?.done.catch(() => undefined);
+    if (over()) return null;
     // A track that is not heard holds nothing up.
     const heard = audibleTracks(song.tracks);
-    const used = usedTakes(song.tracks.filter((track) => heard.has(track.id)));
+    // Nor does a take that was not chosen.
+    const used = new Set(
+      song.tracks.flatMap((track) =>
+        track.kind === 'audio' && heard.has(track.id) ? track.clips.map((clip) => clip.takeId) : [],
+      ),
+    );
     for (const id of used) {
-      if (await loadAudio(id)) continue;
-      if (!wanted()) return null;
+      const loaded = await loadAudio(id);
+      if (over()) return null;
+      if (loaded) continue;
       const name = song.takes.find((take) => take.id === id)?.name ?? 'A recording';
       notify(
         `“${name}” could not be read from this device. Mute its track or delete its clip to export without it.`,
@@ -1417,19 +1460,19 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       return null;
     }
     for (const pad of ownPadsHeard(song, heard)) {
-      if (await loadAudio(pad.takeId)) continue;
-      if (!wanted()) return null;
+      const loaded = await loadAudio(pad.takeId);
+      if (over()) return null;
+      if (loaded) continue;
       notify(
         `The sound of the pad “${pad.name}” could not be read from this device. Give it the kit’s sound back to export without it: Sounds, in Beat.`,
       );
       return null;
     }
-    if (!wanted()) return null;
     const untuned = await tuner.settled(heard);
-    if (!wanted()) return null;
+    if (over()) return null;
     // Changed while its voices were being tuned: it is the song as it is now that is wanted.
     if (get().song.tracks !== song.tracks || get().song.scale !== song.scale) {
-      return soundForRender(wanted);
+      return soundForRender(wanted, song);
     }
     if (untuned !== null) {
       notify(
@@ -1442,7 +1485,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       score.events.filter(({ stripId }) => heard.has(stripId)).map(({ bufferId }) => bufferId),
     );
     return {
-      song,
+      song: get().song,
       project: beat(),
       score,
       strips: stripSettings(song.tracks),
@@ -1464,6 +1507,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     follow,
     soundForRender,
     takeInMemory,
+    notStored: (id) => unstored.has(id),
     storeTake,
     finishWithSong,
     settle,
@@ -1648,7 +1692,14 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       if (beat().bpm === before || toldAboutTempo.has(song.id)) return;
       if (usedTakes(song.tracks).size === 0) return;
       toldAboutTempo.add(song.id);
-      notify('Recordings keep the speed they were made at, so they may no longer fit the beat.');
+      const joined = song.tracks.some(
+        (track) => track.kind === 'audio' && track.clips.some((clip) => clip.layers),
+      );
+      notify(
+        joined
+          ? `Recordings keep the speed they were made at, so parts chosen from takes come apart. ${before} BPM puts them back together.`
+          : 'Recordings keep the speed they were made at, so they may no longer fit the beat.',
+      );
     },
 
     toggleRecord() {
@@ -1740,10 +1791,10 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     },
 
     setSpace(edit) {
-      const { song } = get();
-      set({ song: { ...song, space: { ...song.space, ...edit } } });
-      sync();
-      saveSoon();
+      const { space } = get().song;
+      const keys = Object.keys(edit) as (keyof typeof edit)[];
+      if (keys.every((key) => edit[key] === space[key])) return;
+      changeSong({ space: { ...space, ...edit } }, `space ${keys.join(' ')}`);
     },
 
     showAutomation(param) {
@@ -1835,19 +1886,17 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     },
 
     undo() {
-      const step = editable() ? undo(history, get().song.tracks) : null;
-      if (!step) return;
-      history = step.history;
-      showTracks(step.tracks);
-      showHistory();
+      const back = editable() ? undo(history, stepNow()) : null;
+      if (!back) return;
+      history = back.history;
+      goBackTo(back.step);
     },
 
     redo() {
-      const step = editable() ? redo(history, get().song.tracks) : null;
-      if (!step) return;
-      history = step.history;
-      showTracks(step.tracks);
-      showHistory();
+      const forward = editable() ? redo(history, stepNow()) : null;
+      if (!forward) return;
+      history = forward.history;
+      goBackTo(forward.step);
     },
 
     openTakes(clipId) {
@@ -2025,10 +2074,9 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     },
 
     setScale(scale) {
-      set({ song: { ...get().song, scale } });
-      // Voices are tuned to it.
-      sync();
-      saveSoon();
+      const now = get().song.scale;
+      if (now?.root === scale?.root && now?.mode === scale?.mode) return;
+      changeSong({ scale }, null);
     },
 
     playNote(midi, velocity = DEFAULT_VELOCITY) {

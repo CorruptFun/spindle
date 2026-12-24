@@ -609,9 +609,10 @@ describe('other edits', () => {
   it('are undone whole, and undo knows every recording it could bring back', () => {
     const before = withClips(tried());
     const after = chooseLayer(before, 'comp', 'b', 6, 8, at120);
-    const history = remember(EMPTY_HISTORY, before);
+    const { scale, space } = newSong('s');
+    const history = remember(EMPTY_HISTORY, { tracks: before, scale, space });
     expect(historyUses(history, 'C')).toBe(true);
-    expect(undo(history, after)!.tracks).toBe(before);
+    expect(undo(history, { tracks: after, scale, space })!.step.tracks).toBe(before);
   });
 
   it('count every recording a clip could play', () => {

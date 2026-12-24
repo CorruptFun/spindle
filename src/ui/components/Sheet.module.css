@@ -131,6 +131,7 @@
 }
 
 .heading {
+  outline: none;
   font-size: var(--text-l);
   font-weight: 650;
   line-height: 1.2;

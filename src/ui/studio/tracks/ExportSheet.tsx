@@ -51,7 +51,7 @@ function Export() {
   const sendToDeck = useTracks((state) => state.sendToDeck);
   const playing = useBooth((state) => state.playing);
   const onDecks = useBooth((state) => state.tracks);
-  const [what, setWhat] = useState<'song' | 'tracks'>('song');
+  const [what, setWhat] = useState<'song' | 'tracks'>(exporting === 'tracks' ? 'tracks' : 'song');
   const [sampleRate, setSampleRate] = useState<44100 | 48000>(44100);
   const [bits, setBits] = useState<16 | 24>(24);
   const [saved, setSaved] = useState(false);
@@ -122,23 +122,19 @@ function Export() {
             />
           </div>
         )}
+        {!exporting && (
+          <WordButton strong enabled={ready} onClick={() => void start()}>
+            {what === 'song' ? 'Export WAV' : 'Export tracks'}
+          </WordButton>
+        )}
       </div>
       {exporting ? (
         <Busy label={BUSY[exporting]} />
       ) : (
         <>
-          <div className={styles.line}>
-            <WordButton strong enabled={ready} onClick={() => void start()}>
-              {what === 'song' ? 'Export WAV' : 'Export tracks'}
-            </WordButton>
-            <p className={styles.note} role="status">
-              {saved
-                ? 'Saved to your downloads.'
-                : empty
-                  ? 'There is nothing in the song yet.'
-                  : ''}
-            </p>
-          </div>
+          <p className={styles.note} role="status">
+            {saved ? 'Saved to your downloads.' : empty ? 'There is nothing in the song yet.' : ''}
+          </p>
           <div>
             <span className={styles.label}>Onto a turntable</span>
             <div className={styles.line}>

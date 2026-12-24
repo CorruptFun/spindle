@@ -67,7 +67,7 @@ export function TuningSection({ track }: { track: AudioTrack }) {
         <p id={noteId} className={sheet.note}>
           {scale === null
             ? 'No scale is set, so each note goes to the nearest of all twelve. Choose the song’s scale to keep to its notes.'
-            : 'The scale is the whole song’s: its notes and every tuned voice keep to it.'}
+            : 'The scale is the whole song’s: new notes and every tuned voice keep to it.'}
         </p>
       </div>
     </SwitchedSection>

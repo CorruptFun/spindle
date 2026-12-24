@@ -189,6 +189,8 @@ export interface SongFilesHost {
   soundForRender(wanted: () => boolean): Promise<SoundForRender | null>;
   /** A take that is already in memory. */
   takeInMemory(id: string): Sound | null;
+  /** The device was full: it has the beginning of this take at most. */
+  notStored(id: string): boolean;
   storeTake(take: Take, channels: readonly Float32Array[]): Promise<void>;
   /** Stop recording and playing, save the open song. False when leaving it would lose something. */
   finishWithSong(): Promise<boolean>;
@@ -212,7 +214,10 @@ export function songFiles(host: SongFilesHost) {
       const job = packSong(
         song,
         // The device's copy, or the one in memory for a take it would not keep.
-        async (id) => (await store.loadTake(id).catch(() => null)) ?? host.takeInMemory(id),
+        async (id) =>
+          (host.notStored(id) ? host.takeInMemory(id) : null) ??
+          (await store.loadTake(id).catch(() => null)) ??
+          host.takeInMemory(id),
       );
       const file = await host.follow(job);
       if (!wanted()) return false;
@@ -292,6 +297,10 @@ export function songFiles(host: SongFilesHost) {
         host.notify(
           `“${song.name}” is in your songs. The song that was open is not saved, so it is still here.`,
         );
+        return false;
+      }
+      if (!wanted()) {
+        host.notify(`“${song.name}” was not opened. It is in your songs.`);
         return false;
       }
       host.show(song);

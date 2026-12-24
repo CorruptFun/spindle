@@ -533,21 +533,27 @@ describe('songs with mixing and takes on the device', () => {
 
 describe('undo', () => {
   it('goes back and forward, joins one drag into a step, and forgets the oldest', () => {
-    const a = withVoice();
-    const b = changeTrack(a, 'voice', { volume: 0.5 });
-    const c = changeTrack(b, 'voice', { volume: 0.2 });
+    const { scale, space } = newSong('s');
+    const a = { tracks: withVoice(), scale, space };
+    const b = { ...a, tracks: changeTrack(a.tracks, 'voice', { volume: 0.5 }) };
+    const c = { ...b, tracks: changeTrack(b.tracks, 'voice', { volume: 0.2 }) };
     let history = remember(EMPTY_HISTORY, a, 'volume');
     history = remember(history, b, 'volume');
     const back = undo(history, c)!;
-    expect(back.tracks).toBe(a);
-    expect(redo(back.history, a)!.tracks).toBe(c);
+    expect(back.step).toBe(a);
+    expect(redo(back.history, a)!.step).toBe(c);
     expect(undo(EMPTY_HISTORY, a)).toBeNull();
     for (let i = 0; i < 60; i += 1) history = remember(history, a);
     expect(history.past).toHaveLength(HISTORY_STEPS);
   });
 
   it('knows which takes it could bring back', () => {
-    const history = remember(EMPTY_HISTORY, withVoice(clip('a', 0, 1)));
+    const { scale, space } = newSong('s');
+    const history = remember(EMPTY_HISTORY, {
+      tracks: withVoice(clip('a', 0, 1)),
+      scale,
+      space,
+    });
     expect(historyUses(history, 'take')).toBe(true);
     expect(historyUses(history, 'other')).toBe(false);
   });

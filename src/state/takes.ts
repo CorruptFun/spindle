@@ -208,7 +208,7 @@ export function takePart(
         lanes.push(lane);
       }
       lane.ids.add(layer.id);
-      if (layer !== active) continue;
+      if (layer.id !== active.id) continue;
       const piece = pieces[index]!;
       const last = lane.heard.at(-1);
       // Straight on from the piece before: for the ear and the eye that is one.

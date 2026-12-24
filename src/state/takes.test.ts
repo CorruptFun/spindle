@@ -190,6 +190,32 @@ describe('the takes of a part', () => {
     };
   }
 
+  it('say what is heard where the older recording has only been recorded over in part', () => {
+    const { song, trackId } = songWithTrack();
+    const plain = withRecording(
+      song,
+      take('a', 8, 1),
+      { trackId, startBeat: 0, offsetSec: 0 },
+      BPM,
+    );
+    const over = withRecording(
+      { ...song, tracks: plain.tracks, takes: plain.takes },
+      take('b', 2, 2),
+      { trackId, startBeat: 4, offsetSec: 0 },
+      BPM,
+    );
+    const context = { bpm: BPM, takes: over.takes };
+    const found = takePart(over.tracks, over.clipId!, context)!;
+    const heard = Object.fromEntries(found.lanes.map((lane) => [lane.takeId, lane.heard]));
+    expect(heard).toEqual({
+      a: [
+        { from: 0, to: expect.closeTo(4) },
+        { from: expect.closeTo(8), to: expect.closeTo(16) },
+      ],
+      b: [{ from: 4, to: expect.closeTo(8) }],
+    });
+  });
+
   it('run all along it, however it is cut up, the newest last', () => {
     const { tracks, context } = part();
     const pieces = audioClips(tracks);
