@@ -5,3 +5,4 @@
 export * from './types';
 export { SongPlayer } from './SongPlayer';
 export { renderSong, type RenderingSong, type SongRender } from './render';
+export { songTailSec } from './tail';

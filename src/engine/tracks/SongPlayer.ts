@@ -1,13 +1,17 @@
-import { clamp, faderToGain } from '@/lib/audio-math';
+import { clamp } from '@/lib/audio-math';
+import { Echo } from '../fx/Echo';
+import { Reverb } from '../fx/Reverb';
+import { hasCompressorWorklet, loadCompressorWorklet } from '../fx/TrackCompressor';
+import { DEFAULT_SPACE, type SongSpace, type StripRides } from '../fx/types';
 import { KeysSynth } from '../keys/KeysSynth';
 import { KEYS_PATCHES } from '../keys/patches';
 import { Room } from '../keys/room';
 import type { StruckNote } from '../keys/types';
-import type { SongSpace } from '../fx/types';
-import { peakOf } from '../mixer/levels';
 import { PadBank } from '../sampler/PadBank';
 import type { PadSound } from '../sampler/types';
 import { Click } from '../sequencer/click';
+import { Strip, type StripPlace } from './Strip';
+import { songTailSec } from './tail';
 import { firstAtOrAfter, Transport, type Run } from './transport';
 import type {
   AudioEvent,
@@ -27,9 +31,6 @@ const LOOKAHEAD_HIDDEN_SEC = 1.5;
 const START_DELAY_SEC = 0.05;
 /** Every edge of a recording is rounded off over this long, so that a cut never clicks. */
 const EDGE_SEC = 0.003;
-const SMOOTHING_SECONDS = 0.008;
-/** How long after the last clip the song plays on, for whatever is still ringing. */
-export const SONG_TAIL_SEC = 2;
 /** Hides rounding when a beat or a hit falls exactly on a boundary. */
 const EPSILON = 1e-7;
 
@@ -39,17 +40,6 @@ interface Voice {
   /** Closes when the voice is cut off early, whatever its envelope is doing. */
   readonly gate: GainNode;
   cutAt: number;
-}
-
-interface Strip {
-  readonly input: GainNode;
-  readonly fader: GainNode;
-  readonly split: ChannelSplitterNode;
-  readonly left: GainNode;
-  readonly right: GainNode;
-  readonly merge: ChannelMergerNode;
-  readonly analyser: AnalyserNode;
-  readonly buffer: Float32Array<ArrayBuffer>;
 }
 
 /** What has been handed to the audio clock for one run through the song. */
@@ -85,15 +75,7 @@ function noteKey({ stripId, midi, velocity, atSec, durationSec }: NoteEvent): st
 /** Too little of a held note left to bring it in half way. */
 const LEAST_REST_SEC = 0.05;
 
-/**
- * Left and right levels for a place between the speakers. A balance: turning
- * to one side takes the other away and never makes anything louder.
- */
-function balance(pan: number): [number, number] {
-  const p = clamp(pan, -1, 1);
-  const away = (amount: number) => (amount <= 0 ? 1 : Math.cos((amount * Math.PI) / 2));
-  return [away(p), away(-p)];
-}
+const NO_RIDES: StripRides = {};
 
 const SILENCE: SongScore = {
   events: [],
@@ -125,6 +107,9 @@ export class SongPlayer implements SongPlayerControl {
   private readonly click: Click;
   private readonly transport = new Transport();
   private readonly strips = new Map<string, Strip>();
+  private settings: ReadonlyMap<string, StripSettings> = new Map();
+  /** The track the drums are plugged into. */
+  private drumStrip: Strip | null = null;
   /** One instrument for each instrument track, playing into its strip. */
   private readonly synths = new Map<string, KeysSynth>();
   /**
@@ -132,6 +117,10 @@ export class SongPlayer implements SongPlayerControl {
    * It hears them after their faders, so each one's share of it is as loud as it is.
    */
   private room: Room | null = null;
+  private space: SongSpace = DEFAULT_SPACE;
+  /** Shared by every track that sends to them, and not there until one does. */
+  private reverb: Reverb | null = null;
+  private echo: Echo | null = null;
   private readonly buffers = new Map<string, AudioBuffer>();
   private progress = new WeakMap<Run, Progress>();
   private score = SILENCE;
@@ -139,6 +128,8 @@ export class SongPlayer implements SongPlayerControl {
   private cycle: SongCycle | null = null;
   private clickOn = false;
   private recording = false;
+  /** Whether it goes round the cycle, which it settles when it starts. */
+  private goesRound = true;
   private offline = false;
   private startedAt = 0;
   private startedFrom = 0;
@@ -149,9 +140,12 @@ export class SongPlayer implements SongPlayerControl {
   private readonly tick = (): void => {
     const now = this.context.currentTime;
     this.fill(now, now + this.lookahead);
-    if (this.recording || this.transport.runs.length !== 1) return;
-    const end = Math.max(this.score.endSec, this.startedFrom) + SONG_TAIL_SEC;
-    if (this.transport.position(now) < end) return;
+    const { transport } = this;
+    if (this.recording || transport.comesRound || transport.runs.length !== 1) return;
+    const { score, settings, space } = this;
+    const tail = songTailSec(space, settings, score.secPerBeat, score.rides);
+    const end = Math.max(score.endSec, this.startedFrom) + tail;
+    if (transport.position(now) < end) return;
     this.stop();
     this.onEnded?.();
   };
@@ -180,6 +174,8 @@ export class SongPlayer implements SongPlayerControl {
     if (score.drumStripId !== this.score.drumStripId) this.plugDrums(score.drumStripId);
     this.score = score;
     this.keys = score.events.map(keyOf);
+    this.echo?.setSeconds(this.echoSec());
+    for (const [id, strip] of this.strips) strip.setRides(score.rides.get(id) ?? NO_RIDES);
     this.tuneSynths();
     if (!this.playing) return;
     const now = this.context.currentTime;
@@ -203,32 +199,41 @@ export class SongPlayer implements SongPlayerControl {
   }
 
   setStrips(settings: ReadonlyMap<string, StripSettings>): void {
+    this.settings = settings;
     for (const [id, strip] of this.strips) {
       if (settings.has(id)) continue;
-      const { input, fader, split, left, right, merge, analyser } = strip;
-      for (const node of [input, fader, split, left, right, merge, analyser]) node.disconnect();
+      if (strip === this.drumStrip) this.drumStrip = null;
+      strip.dispose();
       this.strips.delete(id);
       this.synths.get(id)?.dispose();
       this.synths.delete(id);
     }
-    const now = this.context.currentTime;
-    for (const [id, { volume, pan, audible }] of settings) {
-      const gain = audible ? faderToGain(volume) : 0;
+    if ([...settings.values()].some(({ effects }) => effects.compressor.on)) this.getCompressors();
+    const place: StripPlace = {
+      output: this.output,
+      sendTo: (name) => (name === 'reverb' ? this.theReverb() : this.theEcho()).input,
+      runs: () => this.transport.runs,
+    };
+    for (const [id, each] of settings) {
       const strip = this.strips.get(id);
       if (strip) {
-        strip.fader.gain.setTargetAtTime(gain, now, SMOOTHING_SECONDS);
-        const [left, right] = balance(pan);
-        strip.left.gain.setTargetAtTime(left, now, SMOOTHING_SECONDS);
-        strip.right.gain.setTargetAtTime(right, now, SMOOTHING_SECONDS);
+        strip.set(each);
       } else {
-        this.strips.set(id, this.createStrip(gain, pan));
+        const added = new Strip(this.context, place, each);
+        added.setRides(this.score.rides.get(id) ?? NO_RIDES);
+        this.strips.set(id, added);
       }
     }
     this.plugDrums(this.score.drumStripId);
     this.tuneSynths();
   }
 
-  setSpace(_space: SongSpace): void {}
+  setSpace(space: SongSpace): void {
+    this.space = space;
+    this.reverb?.setKind(space.reverb);
+    this.echo?.setSeconds(this.echoSec());
+    this.echo?.setRepeats(space.delayRepeats);
+  }
 
   setBuffer(id: string, buffer: AudioBuffer | null): void {
     if (buffer) this.buffers.set(id, buffer);
@@ -243,8 +248,10 @@ export class SongPlayer implements SongPlayerControl {
     // Handed over again with every edit, and mostly the same: nothing may be disturbed then.
     if (cycle?.startSec === this.cycle?.startSec && cycle?.endSec === this.cycle?.endSec) return;
     this.cycle = cycle;
+    // A recording that goes round keeps to the cycle it began with, or its takes would not line up.
+    if (this.playing && this.recording) return;
     this.transport.setCycle(cycle);
-    if (!this.playing || this.recording) return;
+    if (!this.playing) return;
     const from = this.transport.position(this.context.currentTime);
     // A jump may already be laid down a moment ahead, or the song may be past where the new cycle
     // would have caught it. Carrying on from here is simpler than unpicking either.
@@ -265,9 +272,11 @@ export class SongPlayer implements SongPlayerControl {
     if (!on) this.click.silence();
   }
 
-  play({ fromSec, countInBeats = 0, recording = false }: PlayOptions): number {
+  play({ fromSec, countInBeats = 0, recording = false, round = false }: PlayOptions): number {
     if (this.playing) this.stop();
-    return this.begin(this.context.currentTime + START_DELAY_SEC, fromSec, countInBeats, recording);
+    this.recording = recording;
+    this.goesRound = round || !recording;
+    return this.begin(this.context.currentTime + START_DELAY_SEC, fromSec, countInBeats);
   }
 
   /**
@@ -277,7 +286,8 @@ export class SongPlayer implements SongPlayerControl {
   playOffline(untilSec: number): void {
     this.offline = true;
     this.lookahead = untilSec;
-    this.begin(0, 0, 0, true);
+    this.goesRound = false;
+    this.begin(0, 0, 0);
   }
 
   /** Lay down everything due before `untilSec` that is not yet. */
@@ -293,6 +303,7 @@ export class SongPlayer implements SongPlayerControl {
     for (const run of this.transport.runs) {
       for (const voice of this.progress.get(run)?.voices.values() ?? []) this.cut(voice, now);
     }
+    for (const strip of this.strips.values()) strip.letGo(now);
     this.transport.stop();
     this.progress = new WeakMap();
     this.pads.silence();
@@ -309,14 +320,11 @@ export class SongPlayer implements SongPlayerControl {
   }
 
   stripLevel(id: string): number {
-    const strip = this.strips.get(id);
-    if (!strip) return 0;
-    strip.analyser.getFloatTimeDomainData(strip.buffer);
-    return peakOf(strip.buffer);
+    return this.strips.get(id)?.level() ?? 0;
   }
 
-  stripSqueeze(_id: string): number {
-    return 0;
+  stripSqueeze(id: string): number {
+    return this.strips.get(id)?.squeezeDb() ?? 0;
   }
 
   dispose(): void {
@@ -324,6 +332,10 @@ export class SongPlayer implements SongPlayerControl {
     this.onEnded = null;
     this.setStrips(new Map());
     this.room?.dispose();
+    this.reverb?.dispose();
+    this.reverb = null;
+    this.echo?.dispose();
+    this.echo = null;
     this.pads.dispose();
     this.buffers.clear();
     if (typeof document !== 'undefined') {
@@ -331,9 +343,9 @@ export class SongPlayer implements SongPlayerControl {
     }
   }
 
-  private begin(at: number, fromSec: number, countInBeats: number, recording: boolean): number {
+  private begin(at: number, fromSec: number, countInBeats: number): number {
     const countInSec = countInBeats * this.score.secPerBeat;
-    this.recording = recording;
+    this.transport.setCycle(this.cycle);
     this.startedAt = at;
     this.startedFrom = fromSec;
     this.transport.start(at, fromSec, countInSec);
@@ -344,8 +356,7 @@ export class SongPlayer implements SongPlayerControl {
 
   /** Schedule everything due before `horizon` that is not scheduled yet. */
   private fill(now: number, horizon: number): void {
-    // Neither a recording nor a file goes round a cycle.
-    if (!this.recording) this.transport.extend(horizon);
+    if (this.goesRound) this.transport.extend(horizon);
     this.transport.drop(now - 1);
     for (const run of this.transport.runs) {
       let progress = this.progress.get(run);
@@ -355,6 +366,7 @@ export class SongPlayer implements SongPlayerControl {
       }
       this.fillRun(run, progress, now, Math.min(horizon, run.endsAt));
     }
+    for (const strip of this.strips.values()) strip.lay(now, horizon);
   }
 
   private fillRun(run: Run, progress: Progress, now: number, until: number): void {
@@ -450,7 +462,7 @@ export class SongPlayer implements SongPlayerControl {
           this.room = new Room(this.context);
           this.room.output.connect(this.output);
         }
-        strip.merge.connect(this.room.input);
+        strip.output.connect(this.room.input);
         this.synths.set(stripId, synth);
       }
       synth.setVoice(voice);
@@ -466,6 +478,9 @@ export class SongPlayer implements SongPlayerControl {
     const source = this.context.createBufferSource();
     source.buffer = buffer;
     const envelope = this.context.createGain();
+    // Shut from the start: a clip rarely begins right on a sample, and the first one would come
+    // through at full level before the fade in below takes hold.
+    envelope.gain.value = 0;
     const gate = this.context.createGain();
     source.connect(envelope).connect(gate).connect(strip.input);
 
@@ -510,35 +525,41 @@ export class SongPlayer implements SongPlayerControl {
     voice.source.stop(at + EDGE_SEC);
   }
 
-  private createStrip(gain: number, pan: number): Strip {
-    const input = this.context.createGain();
-    // Always stereo inside, so that a mono recording in the middle keeps its full level.
-    input.channelCount = 2;
-    input.channelCountMode = 'explicit';
-    input.channelInterpretation = 'speakers';
-    const fader = this.context.createGain();
-    fader.gain.value = gain;
-    const split = this.context.createChannelSplitter(2);
-    const merge = this.context.createChannelMerger(2);
-    const [left, right] = balance(pan).map((level, side) => {
-      const node = this.context.createGain();
-      node.gain.value = level;
-      split.connect(node, side);
-      node.connect(merge, 0, side);
-      return node;
-    }) as [GainNode, GainNode];
-    const analyser = this.context.createAnalyser();
-    analyser.fftSize = 512;
-    input.connect(fader).connect(split);
-    merge.connect(this.output);
-    merge.connect(analyser);
-    const buffer = new Float32Array(analyser.fftSize);
-    return { input, fader, split, left, right, merge, analyser, buffer };
+  private plugDrums(stripId: string): void {
+    const strip = this.strips.get(stripId) ?? null;
+    if (strip === this.drumStrip) return;
+    this.pads.output.disconnect();
+    if (strip) this.pads.output.connect(strip.input);
+    this.drumStrip = strip;
   }
 
-  private plugDrums(stripId: string): void {
-    this.pads.output.disconnect();
-    const strip = this.strips.get(stripId);
-    if (strip) this.pads.output.connect(strip.input);
+  /** Until they are here, and where they cannot be had, the song plays without. */
+  private getCompressors(): void {
+    const { context } = this;
+    if (hasCompressorWorklet(context)) return;
+    loadCompressorWorklet(context).then(
+      () => this.strips.forEach((strip) => strip.fit()),
+      () => undefined,
+    );
+  }
+
+  private theReverb(): Reverb {
+    if (!this.reverb) {
+      this.reverb = new Reverb(this.context, this.space.reverb);
+      this.reverb.output.connect(this.output);
+    }
+    return this.reverb;
+  }
+
+  private theEcho(): Echo {
+    if (!this.echo) {
+      this.echo = new Echo(this.context, this.echoSec(), this.space.delayRepeats);
+      this.echo.output.connect(this.output);
+    }
+    return this.echo;
+  }
+
+  private echoSec(): number {
+    return this.space.delayBeats * this.score.secPerBeat;
   }
 }

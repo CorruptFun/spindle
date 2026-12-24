@@ -43,6 +43,12 @@ export class Transport {
     this.cycle = cycle && cycle.endSec - cycle.startSec > 0.01 ? cycle : null;
   }
 
+  /** Whether the cycle will catch the song: then it does not end, however soon the music does. */
+  get comesRound(): boolean {
+    const run = this.runs.at(-1);
+    return !!run && !!this.cycle && run.audibleFrom < this.cycle.endSec;
+  }
+
   /**
    * Work out every jump that falls before `horizon`. A cycle only catches a
    * song that comes to its end from before it: starting beyond the cycle plays on.

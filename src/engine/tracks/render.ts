@@ -1,16 +1,26 @@
+import { measureLoop } from '../fx/Echo';
+import { loadCompressorWorklet } from '../fx/TrackCompressor';
+import type { SongSpace } from '../fx/types';
 import { Mixer } from '../mixer/Mixer';
 import { LIMITER_DELAY_SEC } from '../mixer/mix-law';
 import type { PadSound } from '../sampler/types';
-import { SONG_TAIL_SEC, SongPlayer } from './SongPlayer';
+import { SongPlayer } from './SongPlayer';
+import { isSentTo, MAX_TAIL_SEC, songTailSec } from './tail';
 import type { SongScore, StripSettings } from './types';
 
 export interface SongRender {
   readonly score: SongScore;
   readonly strips: ReadonlyMap<string, StripSettings>;
+  readonly space: SongSpace;
   readonly buffers: ReadonlyMap<string, AudioBuffer>;
   /** Made at `sampleRate`. */
   readonly kit: readonly PadSound[];
   readonly sampleRate: number;
+  /**
+   * False for a track by itself, to be mixed elsewhere: nothing holds it under
+   * full scale then, and all the tracks together are the mix.
+   */
+  readonly limiter?: boolean;
 }
 
 export interface RenderingSong {
@@ -29,49 +39,79 @@ export interface RenderingSong {
  */
 const PART_SEC = 0.5;
 
+/** Echoes that would go on for longer than the file does are faded out over this. */
+const FADE_SEC = 2;
+
 /**
  * The whole song as audio, faster than it plays: the same player, faders and
  * limiter that are heard, on a context that writes to memory.
  */
-export function renderSong({ score, strips, buffers, kit, sampleRate }: SongRender): RenderingSong {
-  const seconds = score.endSec + SONG_TAIL_SEC;
-  const held = Math.round(LIMITER_DELAY_SEC * sampleRate);
+export function renderSong(song: SongRender): RenderingSong {
+  const { score, strips, space, buffers, kit, sampleRate, limiter = true } = song;
+  const tail = songTailSec(space, strips, score.secPerBeat, score.rides);
+  const seconds = score.endSec + tail;
+  const held = limiter ? Math.round(LIMITER_DELAY_SEC * sampleRate) : 0;
   const frames = Math.ceil(seconds * sampleRate) + held;
   const context = new OfflineAudioContext(2, frames, sampleRate);
-  const mixer = new Mixer(context, []);
-  mixer.output.connect(context.destination);
-  const player = new SongPlayer(context, mixer.songInput);
-  player.setStrips(strips);
-  buffers.forEach((buffer, id) => player.setBuffer(id, buffer));
-  player.setKit(kit);
-  player.setScore(score);
   let cancelled = false;
-  // Firefox cannot stop an offline clock. There the whole song is laid down at once.
-  if (typeof context.suspend === 'function') {
-    player.playOffline(PART_SEC * 2);
-    for (let at = PART_SEC; at < seconds; at += PART_SEC) {
-      void context.suspend(at).then(() => {
-        if (!cancelled) player.layDown(at + PART_SEC * 2);
-        return context.resume();
-      });
-    }
-  } else {
-    player.playOffline(Infinity);
-  }
+  let clear = () => {};
 
-  const done = context.startRendering().then((audio) => {
+  const render = async (): Promise<Float32Array<ArrayBuffer>[]> => {
+    if (cancelled) return [new Float32Array(0), new Float32Array(0)];
+    const mixer = limiter ? new Mixer(context, []) : null;
+    mixer?.output.connect(context.destination);
+    const player = new SongPlayer(context, mixer?.songInput ?? context.destination);
+    clear = () => {
+      player.dispose();
+      mixer?.output.disconnect();
+    };
+    player.setSpace(space);
+    player.setStrips(strips);
+    buffers.forEach((buffer, id) => player.setBuffer(id, buffer));
+    player.setKit(kit);
+    player.setScore(score);
+    // Firefox cannot stop an offline clock. There the whole song is laid down at once.
+    if (typeof context.suspend === 'function') {
+      player.playOffline(PART_SEC * 2);
+      for (let at = PART_SEC; at < seconds; at += PART_SEC) {
+        void context.suspend(at).then(() => {
+          if (!cancelled) player.layDown(at + PART_SEC * 2);
+          return context.resume();
+        });
+      }
+    } else {
+      player.playOffline(Infinity);
+    }
+
+    const audio = await context.startRendering();
     if (!cancelled) player.dispose();
     // The limiter holds everything back a little: take that off the front, so beat one is at zero.
-    return [0, 1].map((channel) => audio.getChannelData(channel).subarray(held));
-  });
+    const channels = [0, 1].map((channel) => audio.getChannelData(channel).subarray(held));
+    if (tail >= MAX_TAIL_SEC) for (const channel of channels) fadeEnd(channel, sampleRate);
+    return channels;
+  };
+
+  // Both have to be there before the clock starts. Where compressors cannot be had, the song is
+  // written without, as it is played.
+  const heard = [...strips.values()].filter((strip) => strip.audible);
+  const waits: Promise<void>[] = [];
+  if (heard.some(({ effects }) => effects.compressor.on))
+    waits.push(loadCompressorWorklet(context));
+  if (isSentTo('delay', strips, score.rides)) waits.push(measureLoop());
+  const done = waits.length > 0 ? Promise.allSettled(waits).then(render) : render();
   return {
     done,
     progress: () => Math.min(1, context.currentTime / (seconds || 1)),
     // An offline context cannot be stopped, but with nothing in it, it is soon over.
     cancel: () => {
       cancelled = true;
-      player.dispose();
-      mixer.output.disconnect();
+      clear();
     },
   };
+}
+
+function fadeEnd(samples: Float32Array, sampleRate: number): void {
+  const frames = Math.min(samples.length, Math.round(FADE_SEC * sampleRate));
+  const from = samples.length - frames;
+  for (let i = 0; i < frames; i += 1) samples[from + i]! *= 1 - i / frames;
 }
