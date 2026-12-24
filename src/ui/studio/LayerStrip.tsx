@@ -1,6 +1,7 @@
 import { Mark } from '@/ui/components/TrackGlyph';
 import { familyStyle } from '@/ui/theme/family-colors';
-import { layerLabel, type LayerSummary } from './layers-label';
+import { useStudio } from '@/state/studio';
+import { layerLabel, soundsOfLayer, type LayerSummary } from './layers-label';
 import styles from './LayerStrip.module.css';
 
 interface LayerStripProps {
@@ -31,10 +32,12 @@ export function LayerStrip({
   onSelect,
   onClear,
 }: LayerStripProps) {
+  const inside = useStudio((state) => state.project.slots[state.project.activeSlot]?.layers);
   return (
     <div className={styles.strip} role="group" aria-label="Layers">
       {layers.map((layer, index) => {
         const isSelected = index === selected;
+        const content = inside?.[index];
         return (
           <button
             key={index}
@@ -44,7 +47,7 @@ export function LayerStrip({
             data-recording={isSelected && recording}
             data-muted={layer.muted}
             aria-pressed={isSelected}
-            aria-label={layerLabel(index, layer)}
+            aria-label={layerLabel(index, { ...layer, ...(content && soundsOfLayer(content)) })}
             onClick={() => onSelect(index)}
           >
             <span className={styles.face} aria-hidden="true">

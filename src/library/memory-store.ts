@@ -91,6 +91,9 @@ export class MemoryStore implements SongStore {
     return [];
   }
 
+  /** There were no visits before this one. */
+  async tidy(): Promise<void> {}
+
   async sounds(): Promise<KeptSound[]> {
     return [...this.kept.values()]
       .map(({ sound }) => sound)

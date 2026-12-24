@@ -169,16 +169,28 @@ export interface TracksState {
   setClean: (trackId: string, change: Partial<Clean>) => void;
   /**
    * Voices beside a recorded one: one of BACKING_PRESETS, by id, or a single one
-   * this many steps of the scale away. False when there can be none, which the
-   * person has been told.
+   * this many steps of the scale away. They are there at once, unless they need
+   * a scale and the song has none: then it is worked out from what was sung, which
+   * takes a moment, and set in the same step. Resolves to false when there can be
+   * none, which the person has been told.
    */
-  addBacking: (trackId: string, what: string | number) => boolean;
+  addBacking: (trackId: string, what: string | number) => Promise<boolean>;
   changeBacking: (trackId: string, voiceId: string, change: Partial<NewVoice>) => void;
-  removeBacking: (trackId: string, voiceId: string) => void;
+  /** One of them, or several in one step. */
+  removeBacking: (trackId: string, voiceId: string | readonly string[]) => void;
   /** Put a sung note of a take on a pitch by hand, or move it on. `note` as sungNotes gives it. */
   pinNote: (trackId: string, takeId: string, note: NoteSpan, midi: number) => void;
   unpin: (trackId: string, takeId: string, pinId: string) => void;
   clearPins: (trackId: string, takeId: string) => void;
+  /** Several notes of a track back to where they were, whichever takes they are in, in one step. */
+  unpinAll: (trackId: string, pinIds: readonly string[]) => void;
+  /** The clip whose sung notes are open to be moved. Never together with the piano roll, the takes or the lines. */
+  voiceClipId: string | null;
+  /** Of the chosen clip when none is given. One that is not of a voice says so. */
+  openVoice: (clipId?: string) => void;
+  closeVoice: () => void;
+  /** A short, soft tone of a pitch, to hear where a sung note is going. */
+  hearPitch: (midi: number) => void;
   /**
    * The notes sung in a take. Takes a second or two the first time, then none
    * while the song is open. Null when they cannot be had, which the person has
@@ -277,6 +289,13 @@ export interface TracksState {
   /** Move the chosen notes, or all of them, to the nearest line of a grid in beats. */
   tidyNotes: (grid: number) => void;
   setScale: (scale: Scale | null) => void;
+  /**
+   * Set the scale to the key of what was sung on a track, or on all of them when
+   * none is given. Resolves to false when it cannot be told, which the person has been.
+   */
+  findScale: (trackId?: string) => Promise<boolean>;
+  /** The singing is being listened to for that. */
+  findingScale: boolean;
 
   /** A key goes down on the instrument in hand. It is recorded if notes are being recorded. */
   /** False when no instrument track is chosen to play on. */

@@ -86,6 +86,82 @@ export function listenForHits(channels: readonly Float32Array[], sampleRate: num
   };
 }
 
+/** This long after a hit there may be a small one, which is part of the big one for the finder. */
+const LEAST_CLOSE_SEC = 0.02;
+const MOST_CLOSE_SEC = 0.055;
+/** This much more power at once than there was. The hands of a clap stay below it. */
+const CLOSE_STEP = 3;
+
+/**
+ * `hits` as they were found, and the small ones close behind them that count as
+ * part of them there: the tick 30 ms after a bass drum. For who wants to know
+ * where everything is, and not only where to cut.
+ */
+export function withCloseHits(
+  channels: readonly Float32Array[],
+  sampleRate: number,
+  hits: readonly number[],
+): number[] {
+  const all: number[] = [];
+  hits.forEach((sec, i) => {
+    all.push(sec);
+    const from = sec + LEAST_CLOSE_SEC;
+    const to = Math.min(sec + MOST_CLOSE_SEC, (hits[i + 1] ?? Infinity) - LEAST_CLOSE_SEC);
+    if (to <= from) return;
+    const { bright } = beginningsBetween(channels, sampleRate, from * sampleRate, to * sampleRate);
+    // Only by its highs: a big drum that rings goes up and down in the lows by itself.
+    if (bright.step >= CLOSE_STEP && !isNextPeriod(channels, sampleRate, bright.sec)) {
+      all.push(bright.sec);
+    }
+  });
+  return all;
+}
+
+/** The periods of the lowest notes, of which every single one can look like a hit. */
+const SHORT_PERIOD_SEC = 0.008;
+const LONG_PERIOD_SEC = 0.029;
+/** What is compared with a period before: from this long before a hit, and to this long after it. */
+const LEAD_SEC = 0.005;
+const FOLLOW_SEC = 0.015;
+const SAME = 0.7;
+
+/**
+ * Whether what was taken for a hit is only the next period of a low buzzing
+ * note that goes on: the same was heard just before. Cut there, a steady bass
+ * would waver.
+ */
+export function isNextPeriod(
+  channels: readonly Float32Array[],
+  sampleRate: number,
+  sec: number,
+): boolean {
+  const at = Math.round(sec * sampleRate);
+  const shortest = Math.round(SHORT_PERIOD_SEC * sampleRate);
+  const longest = Math.round(LONG_PERIOD_SEC * sampleRate);
+  const from = at - Math.round(LEAD_SEC * sampleRate);
+  const to = at + Math.round(FOLLOW_SEC * sampleRate);
+  if (from <= longest) return false;
+  return channels.every((samples) => {
+    // Over a few samples, as periods are not a whole number of them long.
+    const edge = (i: number): number => (samples[i + 2] ?? 0) - (samples[i - 2] ?? 0);
+    const sharpest = (first: number, last: number): number => {
+      let best = first;
+      for (let i = first; i <= last; i += 1) if (Math.abs(edge(i)) > Math.abs(edge(best))) best = i;
+      return best;
+    };
+    const here = sharpest(from, to);
+    const lag = here - sharpest(here - longest, here - shortest);
+    let [together, now, then] = [0, 0, 0];
+    for (let i = from; i < to; i += 1) {
+      const [a, b] = [edge(i), edge(i - lag)];
+      together += a * b;
+      now += a * a;
+      then += b * b;
+    }
+    return together >= SAME * Math.max(now, then);
+  });
+}
+
 /** How much begins at every hop: the frame `t` is centred on the sample `t * hop`. */
 function listen(
   channels: readonly Float32Array[],
@@ -182,9 +258,28 @@ const PAST = 24;
  * whichever shows the bigger step is believed.
  */
 function beginning(channels: readonly Float32Array[], sampleRate: number, around: number): number {
+  const from = around - BEFORE_SEC * sampleRate;
+  const to = around + AFTER_SEC * sampleRate;
+  const { plain, bright } = beginningsBetween(channels, sampleRate, from, to);
+  return bright.step > plain.step ? bright.sec : plain.sec;
+}
+
+interface Beginning {
+  readonly sec: number;
+  /** This many times the power there was. */
+  readonly step: number;
+}
+
+/** The clearest beginning between two samples: in all of the sound, and with the low taken off. */
+function beginningsBetween(
+  channels: readonly Float32Array[],
+  sampleRate: number,
+  first: number,
+  last: number,
+): { readonly plain: Beginning; readonly bright: Beginning } {
   const block = Math.max(1, Math.round(BLOCK_SEC * sampleRate));
-  const from = Math.round(around - BEFORE_SEC * sampleRate) - PAST * block;
-  const blocks = PAST + Math.ceil((BEFORE_SEC + AFTER_SEC) / BLOCK_SEC);
+  const from = Math.round(first) - PAST * block;
+  const blocks = PAST + Math.ceil((last - first) / (BLOCK_SEC * sampleRate) - 1e-6);
   const plain = new Float64Array(blocks);
   const bright = new Float64Array(blocks);
   for (const samples of channels) {
@@ -197,10 +292,11 @@ function beginning(channels: readonly Float32Array[], sampleRate: number, around
       }
     }
   }
-  const a = steepest(plain);
-  const b = steepest(bright);
-  const at = b.step > a.step ? b.at : a.at;
-  return Math.max(0, from + at * block) / sampleRate;
+  const clearest = (power: Float64Array): Beginning => {
+    const { at, step } = steepest(power);
+    return { sec: Math.max(0, from + at * block) / sampleRate, step };
+  };
+  return { plain: clearest(plain), bright: clearest(bright) };
 }
 
 /** The block where a level goes up the most, and by how much. */

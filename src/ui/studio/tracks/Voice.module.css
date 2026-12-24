@@ -1,0 +1,204 @@
+/* The part of a track's sheet that is about a recorded voice. */
+.leads {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+/* The two that most people come for: a line about each, and more to hit. */
+.lead {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  justify-content: center;
+  min-height: calc(var(--touch-play) + var(--space-2));
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--ink-faint);
+  border-radius: var(--radius-control);
+  background: var(--panel-raised);
+  font-size: var(--text-m);
+  font-weight: 650;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.leadWords {
+  color: var(--ink-dim);
+  font-size: var(--text-s);
+  font-weight: 500;
+}
+
+.lead[aria-pressed='true'] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--chassis);
+}
+
+.lead[aria-pressed='true'] .leadWords {
+  color: inherit;
+}
+
+@media (hover: hover) {
+  .lead:not([aria-pressed='true']):hover {
+    border-color: var(--ink);
+  }
+}
+
+.lead:active {
+  transform: scale(0.98);
+}
+
+.working {
+  color: var(--ink-dim);
+  font-size: var(--text-s);
+}
+
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: repeat(var(--across), minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.choices > button {
+  line-height: 1.2;
+}
+
+.choices > button[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.voices {
+  display: flex;
+  flex-direction: column;
+}
+
+/* A slider with the way to be rid of it at the end. */
+.voice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.voice > :first-child {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.scale {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--space-2);
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+/*
+ * An octave to pick notes from. Seven white keys across a phone are just wide
+ * enough for a finger when they may lean into the sheet's margin.
+ */
+.octave {
+  position: relative;
+  display: flex;
+  height: calc(var(--touch-min) * 2 + var(--space-5));
+  margin-inline: calc(-1 * var(--space-2));
+}
+
+.key {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 0 var(--space-2);
+  border: 0;
+  cursor: pointer;
+}
+
+.key[data-black='false'] {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 1px solid var(--key-white-side);
+  border-width: 0 1px var(--space-1) 0;
+  border-radius: 0 0 var(--radius-cap) var(--radius-cap);
+  background: var(--key-white);
+  color: var(--key-print);
+}
+
+.key[data-black='true'] {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  width: 9.4%;
+  height: 56%;
+  border: 1px solid var(--key-black-edge);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-cap) var(--radius-cap);
+  background: var(--key-black);
+  color: var(--ink);
+  transform: translateX(-50%);
+}
+
+/* The black keys stand as far apart as a finger needs: each reaches half way to the next. */
+.key[data-black='true']::after {
+  content: '';
+  position: absolute;
+  inset: 0 calc((100% - var(--touch-min)) / 2);
+}
+
+/* A key that is not to be sung is pushed back into the dark. */
+.key[data-black='false'][aria-pressed='false'] {
+  border-color: var(--hairline);
+  background: var(--panel-raised);
+  color: var(--ink-dim);
+}
+
+.keyMark {
+  display: grid;
+  place-items: center;
+  width: var(--space-5);
+  height: var(--space-5);
+  border-radius: 50%;
+  font-size: var(--text-s);
+  font-weight: 650;
+}
+
+.key[data-black='true'] .keyMark {
+  width: var(--space-3);
+  height: var(--space-3);
+}
+
+.key[aria-pressed='true'] .keyMark {
+  background: var(--track);
+  color: var(--chassis);
+}
+
+.key:focus-visible {
+  z-index: 2;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lead:active {
+    transform: none;
+  }
+}

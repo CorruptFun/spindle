@@ -1,0 +1,190 @@
+/*
+ * A sung line, note by note. The frame, the rows and the side keys are the
+ * piano roll's; what is of its own here is the voice: its line, and the bars
+ * that say where each note goes.
+ */
+.frame {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sheet {
+  cursor: default;
+}
+
+.sound {
+  position: absolute;
+  z-index: 1;
+  inset: 0 auto auto 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.sound path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The line has to be told from the bars it runs across. */
+.under {
+  stroke: var(--chassis);
+  stroke-width: 5;
+}
+
+.voice {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.bar {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  padding: 0 0 0 var(--space-1);
+  border: 1px solid var(--track);
+  border-radius: 4px;
+  background: var(--chassis);
+  color: var(--chassis);
+  cursor: ns-resize;
+  touch-action: pan-x pan-y;
+}
+
+.bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+  background: var(--track);
+  opacity: 0.4;
+}
+
+/* A finger needs more to take hold of than a row is high. */
+.bar::after {
+  content: '';
+  position: absolute;
+  inset: -13px 0;
+}
+
+/* Put there by hand: the whole colour, and its name. */
+.bar[data-hand='true']::before {
+  opacity: 1;
+}
+
+.barName {
+  position: relative;
+  overflow: hidden;
+  font-size: var(--text-xs);
+  font-weight: 650;
+  pointer-events: none;
+}
+
+.bar[aria-pressed='true'] {
+  z-index: 1;
+  border-color: var(--ink);
+  outline: 1px solid var(--ink);
+  outline-offset: 0;
+  /* A finger on the chosen note moves it; on any other it scrolls. */
+  touch-action: none;
+}
+
+.bar:focus-visible {
+  z-index: 2;
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* Where a note was before it was moved. */
+.ghost {
+  position: absolute;
+  border: 1px dashed var(--track);
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+/* One clip ends here and the next goes on. */
+.seam {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed var(--ink-faint);
+  pointer-events: none;
+}
+
+.readout {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: calc(var(--space-7) * 4);
+  min-height: var(--touch-min);
+  padding-left: var(--space-2);
+  font-size: var(--text-s);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.hint {
+  color: var(--ink-dim);
+}
+
+.goes {
+  font-weight: 650;
+}
+
+.working {
+  color: var(--ink-dim);
+  font-size: var(--text-s);
+  padding-inline: var(--space-2);
+}
+
+.back {
+  display: flex;
+  gap: var(--space-2);
+  margin-right: var(--space-1);
+  white-space: nowrap;
+}
+
+.message {
+  position: absolute;
+  z-index: 4;
+  inset: calc(var(--space-7) - var(--space-1)) var(--space-3) var(--space-3)
+    calc(var(--keys-width) + var(--space-3));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  text-align: center;
+  pointer-events: none;
+}
+
+.message p {
+  max-width: calc(var(--space-7) * 7);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+}
+
+.message button {
+  pointer-events: auto;
+}
+
+.message[data-busy='true'] p {
+  animation: listen var(--dur-pulse) ease-in-out infinite alternate;
+}
+
+@keyframes listen {
+  to {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message[data-busy='true'] p {
+    animation: none;
+  }
+}

@@ -9,6 +9,15 @@ import { clamp, faderToGain } from '@/lib/audio-math';
 import { resample } from '@/lib/resample';
 import { LOUDNESS_WINDOW_SEC, PAD_PEAK_LIMIT } from './kits';
 import {
+  bestRound,
+  heldPart,
+  isKinked,
+  joinEnds,
+  LOOP_MARGIN_SEC,
+  meetEnds,
+  type Part,
+} from './loop-ends';
+import {
   DEFAULT_PAD_LEVEL,
   FIT_BEATS,
   HAT_CHOKE_GROUP,
@@ -21,6 +30,8 @@ import {
 
 /** The longest a pad may sound. It is held in memory, once for every pad. */
 export const MAX_PAD_SEC = 12;
+/** It was this much before pads could go round. A pad from then, played lower, still ends there. */
+const OLD_MAX_PAD_SEC = 10;
 export const MIN_PAD_SEC = 0.01;
 export const MAX_PAD_NAME = 12;
 /** A take's id is a short thing. Anything longer is damage, and would be saved over and over. */
@@ -30,13 +41,7 @@ const PAD_GROUP_NUMBERS = Array.from({ length: PAD_GROUPS }, (_, i) => i + 1);
 
 const FADE_IN_SEC = 0.002;
 const FADE_OUT_SEC = 0.008;
-/** The end of a loop goes over into what leads up to its beginning in this time. */
-const SEAM_SEC = 0.012;
-/** An end may be moved this far to where it goes round better: one wave of a very low note. */
-const SEAM_REACH_SEC = 0.012;
-/** It has to be this much better, out of 1. */
-const LEAST_GAIN = 0.05;
-/** How much of a recording on either side of its part a loop may need: the above, two octaves up. */
+/** How much of a recording on either side of its part a loop may need. */
 export const PAD_MARGIN_SEC = 0.1;
 /** A sound this close to the length it is to have is played that much faster or slower: one cent. */
 const HARDLY = 0.0006;
@@ -94,59 +99,154 @@ function fadeEnds(samples: Float32Array, sampleRate: number): void {
 }
 
 /** A part of a recording at the rate it will be played at, and what lies on either side of it. */
-interface Piece {
+interface Piece extends Part {
   readonly channels: readonly Float32Array[];
-  /** Where the part begins in it, and how long it is. */
-  readonly from: number;
-  readonly frames: number;
+  /** All of a recording, which goes round as it is: its end is on one side of it, its beginning on the other. */
+  readonly round: boolean;
 }
 
-/** `marginSec` is how much is wanted on either side, as it will be heard. There may be less. */
-function takeOut(pad: OwnPad, audio: PcmAudio, sampleRate: number, marginSec: number): Piece {
+/** The sinc of `resample` reaches this many samples to each side, at the lower of the two rates. */
+const FILTER_REACH = 18;
+
+/** The part that a pad plays. A loop gets what it needs on either side of it, as far as that is there. */
+function takeOut(pad: OwnPad, audio: PcmAudio, sampleRate: number): Piece {
   // resample goes no further than this, and no real recording asks it to.
   const ratio = clamp((sampleRate / audio.sampleRate) * 2 ** (-pad.semitones / 12), 1 / 64, 64);
+  const length = audio.channels[0]?.length ?? 0;
   const from = Math.max(0, Math.round(pad.startSec * audio.sampleRate));
-  const frames = Math.max(
-    0,
-    Math.min(
-      Math.round(pad.lengthSec * audio.sampleRate),
-      Math.floor((MAX_PAD_SEC * sampleRate) / ratio),
+  let part: Part = {
+    from,
+    frames: Math.max(
+      0,
+      Math.min(
+        Math.round(pad.lengthSec * audio.sampleRate),
+        Math.floor((MAX_PAD_SEC * sampleRate) / ratio),
+        length - from,
+      ),
     ),
-  );
-  const margin = Math.min(marginSec * sampleRate, PAD_MARGIN_SEC * audio.sampleRate * ratio);
-  const before = Math.min(from, Math.ceil(margin / ratio));
-  const after = Math.ceil(margin / ratio);
+  };
+  let margin = 0;
+  if (pad.mode === 'loop' && part.frames > 0) {
+    margin = Math.ceil(
+      Math.min((LOOP_MARGIN_SEC * sampleRate) / ratio, PAD_MARGIN_SEC * audio.sampleRate),
+    );
+    const held = heldPart(audio.channels, audio.sampleRate, part, pad.reverse);
+    const isHeld = held.from !== part.from || held.frames !== part.frames;
+    if (part.frames === length && !(isHeld && isKinked(audio.channels, audio.sampleRate))) {
+      return takeRound(audio, ratio, margin);
+    }
+    part = held;
+  }
+  const before = Math.min(part.from, margin);
   const channels = audio.channels.map((samples) =>
-    resample(samples.subarray(from - before, from + frames + after), ratio),
+    resample(samples.subarray(part.from - before, part.from + part.frames + margin), ratio),
   );
-  const here = Math.round(before * ratio);
-  const there = Math.max(0, Math.min((audio.channels[0]?.length ?? 0) - from, frames));
   return {
     channels,
-    from: here,
-    frames: Math.min(Math.round(there * ratio), MAX_PAD_SEC * sampleRate),
+    from: Math.round(before * ratio),
+    frames: Math.min(Math.round(part.frames * ratio), MAX_PAD_SEC * sampleRate),
+    round: false,
   };
 }
 
-/** Exactly `frames` long at the same pitch, as far as that goes: then silence, or cut off. */
-function fitTo(
+/** All of a recording that goes round, so that it still does at another rate, to the sample. */
+function takeRound(audio: PcmAudio, ratio: number, least: number): Piece {
+  const length = audio.channels[0]!.length;
+  const frames = Math.max(1, Math.round(length * ratio));
+  const margin = Math.max(least, Math.ceil(FILTER_REACH / Math.min(1, ratio)));
+  const own = audio.channels.map((samples) => samples.slice());
+  meetEnds(own, audio.sampleRate);
+  const channels = own.map((samples) => {
+    const more = new Float32Array(length + 2 * margin);
+    more.set(samples, margin);
+    for (let i = 1; i <= margin; i += 1) {
+      more[margin - i] = more[margin - i + length]!;
+      more[margin + length - 1 + i] = more[margin - 1 + i]!;
+    }
+    return resample(more, frames / length);
+  });
+  return { channels, from: Math.round((margin * frames) / length), frames, round: true };
+}
+
+/** So many times as long at the same pitch, or as near to that as it goes. */
+function stretchBy(
+  channels: readonly Float32Array[],
+  ratio: number,
+  sampleRate: number,
+): readonly Float32Array[] {
+  return Math.abs(ratio - 1) < HARDLY
+    ? channels.map((samples) => resample(samples, ratio))
+    : stretch(channels, sampleRate, clamp(ratio, LEAST_STRETCH, MOST_STRETCH));
+}
+
+/** The first `frames` of a sound, faded out where they are cut off or there is no more of it: then silence. */
+function cutTo(
   channels: readonly Float32Array[],
   frames: number,
   sampleRate: number,
 ): readonly Float32Array[] {
-  const ratio = frames / channels[0]!.length;
-  if (ratio === 1) return channels;
-  const near = Math.abs(ratio - 1) < HARDLY;
-  const fitted = near
-    ? channels.map((samples) => resample(samples, ratio))
-    : stretch(channels, sampleRate, clamp(ratio, LEAST_STRETCH, MOST_STRETCH));
-  if (fitted[0]!.length === frames) return fitted;
-  return fitted.map((samples) => {
+  return channels.map((samples) => {
     const exact = new Float32Array(frames);
     exact.set(samples.subarray(0, frames));
     fadeEnd(exact.subarray(0, Math.min(frames, samples.length)), sampleRate);
     return exact;
   });
+}
+
+/** Exactly `frames` long at the same pitch, as far as that goes. Turned round, if it is to be, once it is stretched: only the right way round do hits begin suddenly and are found. */
+function fitTo(
+  channels: readonly Float32Array[],
+  frames: number,
+  reverse: boolean,
+  sampleRate: number,
+): readonly Float32Array[] {
+  const ratio = frames / channels[0]!.length;
+  const fitted = ratio === 1 ? channels : stretchBy(channels, ratio, sampleRate);
+  if (reverse) turnRound(fitted);
+  return fitted[0]!.length === frames ? fitted : cutTo(fitted, frames, sampleRate);
+}
+
+/** A loop, and what was recorded on either side of it. */
+interface Loop {
+  readonly channels: readonly Float32Array[];
+  readonly lead: readonly Float32Array[];
+  readonly rest: readonly Float32Array[];
+}
+
+/** `frames` out of a sound, which has them. */
+const loopOut = (channels: readonly Float32Array[], from: number, frames: number): Loop => ({
+  channels: channels.map((samples) => samples.slice(from, from + frames)),
+  lead: channels.map((samples) => samples.subarray(0, from)),
+  rest: channels.map((samples) => samples.subarray(from + frames)),
+});
+
+/** A loop made `frames` long. What followed it is stretched along with it, so that it still goes on from its end. */
+function fitLoop(piece: Piece, frames: number, reverse: boolean, sampleRate: number): Loop {
+  const { channels, from } = piece;
+  const ratio = frames / piece.frames;
+  if (ratio === 1) return loopOut(channels, from, frames);
+  if (Math.abs(ratio - 1) < HARDLY) {
+    return loopOut(stretchBy(channels, ratio, sampleRate), Math.round(from * ratio), frames);
+  }
+  // The first moments of what is stretched stay as they were recorded, the last ones do not. So
+  // forwards it begins with the loop, and backwards what leads up to the loop is stretched as well.
+  const skipped = reverse ? 0 : from;
+  const own = channels.map((samples) => samples.slice(skipped));
+  if (reverse) turnRound(own);
+  const made = stretchBy(own, ratio, sampleRate);
+  if (reverse) turnRound(made);
+  const by = made[0]!.length / own[0]!.length;
+  const goes = Math.round(piece.frames * by);
+  /** Not a sample short for having been rounded. */
+  const isAll = goes >= frames - 2;
+  const most = made[0]!.length - (isAll ? frames : goes);
+  const begins = Math.max(0, Math.min(Math.round((from - skipped) * by), most));
+  const lead = (reverse ? made : channels).map((samples) =>
+    samples.subarray(0, reverse ? begins : from),
+  );
+  if (isAll) return { ...loopOut(made, begins, frames), lead };
+  const sounds = made.map((samples) => samples.subarray(begins, begins + goes));
+  return { channels: cutTo(sounds, frames, sampleRate), lead, rest: [new Float32Array(0)] };
 }
 
 /** Turned round in place. */
@@ -166,30 +266,33 @@ export function padSettings({ mode, group }: OwnPad): Omit<PadSound, 'audio'> {
 export function cutPad(pad: OwnPad, audio: PcmAudio, sampleRate: number, bpm?: number): PadSound {
   const fits = pad.fitBeats !== null && bpm !== undefined && bpm > 0;
   const settings = { ...padSettings(pad), ...(fits && { bpm }) };
-  const loops = pad.mode === 'loop';
-  const piece = takeOut(pad, audio, sampleRate, loops ? SEAM_SEC + SEAM_REACH_SEC : 0);
+  const piece = takeOut(pad, audio, sampleRate);
   if (!piece.channels[0]?.length || piece.frames === 0) {
     return { ...settings, audio: { sampleRate, channels: [new Float32Array(1)] } };
   }
 
-  // Backwards, the beginning is where the end was, and what leads up to it is what came after.
-  if (pad.reverse && loops) turnRound(piece.channels);
-  const length = piece.channels[0].length;
-  const from = pad.reverse && loops ? length - piece.from - piece.frames : piece.from;
-  const lead = piece.channels.map((samples) => samples.subarray(0, from));
-  const frames =
-    loops && !fits ? bestRound(piece.channels, from, piece.frames, sampleRate) : piece.frames;
-  let channels: readonly Float32Array[] = piece.channels.map((samples) =>
-    samples.slice(from, from + frames),
-  );
-  if (fits) {
-    // Stretched the right way round, where hits begin suddenly and are found.
-    if (pad.reverse && loops) turnRound(channels);
-    channels = fitTo(channels, Math.round((pad.fitBeats * 60 * sampleRate) / bpm), sampleRate);
+  const wanted = fits ? Math.round((pad.fitBeats * 60 * sampleRate) / bpm) : piece.frames;
+  let channels: readonly Float32Array[];
+  if (pad.mode === 'loop') {
+    // Backwards, the beginning is where the end was, and what leads up to it is what came after.
+    if (pad.reverse) turnRound(piece.channels);
+    const { frames } = piece;
+    const from = pad.reverse ? piece.channels[0].length - piece.from - frames : piece.from;
+    const turned = { ...piece, from };
+    const loop = fits
+      ? fitLoop(turned, wanted, pad.reverse, sampleRate)
+      : loopOut(
+          turned.channels,
+          from,
+          piece.round ? frames : bestRound(turned.channels, turned, sampleRate),
+        );
+    channels = loop.channels;
+    joinEnds(channels, loop.lead, loop.rest, sampleRate);
+  } else {
+    const own = piece.channels.map((samples) => samples.slice(0, piece.frames));
+    channels = fitTo(own, wanted, pad.reverse, sampleRate);
+    for (const samples of channels) fadeEnds(samples, sampleRate);
   }
-  if (pad.reverse && (fits || !loops)) turnRound(channels);
-  if (loops) joinEnds(channels, lead, sampleRate);
-  else for (const samples of channels) fadeEnds(samples, sampleRate);
 
   const gain =
     (evenGain(channels, sampleRate) * faderToGain(pad.level)) / faderToGain(DEFAULT_PAD_LEVEL);
@@ -197,87 +300,6 @@ export function cutPad(pad: OwnPad, audio: PcmAudio, sampleRate: number, bpm?: n
     for (let i = 0; i < samples.length; i += 1) samples[i] = samples[i]! * gain;
   }
   return { ...settings, audio: { sampleRate, channels } };
-}
-
-/** How alike two stretches are, from 1 through 0 to -1 for the opposite, and how loud each is. */
-function compare(
-  channels: readonly Float32Array[],
-  a: number,
-  others: readonly Float32Array[],
-  b: number,
-  frames: number,
-): { alike: number; first: number; second: number } {
-  let [both, first, second] = [0, 0, 0];
-  for (const [c, samples] of channels.entries()) {
-    const other = others[c]!;
-    for (let i = 0; i < frames; i += 1) {
-      const x = samples[a + i] ?? 0;
-      const y = other[b + i] ?? 0;
-      both += x * y;
-      first += x * x;
-      second += y * y;
-    }
-  }
-  const alike = first > 0 && second > 0 ? both / Math.sqrt(first * second) : 0;
-  return { alike, first, second };
-}
-
-/**
- * How long one round of a loop had best be, close to `frames`: where the waves
- * at its end are in step with those that lead up to its beginning, a held note
- * goes round as if it had never been cut.
- */
-function bestRound(
-  channels: readonly Float32Array[],
-  from: number,
-  frames: number,
-  sampleRate: number,
-): number {
-  const seam = Math.min(Math.round(SEAM_SEC * sampleRate), from, frames >> 2);
-  const reach = Math.min(Math.round(SEAM_REACH_SEC * sampleRate), frames >> 3);
-  if (seam < 32) return frames;
-  const at = (round: number) => compare(channels, from + round - seam, channels, from - seam, seam);
-  const here = at(frames);
-  if (here.second < 1e-4 * here.first) return frames;
-  let best = frames;
-  let most = here.alike + LEAST_GAIN;
-  const longest = Math.min(frames + reach, channels[0]!.length - from);
-  for (let round = frames - reach; round <= longest; round += 1) {
-    // Of two that are as good, the nearer one.
-    const alike = at(round).alike - (0.05 * Math.abs(round - frames)) / reach;
-    if (alike > most) [best, most] = [round, alike];
-  }
-  return best;
-}
-
-/**
- * Have a loop end the way its beginning was led up to: its last moments go over
- * into `lead`, what came before the beginning. Then its beginning follows on
- * its end as it did in the recording.
- */
-function joinEnds(
-  channels: readonly Float32Array[],
-  lead: readonly Float32Array[],
-  sampleRate: number,
-): void {
-  const frames = channels[0]!.length;
-  const seam = Math.max(1, Math.min(Math.round(SEAM_SEC * sampleRate), frames >> 2));
-  const there = lead[0]!.length;
-  const { alike } = compare(channels, frames - seam, lead, there - seam, seam);
-  // Waves in step add up to more than waves that have nothing to do with each other.
-  const together = clamp(alike, 0, 1);
-  for (const [c, samples] of channels.entries()) {
-    const before = lead[c]!;
-    for (let i = 0; i < seam; i += 1) {
-      const angle = ((i + 1) / seam) * (Math.PI / 2);
-      const [out, into] = [Math.cos(angle), Math.sin(angle)];
-      const even = 1 / Math.sqrt(1 + 2 * together * out * into);
-      const at = frames - seam + i;
-      samples[at] = even * (out * samples[at]! + into * (before[there - seam + i] ?? 0));
-    }
-    // With nothing before it, it begins out of silence.
-    if (there === 0) fadeStart(samples, sampleRate);
-  }
 }
 
 /** How many beats a sound of this length most likely is, at a tempo: what changes its length the least. */
@@ -301,12 +323,14 @@ export function normalizePad(value: unknown): OwnPad | null {
   const [start, length] = [number(startSec, NaN), number(lengthSec, 0)];
   if (Number.isNaN(start) || length <= 0) return null;
   const word = typeof name === 'string' ? name.replace(/\s+/g, ' ').trim() : '';
+  const pitch = clamp(number(semitones, 0), -MAX_PAD_SEMITONES, MAX_PAD_SEMITONES);
+  const longest = mode === undefined ? OLD_MAX_PAD_SEC * 2 ** (pitch / 12) : MAX_PAD_SEC;
   return {
     takeId,
     name: word.slice(0, MAX_PAD_NAME).trim() || 'Sound',
     startSec: Math.max(0, start),
-    lengthSec: clamp(length, MIN_PAD_SEC, MAX_PAD_SEC),
-    semitones: clamp(number(semitones, 0), -MAX_PAD_SEMITONES, MAX_PAD_SEMITONES),
+    lengthSec: clamp(Math.min(length, longest), MIN_PAD_SEC, MAX_PAD_SEC),
+    semitones: pitch,
     level: clamp(number(level, DEFAULT_PAD_LEVEL), 0, 1),
     mode: PAD_MODES.find((known) => known === mode) ?? 'once',
     reverse: reverse === true,

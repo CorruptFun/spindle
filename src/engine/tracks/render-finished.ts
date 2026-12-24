@@ -11,7 +11,7 @@ export interface FinishedRender extends Omit<SongRender, 'limiter'> {
 const SONG_SHARE = 0.7;
 
 /** One piece of work after another, seen as one. */
-function inTurn<A, B>(
+export function inTurn<A, B>(
   first: FinishingJob<A>,
   second: (made: A) => FinishingJob<B>,
   share: number,

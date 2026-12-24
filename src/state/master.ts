@@ -7,6 +7,7 @@ import type { Loudness, Master, MasterMeter } from '@/engine/master/types';
 import { MASTER_RANGE } from '@/engine/master/types';
 import type { FoundGain } from '@/engine/master/finish';
 import {
+  inTurn,
   renderFinished,
   renderToMatch,
   type FinishedRender,
@@ -55,20 +56,28 @@ const heardOf = ({ tracks, scale, space }: SongDoc, project: StudioProject): Hea
 ];
 const alike = (a: Heard, b: Heard) => a.every((part, i) => part === b[i]);
 
-/** Everything that renders a song, from what the store gathered. */
-export function renderOf(
+/** About how much of the time one pad takes that has to be made, and all of them at most. */
+const PAD_SHARE = 0.03;
+const PADS_SHARE = 0.5;
+
+/** Make the pads the song plays, and then `work` with everything that renders it. */
+export function renderWith<T>(
   { song, project, score, strips, buffers }: SoundForRender,
   sampleRate: number,
-): FinishedRender {
-  return {
-    score,
-    strips,
-    space: song.space,
-    buffers,
-    kit: renderPadsAt(project, sampleRate),
-    sampleRate,
-    master: song.master,
-  };
+  work: (whole: FinishedRender) => Job<T>,
+): Job<T> {
+  const heard = strips.get(score.drumStripId)?.audible ?? false;
+  const struck = new Set(heard ? score.hits.map(({ pad }) => pad) : []);
+  const pads = renderPadsAt(project, sampleRate, struck);
+  return inTurn(
+    pads,
+    (kit) =>
+      work({
+        ...{ score, strips, space: song.space, buffers, kit },
+        ...{ sampleRate, master: song.master },
+      }),
+    Math.min(PADS_SHARE, pads.toMake * PAD_SHARE),
+  );
 }
 
 export function songMaster(host: MasterHost) {
@@ -155,7 +164,7 @@ export function songMaster(host: MasterHost) {
   };
 
   async function measureLoudness(): Promise<Loudness | null> {
-    const heard = await listen((sound, rate) => renderFinished(renderOf(sound, rate)));
+    const heard = await listen((sound, rate) => renderWith(sound, rate, renderFinished));
     if (!heard) return null;
     const { loudness } = heard.result;
     if (loudness.integrated === -Infinity) return silent();
@@ -165,10 +174,11 @@ export function songMaster(host: MasterHost) {
   }
 
   async function matchLoudness(target: number): Promise<Loudness | null> {
-    const heard = await listen((sound, rate) => {
-      const render = renderOf(sound, rate);
-      return renderToMatch({ ...render, master: { ...render.master, on: true } }, target);
-    });
+    const heard = await listen((sound, rate) =>
+      renderWith(sound, rate, (whole) =>
+        renderToMatch({ ...whole, master: { ...whole.master, on: true } }, target),
+      ),
+    );
     if (!heard) return null;
     const { result: found, sound } = heard;
     if (!found) return silent();

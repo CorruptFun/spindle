@@ -1,6 +1,7 @@
 /** Where things are on the timeline: beats, seconds and the ends of clips. */
 import type { StudioProject } from '../types';
 import {
+  MAX_SONG_AUDIO_SEC,
   MAX_SONG_SEC,
   takeSeconds,
   type AudioClip,
@@ -92,4 +93,21 @@ export function audioSeconds(
     (sum, take) => (used.has(take.id) ? sum + takeSeconds(take) * take.channels : sum),
     0,
   );
+}
+
+/**
+ * Everything a song may hold in memory: its recordings, and what is made of
+ * them on the audio tracks. Room to have each recording of a full song once
+ * more, which is what a full song with all of it tuned has always taken: an
+ * hour of mono, 691 MB at 48 kHz.
+ */
+const MAX_HELD_SEC = 2 * MAX_SONG_AUDIO_SEC;
+
+/** How much there can be of cleaned, tuned and accompanied voices, in seconds of mono. */
+export function voicesRoomSec(
+  tracks: Tracks,
+  takes: readonly Take[],
+  beat: Pick<StudioProject, 'pads'>,
+): number {
+  return MAX_HELD_SEC - audioSeconds(tracks, takes, beat);
 }

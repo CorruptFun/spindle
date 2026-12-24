@@ -17,6 +17,8 @@ import {
   type NoteClip,
   addLoopClip,
   audioSeconds,
+  MAX_SONG_AUDIO_SEC,
+  voicesRoomSec,
   buildScore,
   changeTrack,
   deleteClip,
@@ -263,6 +265,15 @@ describe('tracks', () => {
     expect(padTakes(defaultProject()).size).toBe(0);
     expect(audioSeconds(tracks, takes)).toBe(20);
     expect(audioSeconds(tracks, takes, beat)).toBe(30);
+  });
+
+  it('leaves room to make every recording of a full song once more, and no less', () => {
+    const takes = ['take', 'pad'].map((id) => ({ ...TAKE, id }));
+    const beat = changePad(defaultProject(), 2, ownPad('pad'));
+    const tracks = withVoice(clip('a', 0, 1));
+    expect(voicesRoomSec(tracks, takes, beat)).toBe(2 * MAX_SONG_AUDIO_SEC - 20);
+    const long = { ...TAKE, frames: MAX_SONG_AUDIO_SEC * TAKE.sampleRate };
+    expect(voicesRoomSec(tracks, [long], defaultProject())).toBe(MAX_SONG_AUDIO_SEC);
   });
 });
 

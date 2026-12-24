@@ -6,6 +6,7 @@ import { AddSheet } from './AddSheet';
 import { AddTrackSheet } from './AddTrackSheet';
 import { ClipSheet } from './ClipSheet';
 import { ExportSheet } from './ExportSheet';
+import { useClipWatch } from './input-clip';
 import { InputSheet } from './InputSheet';
 import { LoopsSheet } from './LoopsSheet';
 import { MasterSheet } from './master/MasterSheet';
@@ -20,6 +21,7 @@ import { TrackSheet } from './TrackSheet';
 import { UnfinishedSheet } from './UnfinishedSheet';
 import { useScreenSize, useTall } from './use-screen-size';
 import { useTracksKeys } from './use-tracks-keys';
+import { VoicePanel } from './voice-notes/VoicePanel';
 import styles from './TracksView.module.css';
 
 export type SheetName =
@@ -37,6 +39,7 @@ export function TracksView({ mode }: { mode: ModeDefinition }) {
   const zoom = useCallback((direction: -1 | 1) => timeline.current?.zoom(direction), []);
 
   useTracksKeys();
+  useClipWatch();
 
   // A MIDI keyboard plays the instrument track in hand rather than the Piano room.
   useEffect(
@@ -49,9 +52,12 @@ export function TracksView({ mode }: { mode: ModeDefinition }) {
     [],
   );
 
-  // Both only where both can be used; elsewhere the notes or the takes take the timeline's place.
+  // Both only where both can be used; elsewhere what is inside a clip takes the timeline's place.
   const tall = useTall();
-  const inside = useTracks((state) => state.openClipId !== null || state.takesClipId !== null);
+  const inside = useTracks(
+    ({ openClipId, takesClipId, voiceClipId }) =>
+      (openClipId ?? takesClipId ?? voiceClipId) !== null,
+  );
   const insideAlone = inside && (size === 'phone' || !tall);
 
   // Back from the notes or the takes: the keyboard goes on from the clip they belong to.
@@ -81,6 +87,7 @@ export function TracksView({ mode }: { mode: ModeDefinition }) {
       />
       <PianoRoll size={size} />
       <TakesPanel size={size} />
+      <VoicePanel size={size} />
 
       <SongsSheet open={sheet === 'songs'} onClose={close} />
       <RecordingsSheet open={sheet === 'recordings'} onClose={close} />

@@ -1,17 +1,23 @@
 import type { KeyboardEvent } from 'react';
 import type { ModeDefinition } from '@/config/modes';
-import { INSTRUMENT_IDS, type InstrumentId } from '@/engine/keys/types';
 import { useTracks } from '@/state/tracks';
-import { instrumentName } from '@/studio/tracks/edit';
 import type { EffectsChange } from '@/studio/tracks/effects';
 import type { Track } from '@/studio/tracks/types';
 import { Sheet } from '@/ui/components/Sheet';
+import { BackingSection } from './BackingSection';
+import { CleanSection } from './CleanSection';
 import { CompressorSection, PlainCompressor } from './CompressorSection';
 import { Cap, WordButton } from './controls';
-import { EffectsSection } from './EffectsSection';
+import { DeEsserSection } from './DeEsserSection';
+import { DriveSection } from './DriveSection';
+import { EffectsSection, SendsFold } from './EffectsSection';
 import { EqSection, PlainEq } from './EqSection';
+import { Folds } from './Folds';
+import { GateSection } from './GateSection';
+import { InstrumentSection } from './InstrumentSection';
 import styles from './Mixer.module.css';
 import { NameField } from './NameField';
+import { ScaleSection } from './ScaleSection';
 import { SheetNotice } from './SheetNotice';
 import sheet from './sheets.module.css';
 import { FOLLOWS, SlideRow } from './Slide';
@@ -20,6 +26,7 @@ import { sayPan, sayPercent } from './tapers';
 import { trackStyle } from './track-colors';
 import { ArmKey, PanSlider, TrackKeys, TrackMeter, VolumeSlider } from './TrackHead';
 import { TuningSection } from './TuningSection';
+import { VoiceSection } from './VoiceSection';
 
 interface TrackSheetProps {
   mode: ModeDefinition;
@@ -105,7 +112,8 @@ function Strip({ mode, track, row, onClose }: StripProps) {
           {track.kind !== 'drums' && <ArmKey id={track.id} name={track.name} />}
         </div>
       </div>
-      {track.kind === 'notes' && <Voice trackId={track.id} voice={track.voice} />}
+      {track.kind === 'notes' && <InstrumentSection track={track} onLeave={onClose} />}
+      {track.kind === 'audio' && <VoiceSection track={track} />}
       <div>
         <SlideRow label="Volume" value={sayPercent(track.volume)}>
           <VolumeSlider track={track} />
@@ -117,46 +125,35 @@ function Strip({ mode, track, row, onClose }: StripProps) {
           <TrackMeter id={track.id} name={track.name} orientation="horizontal" />
         </SlideRow>
       </div>
-      <EffectsSection track={track} change={change} />
-      {track.kind === 'audio' && <TuningSection track={track} />}
-      {full ? (
-        <EqSection track={track} change={change} />
+      {track.kind === 'audio' ? (
+        <>
+          <CleanSection track={track} />
+          <TuningSection track={track} full={full} onClose={onClose} />
+          <BackingSection track={track} full={full} />
+          <ScaleSection trackId={track.id} />
+        </>
       ) : (
-        <PlainEq track={track} change={change} />
+        <EffectsSection track={track} change={change} />
       )}
-      {full ? (
-        <CompressorSection track={track} change={change} />
-      ) : (
-        <PlainCompressor track={track} change={change} />
-      )}
-      <SpaceSection />
+      {/* In the order the sound goes through them. */}
+      <Folds open>
+        {full ? (
+          <>
+            <GateSection track={track} change={change} />
+            <EqSection track={track} change={change} />
+            <DeEsserSection track={track} change={change} />
+            <CompressorSection track={track} change={change} />
+            <DriveSection track={track} change={change} />
+          </>
+        ) : (
+          <>
+            <PlainEq track={track} change={change} />
+            <PlainCompressor track={track} change={change} />
+          </>
+        )}
+        {track.kind === 'audio' ? <SendsFold track={track} change={change} /> : <SpaceSection />}
+      </Folds>
       {track.kind !== 'drums' && <Place trackId={track.id} row={row} onClose={onClose} />}
-    </div>
-  );
-}
-
-/** Which instrument plays the track's notes. */
-function Voice({ trackId, voice }: { trackId: string; voice: InstrumentId }) {
-  const setVoice = useTracks((state) => state.setVoice);
-  const still = useTracks((state) => state.recording !== 'off');
-  return (
-    <div>
-      <label className={sheet.label} htmlFor="track-sound">
-        Sound
-      </label>
-      <select
-        id="track-sound"
-        className={sheet.field}
-        value={voice}
-        disabled={still}
-        onChange={(event) => setVoice(trackId, event.currentTarget.value as InstrumentId)}
-      >
-        {INSTRUMENT_IDS.map((each) => (
-          <option key={each} value={each}>
-            {instrumentName(each)}
-          </option>
-        ))}
-      </select>
     </div>
   );
 }

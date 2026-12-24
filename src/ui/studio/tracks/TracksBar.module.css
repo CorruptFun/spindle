@@ -221,6 +221,23 @@
   }
 }
 
+/* The narrowest phones on their side: the song's name keeps some room beside the caps of its line. */
+@media (max-height: 480px) and (max-width: 819px) {
+  .bar .line [aria-label='View'] > button {
+    min-width: var(--touch-min);
+    padding-inline: var(--space-2);
+  }
+
+  .bar .song {
+    gap: 0;
+    padding-inline: 0;
+  }
+
+  .bar .more {
+    width: var(--space-4);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nudge:active {
     transform: none;

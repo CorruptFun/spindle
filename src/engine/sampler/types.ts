@@ -62,6 +62,12 @@ export interface PadBankControl {
    */
   release(pad: number, when?: number): void;
 
+  /**
+   * A finger has taken the pad over: a held or looping sound that was laid down
+   * to start in a moment does not. Nobody would be there to let go of it.
+   */
+  dropAhead(pad: number): void;
+
   /** Whether a held or looping sound is being heard on the pad, however it was started. */
   sounding(pad: number): boolean;
 

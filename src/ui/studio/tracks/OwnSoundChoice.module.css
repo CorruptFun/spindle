@@ -1,0 +1,25 @@
+.choice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.choice[aria-busy='true'] {
+  opacity: 0.7;
+}
+
+/* The colour of the pad it is on. */
+.chip {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  border-radius: calc(var(--radius-cap) / 2);
+  background: var(--family);
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

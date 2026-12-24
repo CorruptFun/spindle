@@ -1,34 +1,17 @@
-/* The ways to a sound: the microphone first and largest, the others beside it, or under it on a phone. */
-.sources {
+/* The pad's colour beside its name. */
+.chip {
+  flex: none;
+  width: var(--space-5);
+  height: var(--space-5);
+  border-radius: var(--radius-cap);
+  background: var(--family);
+}
+
+.where {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-}
-
-.record {
-  flex: 1 1 calc(var(--touch-play) * 2);
-  align-self: flex-start;
-}
-
-/* What listens takes the place of the other ways, so that Stop is where Record was. */
-.others {
-  display: grid;
-  flex: 10 1 calc(var(--touch-play) * 4);
   align-items: center;
-  min-width: 0;
-}
-
-.others > * {
-  grid-area: 1 / 1;
-  min-width: 0;
-}
-
-.others > [data-away='true'] {
-  visibility: hidden;
-}
-
-.wide {
-  flex: 1 1 100%;
+  justify-content: space-between;
+  gap: var(--space-3);
 }
 
 /* What is there now is about to be replaced: still to be seen, out of use. */
@@ -42,83 +25,4 @@
 .own[data-away='true'] {
   opacity: 0.4;
   pointer-events: none;
-}
-
-/* As wide as the longest thing they say, so that a slider keeps its length while it moves. */
-.sliders > div > [aria-hidden='true'] {
-  width: calc(var(--space-7) * 2 + var(--space-5));
-  line-height: 1.2;
-}
-
-/* On a phone that takes two lines, and the slider gets the room. */
-@media (max-width: 480px) {
-  .sliders > div > [aria-hidden='true'] {
-    width: calc(var(--space-7) + var(--space-6) + var(--space-2));
-  }
-}
-
-.record {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-3);
-  min-height: var(--touch-play);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-control);
-  background: var(--panel-raised);
-  color: var(--ink);
-  font-size: var(--text-l);
-  font-weight: 650;
-  cursor: pointer;
-  transition:
-    background-color var(--dur) var(--ease-out),
-    border-color var(--dur) var(--ease-out),
-    transform var(--dur-fast) var(--ease-out);
-}
-
-.record:active {
-  transform: scale(0.98);
-}
-
-.lamp {
-  width: var(--space-5);
-  height: var(--space-5);
-  border-radius: 50%;
-  background: var(--record);
-}
-
-/* Recording: the whole button is lit, and its lamp has become the stop mark. */
-.record[aria-pressed='true'] {
-  border-color: var(--record);
-  background: var(--record);
-  color: var(--chassis);
-}
-
-.record[aria-pressed='true'] .lamp {
-  border-radius: calc(var(--radius-cap) / 2);
-  background: var(--chassis);
-}
-
-.record[aria-disabled='true'] {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.listening {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: var(--space-2);
-  min-height: var(--touch-min);
-}
-
-.count {
-  font-size: var(--text-s);
-  font-variant-numeric: tabular-nums;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .record:active {
-    transform: none;
-  }
 }

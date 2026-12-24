@@ -6,7 +6,7 @@ import { decodeWav, encodeWav } from '@/lib/wav';
 import { readZip, zipWriter } from '@/lib/zip';
 import { parseSong } from './document';
 import { newId } from './ids';
-import type { Automation, SongDoc, Take, Track } from './types';
+import type { Automation, BackingVoice, SongDoc, Take, Track } from './types';
 
 /** Limits far beyond any real song, so that a made-up file cannot stall the app. */
 const MAX_JSON_BYTES = 32_000_000;
@@ -106,7 +106,20 @@ function readSounds(
   return { takes: kept, audio };
 }
 
-/** The song with every id made new, takes by the names given in `takeIds`. */
+/**
+ * Voices beside a voice keep their names: each sings a little differently, which
+ * comes from its name, and is to sound the same out of a file.
+ */
+function sameVoices(backing: readonly BackingVoice[]): BackingVoice[] {
+  const names = new Set<string>();
+  return backing.map((voice) => {
+    const id = names.has(voice.id) ? newId() : voice.id;
+    names.add(id);
+    return { ...voice, id };
+  });
+}
+
+/** The song with every other id made new, takes by the names given in `takeIds`. */
 function renamed(song: SongDoc, takeIds: ReadonlyMap<string, string>): SongDoc {
   const takeId = (old: string) => takeIds.get(old) ?? old;
   const fresh = <T extends { readonly id: string }>(item: T): T => ({ ...item, id: newId() });
@@ -140,7 +153,7 @@ function renamed(song: SongDoc, takeIds: ReadonlyMap<string, string>): SongDoc {
         return {
           ...old,
           ...settings,
-          backing: old.backing.map(fresh),
+          backing: sameVoices(old.backing),
           pins: Object.fromEntries(
             Object.entries(old.pins).map(([id, pins]) => [takeId(id), pins.map(fresh)]),
           ),

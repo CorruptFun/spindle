@@ -82,6 +82,12 @@ export interface SongStore extends SoundStore {
   loadTake(id: string): Promise<{ sampleRate: number; channels: Float32Array[] } | null>;
   /** Recordings that were cut short by the app closing. Ones that began since this store opened are not listed. */
   unfinishedTakes(): Promise<UnfinishedTake[]>;
+  /**
+   * Clear up after visits that ended badly: erase audio that no song lists and
+   * that cannot be recovered. `spared` are takes that a song needs which is not
+   * in here yet.
+   */
+  tidy(spared: ReadonlySet<string>): Promise<void>;
 }
 
 /** Another tab has the songs open with an older version of the app, and would not let go of them. */

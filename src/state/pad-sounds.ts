@@ -15,9 +15,10 @@ import type { PcmAudio } from '@/engine/core/types';
 import { heldOnce } from '@/engine/sampler/buffers';
 import { PAD_COUNT, type PadSound } from '@/engine/sampler/types';
 import { isSilentLane, KITS, mixLoop, renderKit, type StudioProject } from '@/studio';
-import { cutPadAside } from '@/studio/pad-work';
-import { cutPad, padSettings } from '@/studio/pads';
+import { catchBreath, cutPadAside } from '@/studio/pad-work';
+import { padSettings } from '@/studio/pads';
 import type { OwnPad, PadMode } from '@/studio/types';
+import type { Job } from './song-files';
 
 type Beat = Pick<StudioProject, 'kitId' | 'pads' | 'bpm'>;
 type AudioOf = (takeId: string) => PcmAudio | null;
@@ -183,29 +184,71 @@ export async function padSettled(index: number): Promise<void> {
   for (let work = making.get(index); work; work = making.get(index)) await work;
 }
 
+/** The pads' sounds for a file, being made. */
+export interface PadsForFile extends Job<(PadSound | null)[]> {
+  /** How many of them have to be. The others are there. */
+  readonly toMake: number;
+}
+
 /**
  * Every pad's sound for a file, at the rate of the file. What the pads play
  * just now is taken where it is the same, which it is unless the file has
- * another rate or something is still being made. Own sounds that the beat never
- * plays are left out: null.
+ * another rate. The others are made aside, one after another. Own sounds that
+ * are never played are left out: null. `struck` are the pads that are; without
+ * it, those in any loop of the beat.
  */
-export function renderPadsAt(beat: StudioProject, sampleRate: number): (PadSound | null)[] {
+export function renderPadsAt(
+  beat: StudioProject,
+  sampleRate: number,
+  struck?: ReadonlySet<number>,
+): PadsForFile {
   const { kitId, pads, bpm, slots } = beat;
-  const sounds = renderKit(knownKit(kitId), sampleRate);
-  const mixes = slots.map(mixLoop);
-  return Array.from({ length: PAD_COUNT }, (_, index) => {
-    const kitSound = sounds[index] ?? null;
-    const pad = pads?.[index];
-    if (!pad || mixes.every(({ lanes }) => isSilentLane(lanes[index]!))) return kitSound;
+  const kitSounds = renderKit(knownKit(kitId), sampleRate);
+  const mixes = struck ? [] : slots.map(mixLoop);
+  const isPlayed = (index: number): boolean =>
+    struck?.has(index) ?? mixes.some(({ lanes }) => !isSilentLane(lanes[index]!));
+  /** What a pad plays just now, when that is what the file needs. */
+  const thereFor = (index: number, pad: OwnPad): PadSound | null => {
     const cut = cuts[index];
-    const fits = tempoFor(pad, bpm);
-    if (cut?.rate === sampleRate && cut.bpm === fits && soundsTheSame(cut.pad, pad)) {
-      const made = madeFor(index, pad);
-      if (made) return made;
-    }
-    const audio = audioOf(pad.takeId);
-    return audio ? { ...kitSound, ...cutPad(pad, audio, sampleRate, fits) } : kitSound;
+    const same =
+      cut?.rate === sampleRate && cut.bpm === tempoFor(pad, bpm) && soundsTheSame(cut.pad, pad);
+    return same ? madeFor(index, pad) : null;
+  };
+  const sounds = Array.from({ length: PAD_COUNT }, (_, index) => kitSounds[index] ?? null);
+  // The recordings are taken now: they may be let go of before their turn comes.
+  const missing: { readonly index: number; readonly pad: OwnPad; readonly audio: PcmAudio }[] = [];
+  pads?.forEach((pad, index) => {
+    if (!pad || !isPlayed(index)) return;
+    const there = thereFor(index, pad);
+    const audio = there ? null : audioOf(pad.takeId);
+    if (there) sounds[index] = there;
+    else if (audio) missing.push({ index, pad, audio });
   });
+  let made = 0;
+  let cancelled = false;
+
+  const makeAll = async (): Promise<(PadSound | null)[]> => {
+    for (const { index, pad, audio } of missing) {
+      await catchBreath();
+      // Perhaps the very same is being made for the pads.
+      if (kit?.rate === sampleRate) await making.get(index);
+      if (cancelled) throw new Error('Not wanted any more');
+      sounds[index] = thereFor(index, pad) ?? {
+        ...kitSounds[index],
+        ...(await cutPadAside(pad, audio, sampleRate, tempoFor(pad, bpm))),
+      };
+      made += 1;
+    }
+    if (cancelled) throw new Error('Not wanted any more');
+    return sounds;
+  };
+
+  return {
+    toMake: missing.length,
+    done: makeAll(),
+    progress: () => (missing.length === 0 ? 1 : made / missing.length),
+    cancel: () => void (cancelled = true),
+  };
 }
 
 function knownKit(kitId: string): string {

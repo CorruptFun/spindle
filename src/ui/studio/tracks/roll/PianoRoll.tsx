@@ -11,7 +11,7 @@ import { useIsDesktop } from '@/ui/layouts/use-desktop';
 import { Cap } from '../controls';
 import { spokenLength, spokenPosition, ZOOM_STEP } from '../geometry';
 import { Ruler, TimeLines } from '../Ruler';
-import { readScale, SCALES, scaleValue } from '../scale-options';
+import { NO_SCALE, readScale, SCALE_GROUPS, scaleValue } from '../scale-options';
 import { Pick, ZoomCaps } from '../ToolRow';
 import { trackStyle } from '../track-colors';
 import { usePlayhead } from '../use-playhead';
@@ -39,7 +39,11 @@ const START_ZOOM = 64;
 const HEAR_MS = 220;
 const PITCHES = Array.from({ length: HIGHEST_NOTE - LOWEST_NOTE + 1 }, (_, i) => HIGHEST_NOTE - i);
 
+const NO_KEY = [{ value: NO_SCALE, name: 'All notes' }];
+const FROM_SINGING = { value: 'sung', name: 'Find it from my singing' };
 const VOICES = INSTRUMENT_IDS.map((value) => ({ value, name: instrumentName(value) }));
+/** Stands for the sound of one's own that the track plays instead. */
+const OWN = 'own';
 
 /** The open clip's notes: time across, pitch up. */
 export function PianoRoll({ size }: { size: ScreenSize }) {
@@ -80,10 +84,13 @@ function Roll({ clip, track, row, size }: RollProps) {
   const [freshVelocity, setFreshVelocity] = useState(lastVelocity);
 
   const scale = useTracks((state) => state.song.scale);
+  const sung = useTracks(({ song }) =>
+    song.tracks.some((each) => each.kind === 'audio' && each.clips.length > 0),
+  );
   const noteIds = useTracks((state) => state.noteIds);
   const still = useTracks((state) => state.recording !== 'off');
   const keyboardOpen = useTracks((state) => state.keyboardOpen);
-  const { setVoice, setScale, closeNotes, setKeyboardOpen, selectNotes, addNote } =
+  const { setVoice, setScale, findScale, closeNotes, setKeyboardOpen, selectNotes, addNote } =
     useTracks.getState();
   const { changeNotes, removeNotes, tidyNotes, playNote, releaseNote } = useTracks.getState();
 
@@ -136,9 +143,7 @@ function Roll({ clip, track, row, size }: RollProps) {
     if (!panel) return;
     const pitches = heardNotes(clip).map((note) => note.midi);
     const middle =
-      pitches.length > 0
-        ? (Math.min(...pitches) + Math.max(...pitches)) / 2
-        : homeKey(track.voice) + 8;
+      pitches.length > 0 ? (Math.min(...pitches) + Math.max(...pitches)) / 2 : homeKey(track) + 8;
     panel.scrollTop = pitchTop(middle) - panel.clientHeight / 2 + PITCH_HEIGHT;
     // What was pressed to come here may be gone from the page, and the focus with it.
     if (document.activeElement === document.body) panel.focus({ preventScroll: true });
@@ -181,7 +186,7 @@ function Roll({ clip, track, row, size }: RollProps) {
   };
   useRollKeys(grid, () => {
     const { readPosition } = useTracks.getState();
-    const near = chosen[0]?.midi ?? homeKey(track.voice) + 12;
+    const near = chosen[0]?.midi ?? homeKey(track) + 12;
     write(Math.min(Math.max(0, readPosition() - clip.start), clip.length - 1 / 16), near);
   });
 
@@ -237,17 +242,23 @@ function Roll({ clip, track, row, size }: RollProps) {
           <Pick
             label="Sound"
             wide
-            options={VOICES}
-            value={track.voice}
+            options={
+              track.sample ? [{ value: OWN, name: track.sample.sound.name }, ...VOICES] : VOICES
+            }
+            value={track.sample ? OWN : track.voice}
             enabled={!still}
-            onChange={(voice) => setVoice(track.id, voice)}
+            onChange={(voice) => voice !== OWN && setVoice(track.id, voice)}
           />
           <Pick
             label="Scale"
             wide
-            options={SCALES}
+            options={sung ? [...NO_KEY, FROM_SINGING] : NO_KEY}
+            groups={SCALE_GROUPS}
             value={scaleValue(scale)}
-            onChange={(value) => setScale(readScale(value))}
+            onChange={(value) => {
+              if (value === FROM_SINGING.value) void findScale();
+              else setScale(readScale(value));
+            }}
           />
           <Pick
             label="Grid"
@@ -359,7 +370,7 @@ function Roll({ clip, track, row, size }: RollProps) {
         </div>
       </div>
 
-      {keyboardOpen && <RollKeyboard home={homeKey(track.voice)} letters={desk} />}
+      {keyboardOpen && <RollKeyboard home={homeKey(track)} letters={desk} />}
     </section>
   );
 }

@@ -13,7 +13,7 @@ import { Click } from '../sequencer/click';
 import { DrumTouches } from './DrumTouches';
 import { Instruments, isHeldSound } from './Instruments';
 import { Strip, type StripPlace } from './Strip';
-import { songTailSec } from './tail';
+import { padsRingSec, songTailSec } from './tail';
 import { firstAtOrAfter, Transport, type Run } from './transport';
 import type {
   AudioEvent,
@@ -32,6 +32,8 @@ const LOOKAHEAD_VISIBLE_SEC = 0.12;
 const LOOKAHEAD_HIDDEN_SEC = 1.5;
 /** Room to get the first sounds scheduled before they are due. */
 const START_DELAY_SEC = 0.05;
+/** The audio clock goes forward in blocks of this many samples. */
+const BLOCK_FRAMES = 128;
 /** Every edge of a recording is rounded off over this long, so that a cut never clicks. */
 const EDGE_SEC = 0.003;
 /** Hides rounding when a beat or a hit falls exactly on a boundary. */
@@ -113,6 +115,9 @@ export class SongPlayer implements SongPlayerControl {
   /** A bank of its own: the pads under the fingers keep their own level and are not muted with the track. */
   private readonly pads: PadBank;
   private readonly drums: DrumTouches;
+  private kit: readonly (PadSound | null)[] = [];
+  /** How long the pads ring on after the last clip. Null until it is worked out again. */
+  private padsRing: number | null = null;
   private readonly click: Click;
   private readonly transport = new Transport();
   private readonly strips = new Map<string, Strip>();
@@ -147,7 +152,11 @@ export class SongPlayer implements SongPlayerControl {
     const { transport } = this;
     if (this.recording || transport.comesRound || transport.runs.length !== 1) return;
     const { score, settings, space } = this;
-    const tail = songTailSec(space, settings, score.secPerBeat, score.rides, score.ringSec);
+    this.padsRing ??= padsRingSec(score, this.kit);
+    const tail = songTailSec(space, settings, score.secPerBeat, score.rides, score.ringSec, {
+      stripId: score.drumStripId,
+      ringSec: this.padsRing,
+    });
     const end = Math.max(score.endSec, this.startedFrom) + tail;
     if (transport.position(now) < end) return;
     this.stop();
@@ -183,6 +192,7 @@ export class SongPlayer implements SongPlayerControl {
     this.pads.setTempo(60 / score.secPerBeat);
     this.drums.setHits(score.hits, this.transport.runs, this.context.currentTime);
     this.score = score;
+    this.padsRing = null;
     this.keys = score.events.map(keyOf);
     this.echo?.setSeconds(this.echoSec());
     for (const [id, strip] of this.strips) strip.setRides(score.rides.get(id) ?? NO_RIDES);
@@ -256,6 +266,8 @@ export class SongPlayer implements SongPlayerControl {
   }
 
   setKit(sounds: readonly (PadSound | null)[]): void {
+    this.kit = sounds;
+    this.padsRing = null;
     sounds.forEach((sound, pad) => this.pads.setSound(pad, sound));
   }
 
@@ -292,7 +304,11 @@ export class SongPlayer implements SongPlayerControl {
     this.recording = recording;
     this.goesRound = round || !recording;
     this.master.hold(recording);
-    const at = this.context.currentTime + START_DELAY_SEC;
+    // Effects work their gains out a few samples at a time, counted from the start of a block. A
+    // file begins at the start of one, so this does too, or the two would not be quite the same.
+    const { currentTime, sampleRate } = this.context;
+    const blocks = Math.ceil(((currentTime + START_DELAY_SEC) * sampleRate) / BLOCK_FRAMES);
+    const at = (blocks * BLOCK_FRAMES) / sampleRate;
     return this.begin(at, fromSec, countInBeats) + this.master.delaySec;
   }
 

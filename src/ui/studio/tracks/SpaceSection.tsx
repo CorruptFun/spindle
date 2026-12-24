@@ -3,7 +3,7 @@ import { MAX_REPEATS, REVERBS, type ReverbKind } from '@/engine/fx/types';
 import { useTracks } from '@/state/tracks';
 import { Segments } from './controls';
 import styles from './Mixer.module.css';
-import { Section } from './sheet-parts';
+import { Fold } from './Folds';
 import sheet from './sheets.module.css';
 import { Slide, SlideRow } from './Slide';
 import { delayName, delayTimes, sayPercent } from './tapers';
@@ -11,7 +11,7 @@ import { delayName, delayTimes, sayPercent } from './tapers';
 const KINDS: Record<ReverbKind, string> = { room: 'Room', plate: 'Plate', hall: 'Hall' };
 
 /** The one reverb and the one delay that every track sends to. */
-export function SpaceSection() {
+export function SpaceKnobs() {
   const space = useTracks((state) => state.song.space);
   const setSpace = useTracks((state) => state.setSpace);
   const timeId = useId();
@@ -19,7 +19,7 @@ export function SpaceSection() {
   const time = times.find(({ name }) => name === delayName(space.delayBeats));
 
   return (
-    <Section heading="The song’s space">
+    <>
       <p className={sheet.note}>One reverb and one delay, shared by every track.</p>
       <div>
         <SlideRow label="Reverb">
@@ -55,6 +55,16 @@ export function SpaceSection() {
           onChange={(delayRepeats) => setSpace({ delayRepeats })}
         />
       </div>
-    </Section>
+    </>
+  );
+}
+
+/** For a sheet that has the track's own share of them somewhere else. */
+export function SpaceSection() {
+  const { reverb, delayBeats } = useTracks((state) => state.song.space);
+  return (
+    <Fold heading="The song’s space" words={`${KINDS[reverb]}, echoes of ${delayName(delayBeats)}`}>
+      <SpaceKnobs />
+    </Fold>
   );
 }

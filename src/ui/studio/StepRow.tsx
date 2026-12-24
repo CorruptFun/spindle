@@ -1,12 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { STEPS_PER_BAR } from '@/engine/sequencer/types';
-import type { PadInfo } from '@/studio/types';
 import { familyStyle } from '@/ui/theme/family-colors';
+import type { NamedPad } from './pad-names';
+import { SampleRow } from './SampleRow';
 import { playheadInBar, stepLabel, stepState } from './steps';
 import styles from './StepRow.module.css';
 
 interface StepRowProps {
-  pad: PadInfo;
+  pad: NamedPad;
   /** The 16 steps of the bar being shown: 0 = off, up to 1 = loudest. */
   steps: readonly number[];
   /** The same 16 steps as the other layers play them. A key that is off here but on there is outlined. */
@@ -27,7 +28,7 @@ interface StepRowProps {
 const BEATS = STEPS_PER_BAR / 4;
 
 /**
- * One pad's steps, like the row of step keys on a drum machine: sixteen keys
+ * The banks and the button to sample with, and under them one pad's steps, like the row of step keys on a drum machine: sixteen keys
  * in four groups of four, one group per beat. A key is dark when off, tinted
  * with the pad's colour when on, and filled with it when accented. A key that
  * another layer plays is outlined in that colour, so a new layer can be fitted
@@ -82,6 +83,7 @@ export function StepRow({
 
   return (
     <section className={styles.row} style={familyStyle(pad.family)} aria-labelledby={headingId}>
+      <SampleRow />
       <header className={styles.header} data-slot={Boolean(headerSlot)}>
         <h3 id={headingId} className={styles.heading}>
           <span className={styles.chip} aria-hidden="true" />
@@ -116,6 +118,7 @@ export function StepRow({
 
       <div
         className={styles.keys}
+        data-empty={pad.empty}
         role="group"
         aria-label={bars === 2 ? `${pad.name}, bar ${shownBar + 1}` : pad.name}
       >

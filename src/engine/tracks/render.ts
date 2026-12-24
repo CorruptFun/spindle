@@ -6,7 +6,7 @@ import { Mixer } from '../mixer/Mixer';
 import { LIMITER_DELAY_SEC } from '../mixer/mix-law';
 import type { PadSound } from '../sampler/types';
 import { SongPlayer } from './SongPlayer';
-import { isSentTo, MAX_TAIL_SEC, songTailSec } from './tail';
+import { isSentTo, padsRingSec, songTail } from './tail';
 import type { SongScore, StripSettings } from './types';
 
 export interface SongRender {
@@ -52,7 +52,10 @@ const FADE_SEC = 2;
  */
 export function renderSong(song: SongRender): RenderingSong {
   const { score, strips, space, buffers, kit, sampleRate, limiter = true } = song;
-  const tail = songTailSec(space, strips, score.secPerBeat, score.rides, score.ringSec);
+  const { sec: tail, cut } = songTail(space, strips, score.secPerBeat, score.rides, score.ringSec, {
+    stripId: score.drumStripId,
+    ringSec: score.padsRingSec ?? padsRingSec(score, kit),
+  });
   // On a whole frame, so that everything lands where it does without one.
   const warmUp = limiter ? Math.round(WARM_UP_SEC * sampleRate) : 0;
   const startSec = warmUp / sampleRate;
@@ -94,7 +97,7 @@ export function renderSong(song: SongRender): RenderingSong {
     if (!cancelled) player.dispose();
     // The limiter also holds everything back a little: take both off the front, so beat one is at zero.
     const channels = [0, 1].map((channel) => audio.getChannelData(channel).subarray(before));
-    if (tail >= MAX_TAIL_SEC) for (const channel of channels) fadeEnd(channel, sampleRate);
+    if (cut) for (const channel of channels) fadeEnd(channel, sampleRate);
     return channels;
   };
 

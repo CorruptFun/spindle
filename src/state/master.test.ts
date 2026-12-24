@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AudioEngine } from '@/engine/AudioEngine';
 import { madeSong } from '@/engine/master/test-signals';
 import { NO_MASTER, type Loudness, type Master } from '@/engine/master/types';
+import type { PadSound } from '@/engine/sampler/types';
 import type { SongRender } from '@/engine/tracks/render';
-import type { SongScore } from '@/engine/tracks/types';
+import type { FinishedRender } from '@/engine/tracks/render-finished';
+import type { SongScore, StripSettings } from '@/engine/tracks/types';
 import type { StudioProject } from '@/studio';
 import { addNoteTrack, addNoteClip, newSong, type SongDoc } from '@/studio/tracks';
 import type { Job, SoundForRender } from './song-files';
@@ -18,7 +20,32 @@ const renders: SongRender[] = [];
 /** Called while the song is being rendered. */
 let meanwhile = () => {};
 
-vi.mock('./pad-sounds', () => ({ renderPadsAt: () => [] }));
+/** The pads of a file are being made: how many, how far that is, and what to do about it. */
+const pads = {
+  toMake: 0,
+  progress: 0,
+  asked: [] as { rate: number; struck: number[] }[],
+  cancelled: 0,
+  finish: () => {},
+  fail: () => {},
+};
+const PADS: (PadSound | null)[] = [null];
+
+vi.mock('./pad-sounds', () => ({
+  renderPadsAt: (_: unknown, rate: number, struck: ReadonlySet<number>) => {
+    pads.asked.push({ rate, struck: [...struck] });
+    return {
+      toMake: pads.toMake,
+      done: new Promise((resolve, reject) => {
+        pads.finish = () => resolve(PADS);
+        pads.fail = () => reject(new Error('no memory'));
+        if (pads.toMake === 0) resolve(PADS);
+      }),
+      progress: () => pads.progress,
+      cancel: () => void (pads.cancelled += 1),
+    };
+  },
+}));
 vi.mock('@/engine/tracks/render', () => ({
   renderSong: (song: SongRender) => {
     renders.push(song);
@@ -33,12 +60,13 @@ vi.mock('@/engine/tracks/render', () => ({
   },
 }));
 
-const { songMaster } = await import('./master');
+const { renderWith, songMaster } = await import('./master');
 
 beforeEach(() => {
   sounding = madeSong(8).map((side) => side.slice());
   renders.length = 0;
   meanwhile = () => {};
+  Object.assign(pads, { toMake: 0, progress: 0, asked: [], cancelled: 0 });
 });
 
 function song(master: Master = NO_MASTER): SongDoc {
@@ -93,7 +121,7 @@ function studio(master?: Master) {
       Promise.resolve({
         song: now.song,
         project,
-        score: {} as SongScore,
+        score: { hits: [], drumStripId: '' } as unknown as SongScore,
         strips: new Map(),
         buffers: new Map(),
       } satisfies SoundForRender),
@@ -118,6 +146,85 @@ function studio(master?: Master) {
     },
   };
 }
+
+describe('the pads of a file', () => {
+  const sound = (audible = true): SoundForRender => ({
+    song: song(),
+    project: {} as StudioProject,
+    score: {
+      hits: [{ pad: 3 }, { pad: 9 }, { pad: 3 }],
+      drumStripId: 'drums',
+    } as unknown as SongScore,
+    strips: new Map([['drums', { audible } as StripSettings]]),
+    buffers: new Map(),
+  });
+  /** The song itself, half way. */
+  const after = () => {
+    const asked: FinishedRender[] = [];
+    const work = (whole: FinishedRender) => {
+      asked.push(whole);
+      return { done: Promise.resolve('a file'), progress: () => 0.5, cancel() {} };
+    };
+    return { asked, work };
+  };
+
+  it('are made first, as part of what is shown and what Cancel calls off', async () => {
+    const { asked, work } = after();
+    pads.toMake = 10;
+    const job = renderWith(sound(), 44100, work);
+    pads.progress = 0.5;
+    const half = job.progress();
+    pads.progress = 1;
+    const share = job.progress();
+    expect(share).toBeGreaterThan(0.1);
+    expect(share).toBeLessThanOrEqual(0.5);
+    expect(half).toBeCloseTo(share / 2);
+    expect(asked).toHaveLength(0);
+    job.cancel();
+    expect(pads.cancelled).toBe(1);
+    pads.finish();
+    expect(await job.done).toBe('a file');
+    expect(asked[0]).toMatchObject({ kit: PADS, sampleRate: 44100 });
+    expect(job.progress()).toBeCloseTo(share + (1 - share) / 2);
+  });
+
+  it('are only the ones that are heard', async () => {
+    const { work } = after();
+    await renderWith(sound(), RATE, work).done;
+    await renderWith(sound(false), RATE, work).done;
+    expect(pads.asked).toEqual([
+      { rate: RATE, struck: [3, 9] },
+      { rate: RATE, struck: [] },
+    ]);
+  });
+
+  it('take no part of what is shown when they are there', async () => {
+    const { work } = after();
+    const job = renderWith(sound(), RATE, work);
+    expect(job.progress()).toBe(0);
+    await job.done;
+    expect(job.progress()).toBe(0.5);
+  });
+
+  it('can be called off while the song is measured, and say so when they cannot be made', async () => {
+    const { it: master, cancel, notices, now } = studio();
+    pads.toMake = 4;
+    const measuring = master.measureLoudness();
+    await Promise.resolve();
+    await Promise.resolve();
+    cancel();
+    pads.fail();
+    expect(await measuring).toBeNull();
+    expect(notices).toEqual([]);
+    expect(now.exporting).toBe(false);
+    const again = master.measureLoudness();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    pads.fail();
+    expect(await again).toBeNull();
+    expect(notices[0]).toMatch(/could not be measured/);
+    expect(renders).toHaveLength(0);
+  });
+});
 
 describe('turning the master', () => {
   it('makes one step of a knob that is dragged, and one of every switch', () => {

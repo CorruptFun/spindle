@@ -1,0 +1,91 @@
+/*
+ * The banks lie in a recessed slot, each as its eight pads in small, so that
+ * they are not taken for the layers, which are keys that stand on the panel.
+ */
+.banks {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--well);
+}
+
+.bank {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: calc(var(--space-6) + var(--space-1));
+  min-height: calc(var(--touch-min) - 8px);
+  padding: 0 calc(var(--space-1) - 1px);
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-control) - 3px);
+  background: transparent;
+  color: var(--ink-dim);
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out);
+}
+
+/* What a finger finds is as tall as the slot, a little more than what is seen. */
+.bank::before {
+  content: '';
+  position: absolute;
+  inset: -5px 0;
+}
+
+@media (hover: hover) {
+  .bank:hover {
+    color: var(--ink);
+  }
+}
+
+.bank[aria-pressed='true'] {
+  border-color: var(--ink);
+  background: var(--panel-raised);
+  color: var(--ink);
+}
+
+.number {
+  font-size: var(--text-xs);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.pads {
+  display: grid;
+  grid-template-columns: repeat(4, calc(var(--space-1) + 2px));
+  gap: 2px;
+}
+
+.pad {
+  position: relative;
+  height: calc(var(--space-1) + 2px);
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--hairline);
+}
+
+.pad[data-filled='true'] {
+  background: var(--family);
+}
+
+.light {
+  position: absolute;
+  inset: 0;
+  background: var(--ink);
+  opacity: 0;
+}
+
+@container (min-width: 440px) {
+  .bank {
+    min-width: var(--touch-min);
+  }
+}

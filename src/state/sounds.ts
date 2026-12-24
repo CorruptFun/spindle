@@ -126,7 +126,7 @@ export const useSounds = create<SoundsState>()((set, get) => {
     notify(
       store.lasting
         ? `“${kept.name}” is kept, for all your songs.`
-        : `“${kept.name}” is there for all your songs until the app is closed. This browser is not keeping anything on this device.`,
+        : `“${kept.name}” is there for all your songs until the app is closed: nothing made now is kept on this device. To keep it, put it on a pad and save that song as a file.`,
     );
     return true;
   };

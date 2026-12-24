@@ -1,7 +1,9 @@
 import { EQ_BODY_HZ, EQ_DB, EQ_LOW_CUT_HZ, EQ_MID_HZ, type Equaliser } from '@/engine/fx/types';
 import { acrossOf, curvePath } from './eq-curve';
+import { eqWords } from './effect-words';
+import { Fold } from './Folds';
 import styles from './Mixer.module.css';
-import { Section, SwitchedSection, type EffectProps } from './sheet-parts';
+import type { EffectProps } from './sheet-parts';
 import { Slide } from './Slide';
 import { ratios, sayDb, sayHz, startingAtOff } from './tapers';
 
@@ -19,7 +21,7 @@ export function PlainEq({ track, change }: EffectProps) {
   const turn = (to: Partial<Equaliser>) => change({ eq: { ...to, ...shown, on: true, ...to } });
   const named = (part: string) => `${track.name} EQ, ${part}`;
   return (
-    <Section heading="EQ">
+    <Fold heading="EQ" words={eqWords(eq)} on={eq.on}>
       <div>
         <Slide
           label="Low"
@@ -43,23 +45,19 @@ export function PlainEq({ track, change }: EffectProps) {
           onChange={(highDb) => turn({ highDb })}
         />
       </div>
-    </Section>
+    </Fold>
   );
 }
 
 /** Every knob of the equaliser, under a picture of what they do together. */
 export function EqSection({ track, change }: EffectProps) {
   const { eq } = track.effects;
-  const turn = (to: Partial<Equaliser>) => change({ eq: to });
+  const name = `${track.name} EQ`;
+  const turn = (to: Partial<Equaliser>) => change({ eq: { on: true, ...to } });
   return (
-    <SwitchedSection
-      heading="EQ"
-      name={`${track.name} EQ`}
-      on={eq.on}
-      onChange={(on) => turn({ on })}
-    >
-      <EqKnobs of={`${track.name} EQ`} eq={eq} turn={turn} />
-    </SwitchedSection>
+    <Fold heading="EQ" words={eqWords(eq)} on={eq.on} name={name} onSwitch={(on) => turn({ on })}>
+      <EqKnobs of={name} eq={eq} turn={turn} body />
+    </Fold>
   );
 }
 

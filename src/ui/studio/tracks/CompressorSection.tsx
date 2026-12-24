@@ -1,10 +1,11 @@
 import { COMPRESSOR_RANGE, type Compressor } from '@/engine/fx/types';
 import { COMPRESSOR_PRESETS, EFFECT_PRESETS, presetOf } from '@/studio/tracks/effects';
-import { Choices, Section, SwitchedSection, type EffectProps } from './sheet-parts';
-import sheet from './sheets.module.css';
+import { compressorWords } from './effect-words';
+import { Fold } from './Folds';
+import { Choices, type EffectProps } from './sheet-parts';
 import { Slide } from './Slide';
 import { SqueezeMeter } from './SqueezeMeter';
-import { ratios, sayDb, sayMs, sayRatio } from './tapers';
+import { ratios, sayDb, sayMs, sayPercent, sayRatio } from './tapers';
 
 function sameCompressor(a: Compressor, b: Compressor): boolean {
   return (Object.keys(b) as (keyof Compressor)[]).every((key) => a[key] === b[key]);
@@ -19,16 +20,15 @@ const OFF = { id: 'off', name: 'Off' };
 export function PlainCompressor({ track, change }: EffectProps) {
   const { compressor } = track.effects;
   const chosen = compressor.on ? compressorPreset(compressor) : OFF.id;
-  const whole = presetOf(track.effects);
+  const whole = presetOf(track.effects, track.kind === 'audio' ? track.clean : undefined);
   const from = EFFECT_PRESETS.find(({ id }) => id === whole)?.name;
+  const name = COMPRESSOR_PRESETS.find(({ id }) => id === chosen)?.name;
+  const own = from ? `Part of “${from}”` : 'Your own';
   return (
-    <Section
+    <Fold
       heading="Compressor"
-      state={
-        chosen === null && (
-          <span className={sheet.note}>{from ? `Part of “${from}”` : 'Your own'}</span>
-        )
-      }
+      words={compressor.on ? (name ?? own) : compressorWords(compressor)}
+      on={compressor.on}
     >
       <Choices
         label={`${track.name} compressor`}
@@ -39,7 +39,7 @@ export function PlainCompressor({ track, change }: EffectProps) {
           change({ compressor: preset?.values ?? { on: false } });
         }}
       />
-    </Section>
+    </Fold>
   );
 }
 
@@ -50,18 +50,20 @@ const RELEASE = ratios(COMPRESSOR_RANGE.releaseMs);
 /** Every knob of the compressor, and how much it is doing. */
 export function CompressorSection({ track, change }: EffectProps) {
   const { compressor } = track.effects;
-  const turn = (to: Partial<Compressor>) => change({ compressor: to });
+  const name = `${track.name} compressor`;
+  const turn = (to: Partial<Compressor>) => change({ compressor: { on: true, ...to } });
   return (
-    <SwitchedSection
+    <Fold
       heading="Compressor"
-      name={`${track.name} compressor`}
+      words={compressorWords(compressor)}
       on={compressor.on}
-      onChange={(on) => turn({ on })}
+      name={name}
+      onSwitch={(on) => turn({ on })}
     >
       <Choices
-        label={`${track.name} compressor settings`}
+        label={`${name} settings`}
         options={COMPRESSOR_PRESETS}
-        value={compressorPreset(compressor)}
+        value={compressor.on ? compressorPreset(compressor) : null}
         onChoose={(id) => {
           const preset = COMPRESSOR_PRESETS.find((each) => each.id === id);
           if (preset) turn(preset.values);
@@ -69,9 +71,28 @@ export function CompressorSection({ track, change }: EffectProps) {
       />
       <div>
         <SqueezeMeter trackId={track.id} name={track.name} />
-        <CompressorKnobs of={`${track.name} compressor`} compressor={compressor} turn={turn} />
+        <CompressorKnobs of={name} compressor={compressor} turn={turn} />
+        <Slide
+          label="Knee"
+          name={`${name}, knee`}
+          {...COMPRESSOR_RANGE.kneeDb}
+          step={1}
+          say={(kneeDb) => `${Math.round(kneeDb)} dB`}
+          value={compressor.kneeDb}
+          ends={['Sharp', 'Soft']}
+          onChange={(kneeDb) => turn({ kneeDb })}
+        />
+        <Slide
+          label="Mix"
+          name={`${name}, mix`}
+          {...COMPRESSOR_RANGE.mix}
+          say={sayPercent}
+          value={compressor.mix}
+          ends={['As it was', 'Squeezed']}
+          onChange={(mix) => turn({ mix })}
+        />
       </div>
-    </SwitchedSection>
+    </Fold>
   );
 }
 

@@ -1,0 +1,37 @@
+/* As wide as the longest thing they say, so that a slider keeps its length while it moves. */
+.sliders > div > [aria-hidden='true'] {
+  width: calc(var(--space-7) * 2 + var(--space-5));
+  line-height: 1.2;
+}
+
+/* On a phone that takes two lines, and the slider gets the room. */
+@media (max-width: 480px) {
+  .sliders > div > [aria-hidden='true'] {
+    width: calc(var(--space-7) + var(--space-6) + var(--space-2));
+  }
+}
+
+.use[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.use[aria-expanded='true'] {
+  border-color: var(--ink);
+}
+
+.moving {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.moving > * {
+  max-width: 100%;
+}
+
+.moving > :last-child {
+  width: 100%;
+}

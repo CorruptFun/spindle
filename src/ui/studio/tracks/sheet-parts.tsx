@@ -38,6 +38,7 @@ export function SwitchedSection({
   on,
   onChange,
   state,
+  off,
   children,
 }: {
   heading: string;
@@ -47,6 +48,8 @@ export function SwitchedSection({
   onChange: (on: boolean) => void;
   /** Said beside the switch. */
   state?: ReactNode;
+  /** In place of what is in it while it is off. */
+  off?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -67,7 +70,7 @@ export function SwitchedSection({
         </button>
         {state}
       </div>
-      {on && children}
+      {on ? children : off}
     </section>
   );
 }

@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import type { ModeDefinition } from '@/config/modes';
 import { useTracks } from '@/state/tracks';
-import { LevelMeter } from '@/ui/components/LevelMeter';
 import { Sheet } from '@/ui/components/Sheet';
 import { WordButton } from './controls';
+import { InputLevel } from './InputLevel';
 import { SheetNotice } from './SheetNotice';
 import styles from './sheets.module.css';
 
@@ -24,7 +24,6 @@ export function InputSheet({ mode, open, onClose }: InputSheetProps) {
 
 function Input({ mode }: { mode: ModeDefinition }) {
   const microphone = useTracks((state) => state.microphone);
-  const readInputLevel = useTracks((state) => state.readInputLevel);
   const monitor = useTracks((state) => state.monitor);
   const setMonitor = useTracks((state) => state.setMonitor);
   const inputs = useTracks((state) => state.inputs);
@@ -38,11 +37,7 @@ function Input({ mode }: { mode: ModeDefinition }) {
       <SheetNotice />
       <div>
         <span className={styles.label}>Level</span>
-        {open ? (
-          <LevelMeter read={readInputLevel} label="Input level" orientation="horizontal" />
-        ) : (
-          <OpenMicrophone />
-        )}
+        {open ? <InputLevel /> : <OpenMicrophone />}
       </div>
 
       {mode.id === 'pro' && inputs.length > 1 && (

@@ -205,11 +205,10 @@ describe('a sound that goes round', () => {
     expect(spread(overTheSeam(first(cutPad(loop(), audio(room(2, 0.5)), RATE))))).toBeLessThan(2.5);
   });
 
-  it('begins with its first hit as it was, and fades in only with nothing before it', () => {
+  it('begins with its first hit as it was', () => {
     const recording = tone(300, 1);
     const samples = first(cutPad(loop({ startSec: 0.25 + 1 / 1200 }), audio(recording), RATE));
     expect(Math.abs(samples[0]!)).toBeGreaterThan(0.9 * peak(samples));
-    expect(first(cutPad(loop({ startSec: 0 }), audio(recording), RATE))[0]).toBe(0);
   });
 
   it('keeps its exact length when it is fitted', () => {
@@ -336,6 +335,24 @@ describe('own sounds on the device', () => {
     const more = serializeProject(beat);
     expect((JSON.parse(more) as { pads: unknown[] }).pads).toHaveLength(3 * BANK_SIZE);
     expect(parseProject(more)!.pads).toEqual(beat.pads);
+  });
+
+  it('last no longer than they did when they were saved, played lower', () => {
+    const { mode, reverse, fitBeats, group, ...old } = own({ lengthSec: 10, semitones: -3 });
+    expect([mode, reverse, fitBeats, group]).toEqual(['once', false, null, 0]);
+    const seconds = (pad: object): number => {
+      const [read] = normalizePads([pad])!;
+      const long = audio(new Float32Array(RATE * 11).fill(0.1));
+      return first(cutPad(read!, long, RATE)).length / RATE;
+    };
+    // Ten seconds was the most then, and it still is for them, also once they are saved again.
+    expect(seconds(old)).toBeCloseTo(10, 3);
+    expect(seconds(normalizePads([old])![0]!)).toBeCloseTo(10, 3);
+    expect(seconds({ ...old, lengthSec: 6, semitones: -12 })).toBeCloseTo(10, 3);
+    expect(seconds({ ...old, lengthSec: 6, semitones: -3 })).toBeCloseTo(6 * 2 ** 0.25, 3);
+    expect(seconds({ ...old, lengthSec: 6, semitones: 12 })).toBeCloseTo(3, 3);
+    // New ones may last twelve.
+    expect(seconds(own({ lengthSec: 10, semitones: -3 }))).toBeCloseTo(10 * 2 ** 0.25, 3);
   });
 
   it('are left out when damaged', () => {

@@ -430,7 +430,8 @@ export class SequencerCore {
       this.suppressed[pad] = best;
     }
     if ((this.modes[pad] ?? 'once') !== 'once') {
-      // The finger has the pad now, and what it plays has cut off what the loop was playing.
+      // The finger has the pad now, and what it plays has cut off what the loop was playing. What
+      // the loop was about to play is for whoever collected it to take back: see isHeldByFinger.
       this.down[pad] = false;
       this.fingers.set(pad, { from: best, velocity, loop: this.loops });
     }
@@ -457,6 +458,11 @@ export class SequencerCore {
       this.current,
     );
     return { pattern: this.current, steps, velocity };
+  }
+
+  /** Whether a finger is holding the pad while its touch is recorded. The loop leaves it alone then. */
+  isHeldByFinger(pad: number): boolean {
+    return this.fingers.has(pad);
   }
 
   /** The playhead in steps, 0 <= x < loop length, fractional. -1 when stopped. */

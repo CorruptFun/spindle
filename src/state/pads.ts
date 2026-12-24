@@ -15,7 +15,8 @@ import { PLAIN_PAD, type OwnPad } from '@/studio/types';
 import { useBooth } from './booth';
 import { missingPads, onPadSounds, padSettled } from './pad-sounds';
 import { useStudio } from './studio';
-import { importProblem, padDesk, TOO_MUCH_AUDIO, useTracks } from './tracks';
+import { NOT_YET } from './song-sounds';
+import { importProblem, padDesk, soundDesk, TOO_MUCH_AUDIO, useTracks } from './tracks';
 
 type Audio = readonly Float32Array[];
 
@@ -186,6 +187,7 @@ export const usePads = create<PadsState>()((set, get) => {
     const { ready, recording } = useTracks.getState();
     if (!ready) notify(NOT_READY);
     else if (recording !== 'off') notify('The song is being recorded. Stop that first.');
+    else if (soundDesk().busy()) notify(NOT_YET);
     else return true;
     return false;
   };
@@ -229,7 +231,7 @@ export const usePads = create<PadsState>()((set, get) => {
     } catch (error) {
       notify(
         error instanceof StoreFullError
-          ? 'There is no room left on this device. That sound was not kept.'
+          ? 'There is no room left on this device, so that sound was not kept. Delete a song you do not need, then record it again.'
           : 'That sound could not be kept. Try recording it again.',
       );
     } finally {

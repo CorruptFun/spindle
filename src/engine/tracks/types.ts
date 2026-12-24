@@ -65,6 +65,8 @@ export interface SongScore {
   readonly endSec: number;
   /** How long after that a recording played as an instrument is still ringing. Missing for not at all. */
   readonly ringSec?: number;
+  /** The same for a sound on a pad. Whoever has the sounds works it out, for a file of one track as long as the others. */
+  readonly padsRingSec?: number;
 }
 
 /** How one track sits in the mix. */

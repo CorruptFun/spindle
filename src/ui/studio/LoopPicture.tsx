@@ -29,7 +29,7 @@ function cellX(step: number): number {
 
 /**
  * The first bar of a loop, drawn from its real pattern: hats, snare and clap,
- * kick. As wide as its parent. Shared by the loop tiles and the song.
+ * kick, and the person's own sounds among them. As wide as its parent. Shared by the loop tiles and the song.
  */
 export function LoopPicture({ pattern }: { pattern: DrumPattern }) {
   const rows = useMemo(() => loopPicture(pattern), [pattern]);
@@ -62,6 +62,7 @@ export function LoopPicture({ pattern }: { pattern: DrumPattern }) {
               <rect
                 key={step}
                 className={styles.hit}
+                style={familyStyle(row.colours[step] ?? row.family)}
                 data-soft={value < SOFT_HIT}
                 x={x}
                 y={y}

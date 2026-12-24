@@ -1,0 +1,29 @@
+.instrument {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.own {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.what {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.key {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.key > select {
+  width: calc(2 * var(--touch-min));
+  text-align: center;
+}

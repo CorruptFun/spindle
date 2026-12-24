@@ -12,7 +12,7 @@
  * part hears the next one coming.
  */
 import { Fourier } from './fourier';
-import { findHits } from './hits';
+import { findHits, isNextPeriod, withCloseHits } from './hits';
 
 export const LEAST_STRETCH = 0.5;
 export const MOST_STRETCH = 2;
@@ -23,8 +23,16 @@ const PICTURE_SEC = 0.085;
 const OVERLAP = 4;
 /** How small a sound still counts as a hit. One too many does no harm. */
 const SENSITIVITY = 0.7;
+/** Stretched by no more than this, nothing within 50 ms of a hit is out of place by more than 4 ms. */
+const LITTLE = 0.08;
 /** Parts that would come out shorter than this are not worth a cut. */
-const LEAST_PART_SEC = 0.025;
+const LEAST_PART_SEC = 0.009;
+/**
+ * What was left as it was at a hit is made up for by the time that twice as much
+ * has been heard, or squeezed, over this many times as long. So a hit that was
+ * not found is only out of place where it is right behind another.
+ */
+const SQUEEZED_IN = 0.7;
 /** The new part has taken over this long before its hit, and does so over this long. */
 const EARLY_SEC = 0.002;
 const JOIN_SEC = 0.005;
@@ -93,7 +101,12 @@ function partsOf(
   const ratio = length / frames;
   const least = (LEAST_PART_SEC * sampleRate) / Math.min(1, ratio);
   const starts = [0];
-  for (const sec of findHits(channels, sampleRate, SENSITIVITY)) {
+  const found = findHits(channels, sampleRate, SENSITIVITY).filter(
+    (sec) => !isNextPeriod(channels, sampleRate, sec),
+  );
+  // Close to its own length a small hit right behind a big one stays where it is well enough.
+  const isMuch = Math.abs(ratio - 1) > LITTLE;
+  for (const sec of isMuch ? withCloseHits(channels, sampleRate, found) : found) {
     const at = Math.round(sec * sampleRate);
     if (at - starts.at(-1)! >= least && frames - at >= least) starts.push(at);
   }
@@ -130,6 +143,20 @@ function sizeFor(part: Part, sampleRate: number): number {
   return size;
 }
 
+/**
+ * Where in a part to listen for what is to be heard at a place in it. After
+ * `keep` it is ahead or behind, and gets back in line soon.
+ */
+function placeFor(inside: number, outside: number, keep: number): (at: number) => number {
+  const slope = inside / outside;
+  const off = keep * (1 - slope);
+  const over = Math.min(keep * Math.max(SQUEEZED_IN, 2 / slope - 1), outside - keep);
+  return (at) => {
+    if (at <= keep) return at;
+    return at * slope + off * Math.max(0, 1 - (at - keep) / over);
+  };
+}
+
 /** One part at its new length, from `lead` samples before it. Both sides are turned alike, so that they stay in place. */
 function stretchPart(
   channels: readonly Float32Array[],
@@ -144,8 +171,7 @@ function stretchPart(
   const [inside, outside] = [part.to - part.from, part.outTo - part.outFrom];
   /** This much after the hit is left as it was: until a picture no longer has the hit in it. */
   const keep = Math.min(half, 0.5 * Math.min(inside, outside));
-  const placeOf = (at: number): number =>
-    at <= keep ? at : keep + ((at - keep) * (inside - keep)) / (outside - keep);
+  const placeOf = placeFor(inside, outside, keep);
 
   const total = lead + outside;
   const made = channels.map(() => new Float64Array(total));

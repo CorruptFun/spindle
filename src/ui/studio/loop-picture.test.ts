@@ -57,6 +57,22 @@ describe('loopPicture', () => {
     expect(kick!.steps[4]).toBe(0);
   });
 
+  it('has the person’s own sounds in it, each in the row and the colour of its pad', () => {
+    const lanes = Array.from({ length: 32 }, () => new Array<number>(STEPS_PER_BAR).fill(0));
+    lanes[8]![0] = 1;
+    lanes[13]![4] = 0.5;
+    lanes[17]![2] = 0.8;
+    lanes[30]![6] = 1;
+    lanes[3]![6] = 0.4;
+    const [hat, snare, low] = loopPicture({ bars: 1, lanes });
+    expect([low!.steps[0], low!.steps[4], snare!.steps[2], hat!.steps[6]]).toEqual([
+      1, 0.5, 0.8, 1,
+    ]);
+    // Percussion has no row of its own: it is in the top one, and keeps its colour.
+    expect(hat!.colours[6]).toBe('perc');
+    expect(low!.colours[4]).toBe('low');
+  });
+
   it('survives a short or missing lane', () => {
     const rows = loopPicture({ bars: 1, lanes: [[1]] });
     expect(rows[2]!.steps[0]).toBe(1);

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AudioEngine } from '@/engine/AudioEngine';
 import type { CaptureChunk, MicrophoneControl } from '@/engine/recorder/types';
-import { PAD_COUNT, type PadSound } from '@/engine/sampler/types';
+import { BANK_SIZE, PAD_COUNT, type PadSound } from '@/engine/sampler/types';
 import type { SongRender } from '@/engine/tracks/render';
 import { MemoryStore } from '@/library/memory-store';
 import { defaultProject, parseProject, renderKit, serializeProject } from '@/studio';
@@ -221,7 +221,7 @@ describe('a sound recorded for a pad', () => {
     expect((await app.store!.loadTake(own.takeId))!.channels[0]).toHaveLength(1400);
     expect(await app.store!.loadSong(id)).toMatchObject({
       takes: [{ id: own.takeId }],
-      beat: { pads: [own, ...new Array<null>(PAD_COUNT - 1).fill(null)] },
+      beat: { pads: [own, ...new Array<null>(BANK_SIZE - 1).fill(null)] },
     });
     expect(app.microphone.isOpen).toBe(false);
     expect(app.tracks()).toMatchObject({ recording: 'off', microphone: 'closed' });
@@ -354,7 +354,7 @@ describe('a sound recorded for a pad', () => {
     await app.record(0);
     expect(app.own(0)).toBeNull();
     expect(app.tracks().song.takes).toEqual([]);
-    expect(app.notice()).toMatch(/no room left/);
+    expect(app.notice()).toMatch(/no room left.*Delete a song.*record it again/);
   });
 
   it('is waited for by a new version of the app', async () => {
@@ -369,7 +369,7 @@ describe('a sound recorded for a pad', () => {
     await app.settle();
     await resting;
     expect(await app.store!.loadSong(app.tracks().song.id)).toMatchObject({
-      beat: { pads: [{ name: 'My kick' }, ...new Array<null>(PAD_COUNT - 1).fill(null)] },
+      beat: { pads: [{ name: 'My kick' }, ...new Array<null>(BANK_SIZE - 1).fill(null)] },
     });
   });
 });

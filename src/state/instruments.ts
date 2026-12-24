@@ -129,18 +129,23 @@ export function createInstruments(host: InstrumentHost): OwnInstruments {
   const work = async (): Promise<void> => {
     if (busy) return;
     busy = true;
-    for (;;) {
-      const rate = host.sampleRate();
-      const next = [...uses.values()].find((use) => {
-        const there = buffers.has(use.bufferId) || failed.has(use.bufferId);
-        return !there && host.audioOf(use.sound.takeId);
-      });
-      const audio = next && host.audioOf(next.sound.takeId);
-      if (!next || !audio || rate === null) break;
-      await make(next, audio, rate);
-      tell();
+    try {
+      for (;;) {
+        const rate = host.sampleRate();
+        const next = [...uses.values()].find((use) => {
+          const there = buffers.has(use.bufferId) || failed.has(use.bufferId);
+          return !there && host.audioOf(use.sound.takeId);
+        });
+        const audio = next && host.audioOf(next.sound.takeId);
+        if (!next || !audio || rate === null) break;
+        await make(next, audio, rate);
+        tell();
+      }
+    } catch (error) {
+      console.warn('Making instruments was broken off:', error);
+    } finally {
+      busy = false;
     }
-    busy = false;
   };
 
   return {
