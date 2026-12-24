@@ -1,9 +1,10 @@
-import { addVoices, type BackingSettings } from './backing';
+import { planSingers, type BackingSettings } from './backing';
 import { blendSteps, cleanSteps } from './clean';
-import { pitchSteps, type PitchTrack } from './pitch';
+import { layVoices } from './lay-voices';
+import { followPitch, hearVoice, type PitchTrack } from './pitch';
 import { finish, type Steps } from './steps';
-import { takeApart, withoutGaps } from './sung-voice';
-import { layTuned, leavesAlone, planLead, tidySettings, type TuneSettings } from './tune';
+import { silenceGaps, takeApart } from './sung-voice';
+import { leavesAlone, planLead, tidySettings, type TuneSettings } from './tune';
 
 /** Everything that is done to a recorded voice before its track's effects, in this order. */
 export interface VoiceRecipe {
@@ -32,35 +33,49 @@ export function makeVoice(
   return finish(makeSteps(channels, sampleRate, recipe, known));
 }
 
-/** The same, one step at a time. What is learned is given out as soon as it is there. */
+/**
+ * The same, one step at a time. What is learned is given out as soon as it is
+ * there, and is not needed here any more.
+ *
+ * A long recording takes hundreds of megabytes, so there are as few copies of it
+ * as can be: of the recording, of what is left of it without the noise, and then
+ * of the other side. With `mayOverwrite` it is made in the arrays given,
+ * those of what is known included.
+ */
 export function* makeSteps(
   channels: readonly Float32Array[],
   sampleRate: number,
   { clean, tune, backing }: VoiceRecipe,
-  known: Learned = {},
+  { bare: knownBare, pitch: knownPitch }: Learned = {},
+  mayOverwrite = false,
 ): Steps<Float32Array[], Learned> {
-  const cleaning = clean > 0;
   const settings = tidySettings(tune);
   const others = backing && backing.parts.length > 0 ? backing : null;
-  const plain = channels.map(withoutGaps);
-  let { bare, pitch } = known;
-  if (cleaning && !bare) {
-    bare = yield* cleanSteps(channels, sampleRate);
-    yield { bare };
-  }
   const singing = others !== null || !leavesAlone(settings);
-  if (singing && !pitch) {
-    pitch = yield* pitchSteps(oneOf((cleaning && bare) || channels), sampleRate);
-    yield { pitch };
+  const sung = channels.map((channel) =>
+    mayOverwrite ? channel : clean > 0 ? new Float32Array(channel.length) : channel.slice(),
+  );
+  let pitch = knownPitch;
+  if (clean > 0) {
+    const bare = knownBare ?? (yield* cleanSteps(channels, sampleRate));
+    const heard = singing && !pitch ? yield* hearVoice(bare, sampleRate) : null;
+    yield* blendSteps(channels, bare, clean, sung);
+    if (!knownBare) yield { bare };
+    if (heard) yield { pitch: (pitch = yield* followPitch(heard)) };
+  } else {
+    sung.forEach(silenceGaps);
+    if (singing && !pitch) {
+      yield { pitch: (pitch = yield* followPitch(yield* hearVoice(sung, sampleRate))) };
+    }
   }
-
-  const sung = cleaning && bare ? yield* blendSteps(plain, bare, clean) : plain;
   yield;
   const voice = singing && pitch ? yield* takeApart(sung, sampleRate, pitch) : null;
-  if (!voice) return sung.map((channel) => (sung === plain ? channel.slice() : channel));
+  if (!voice) return sung;
   const plans = yield* planLead(voice, settings, others !== null);
-  const lead = yield* layTuned(sung, voice, plans, settings);
-  return others ? yield* addVoices(lead, voice, plans, others) : lead;
+  const singers = others && (yield* planSingers(voice, plans, others));
+  // What was known of it has been used by now, and is as large as the side that is still to come.
+  const spare = mayOverwrite && clean > 0 ? knownBare?.[0] : undefined;
+  return yield* layVoices(sung, voice, plans, settings.formant, singers, { spare });
 }
 
 /** One channel to listen to. */

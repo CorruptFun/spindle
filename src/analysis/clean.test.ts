@@ -194,6 +194,23 @@ describe('cleanVoice', () => {
     expect(Math.abs(change(held, same!, [0.2, 3.8]))).toBeLessThan(0.3);
   });
 
+  it.each([
+    ['a voice', 60, 0.4],
+    ['a deep one', 45, 0.45],
+    ['one that nearly goes away', 64, 0.48],
+  ])('keeps a note that swells and never stops: %s', (_, note, swell) => {
+    const held = sing({ sampleRate: RATE, seconds: 8, midi: () => note, breath: 0.01 }).map(
+      (x, i) => x * (0.5 + swell * Math.sin((2 * i) / RATE)),
+    );
+    const noisy = held.slice();
+    addNoise(noisy, quieter(-42), 5);
+    const [out] = cleanVoice([noisy], RATE, 1);
+    // Its loud moments and its soft ones.
+    expect(Math.abs(change(held, out!, [0.5, 1.1]))).toBeLessThan(0.3);
+    expect(Math.abs(change(held, out!, [2, 2.7]))).toBeLessThan(0.5);
+    expect(Math.abs(change(held, out!, [5.1, 5.9]))).toBeLessThan(0.5);
+  });
+
   it('treats both sides of a stereo take alike', () => {
     const left = phrases(HIGH);
     addNoise(left, quieter(-30), 5);

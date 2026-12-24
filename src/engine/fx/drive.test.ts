@@ -130,6 +130,21 @@ describe('driveBlock', () => {
     }
   });
 
+  it('does not lift the room for long after a loud phrase', () => {
+    for (const amount of [0.5, 0.75, 1]) {
+      const input = noise(10 ** (-55 / 20), 2 * RATE);
+      sine(220, -3, 1).forEach((x, i) => {
+        input[i]! += x;
+      });
+      const out = run(createDriveState(RATE, amount), input).left;
+      const after = Math.round(1.3 * RATE);
+      const lift = db(
+        rms(out.subarray(after, after + 4800)) / rms(input.subarray(after, after + 4800)),
+      );
+      expect(lift).toBeLessThan(1);
+    }
+  });
+
   it('holds nothing back: a sound begins where it began', () => {
     const input = new Float32Array(2048);
     input.set(sine(1000, -6, 0.02), 301);

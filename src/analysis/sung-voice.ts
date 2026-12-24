@@ -2,7 +2,7 @@ import { findMarks, type Marks } from './marks';
 import { voicedRuns, voiceNotes } from './note-path';
 import type { PitchTrack } from './pitch';
 import type { Steps } from './steps';
-import { lowVoiceSteps, voiceBandSteps } from './voice-band';
+import { lowVoiceSteps, mixOf, voiceBandSteps } from './voice-band';
 
 /** A stretch of voice without a break, marked once in every period. */
 export interface SungRun {
@@ -22,8 +22,10 @@ export interface SungRun {
 
 /** A recording taken apart into what can be tuned. The rest of it has no pitch. */
 export interface SungVoice {
-  /** One channel that has all of the voice. */
-  readonly heard: Float32Array;
+  /** Which channels have all of the voice when they are heard together: see hearIn. */
+  readonly sides: readonly number[];
+  /** In samples. */
+  readonly length: number;
   readonly sampleRate: number;
   readonly pitch: PitchTrack;
   /** The pitch as note numbers, 0 where there is none. */
@@ -46,12 +48,14 @@ export function* takeApart(
   pitch: PitchTrack,
 ): Steps<SungVoice | null> {
   if (!(sampleRate > 0) || !(pitch.hopSec > 0)) return null;
-  const heard = loudestMix(channels);
-  if (!heard) return null;
+  const length = channels[0]?.length ?? 0;
+  if (length === 0) return null;
+  const sides = sidesWithVoice(channels);
+  const heard = sides.map((side) => channels[side]!);
   yield;
   const notes = voiceNotes(pitch);
   const band = yield* voiceBandSteps(heard, sampleRate);
-  const voice = yield* lowVoiceSteps(band.samples, band.sampleRate);
+  const voice = yield* lowVoiceSteps(band.samples, band.sampleRate, band.samples);
   const hop = pitch.hopSec * band.sampleRate;
 
   const runs: SungRun[] = [];
@@ -83,54 +87,60 @@ export function* takeApart(
     const count = marks.at.length - 1;
     const sung = new Float64Array(count);
     const at = new Float64Array(count);
-    const length = new Float64Array(count);
+    const lasts = new Float64Array(count);
     const frame = new Int32Array(count);
     for (let k = 0; k < count; k += 1) {
       const middle = (marks.at[k]! + marks.at[k + 1]!) / 2;
       at[k] = middle / band.sampleRate;
-      length[k] = (marks.at[k + 1]! - marks.at[k]!) / band.sampleRate;
+      lasts[k] = (marks.at[k + 1]! - marks.at[k]!) / band.sampleRate;
       frame[k] = Math.min(end - 1, Math.max(first, Math.round(middle / hop)));
       const near = noteAt(middle);
-      const exact = 69 - 12 * Math.log2(length[k]! * 440);
+      const exact = 69 - 12 * Math.log2(lasts[k]! * 440);
       sung[k] = Math.min(near + 1, Math.max(near - 1, exact));
     }
     for (let k = 0; k <= count; k += 1) marks.at[k] = marks.at[k]! * band.step;
     spareConsonants(heard, marks);
-    runs.push({ first, end, marks, sung, at, length, frame });
+    runs.push({ first, end, marks, sung, at, length: lasts, frame });
     yield;
   }
-  return { heard, sampleRate, pitch, notes, runs };
+  return { sides, length, sampleRate, pitch, notes, runs };
 }
 
-/** Samples that are not numbers would spread; they count as silence. Almost always the array itself. */
-export function withoutGaps(channel: Float32Array): Float32Array {
-  for (let i = 0; i < channel.length; i += 1) {
-    if (!Number.isFinite(channel[i])) return channel.map((x) => (Number.isFinite(x) ? x : 0));
-  }
-  return channel;
+/** What has all of the voice, from one sample to another. */
+export function hearIn(
+  { sides }: Pick<SungVoice, 'sides'>,
+  channels: readonly Float32Array[],
+  from: number,
+  to: number,
+): Float32Array {
+  return mixOf(
+    sides.map((side) => channels[side]!),
+    from,
+    to,
+  );
+}
+
+/** Samples that are not numbers would spread; they count as silence from now on. */
+export function silenceGaps(channel: Float32Array): void {
+  for (let i = 0; i < channel.length; i += 1) if (!Number.isFinite(channel[i])) channel[i] = 0;
 }
 
 /** What to listen to: both channels together, unless they cancel out. */
-function loudestMix(channels: readonly Float32Array[]): Float32Array | null {
-  const [left, right] = channels;
-  if (!left || left.length === 0) return null;
-  if (!right) return left;
-  const mix = new Float32Array(left.length);
+function sidesWithVoice([left, right]: readonly Float32Array[]): readonly number[] {
+  if (!left || !right) return [0];
   let leftPower = 0;
   let rightPower = 0;
   let mixPower = 0;
-  for (let i = 0; i < mix.length; i += 1) {
-    const l = left[i]! || 0;
-    const r = right[i]! || 0;
+  for (let i = 0; i < left.length; i += 1) {
+    const l = left[i]!;
+    const r = right[i]!;
     const m = (l + r) / 2;
-    mix[i] = m;
     leftPower += l * l;
     rightPower += r * r;
     mixPower += m * m;
   }
-  const louder = Math.max(leftPower, rightPower);
-  if (mixPower >= 0.2 * louder) return mix;
-  return leftPower >= rightPower ? left : right;
+  if (mixPower >= 0.2 * Math.max(leftPower, rightPower)) return [0, 1];
+  return leftPower >= rightPower ? [0] : [1];
 }
 
 function trim({ at, alike }: Marks): Marks {
@@ -146,13 +156,17 @@ function trim({ at, alike }: Marks): Marks {
  * periods. They are marked as unlike their neighbours, so that they are the
  * last to be left out or used twice.
  */
-function spareConsonants(sound: Float32Array, { at, alike }: Marks): void {
+function spareConsonants(channels: readonly Float32Array[], { at, alike }: Marks): void {
+  // Only as much of it as there are marks, half a period more on each side, and two samples before.
+  const start = Math.max(0, Math.floor(at[0]! - (at[1]! - at[0]!)) - 2);
+  const last = at.length - 1;
+  const sound = mixOf(channels, start, Math.ceil(at[last]! + (at[last]! - at[last - 1]!)) + 1);
   const bright = new Float64Array(at.length);
   for (let k = 0; k < at.length; k += 1) {
     const half = (k > 0 ? at[k]! - at[k - 1]! : at[1]! - at[0]!) / 2;
-    const end = Math.min(sound.length, Math.floor(at[k]! + half));
+    const end = Math.min(sound.length, Math.floor(at[k]! + half) - start);
     let sum = 0;
-    for (let i = Math.max(2, Math.ceil(at[k]! - half)); i < end; i += 1) {
+    for (let i = Math.max(2, Math.ceil(at[k]! - half) - start); i < end; i += 1) {
       const bend = sound[i]! - 2 * sound[i - 1]! + sound[i - 2]!;
       sum += bend * bend;
     }

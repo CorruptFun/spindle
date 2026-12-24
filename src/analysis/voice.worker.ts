@@ -13,3 +13,4 @@ const scope = self as unknown as {
 
 const serve = voiceServer((reply, transfer) => scope.postMessage(reply, transfer));
 scope.onmessage = (event) => serve(event.data);
+scope.postMessage({ ready: true }, []);

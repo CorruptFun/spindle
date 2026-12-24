@@ -25,6 +25,10 @@ const SHORTEST_PAUSE = 5;
 const SHORTEST_RISE = 16;
 /** How uneven noise can look by chance. A voice as loud as the noise around it is past this. */
 const PLAIN = 2.7;
+/** So many times the power of what lies around it is a partial, and not chance. */
+const STANDS_OUT = 10;
+/** The share of the power that has to be in the partials that never stop. Of singing over a hum it is less than half. */
+const ONE_NOTE = 0.95;
 /** Within this much of the quietest moments, it is the same noise. */
 const CLOSE_DB = 4;
 const FEWEST_LOOKS = 8;
@@ -60,22 +64,24 @@ export function blendClean(
   bare: readonly Float32Array[],
   amount: number,
 ): Float32Array[] {
-  return finish(blendSteps(plain, bare, amount));
+  const blended = plain.map((samples) => new Float32Array(samples.length));
+  finish(blendSteps(plain, bare, amount, blended));
+  return blended;
 }
 
+/** The same in steps. It may be written over the recording, when that is not needed any more. */
 export function* blendSteps(
   plain: readonly Float32Array[],
   bare: readonly Float32Array[],
   amount: number,
-): Steps<Float32Array[]> {
+  into: readonly Float32Array[],
+): Steps<void> {
   const share = Math.min(1, Math.max(0, amount || 0));
   const left = share === 0 ? 1 : 10 ** ((-MOST_DB * share) / 20);
-  const blended: Float32Array[] = [];
   for (let c = 0; c < plain.length; c += 1) {
     const samples = plain[c]!;
     const without = bare[c]!;
-    const out = new Float32Array(samples.length);
-    blended.push(out);
+    const out = into[c]!;
     for (let from = 0; from < out.length; from += BLENDED_AT_ONCE) {
       yield;
       for (let i = from; i < Math.min(out.length, from + BLENDED_AT_ONCE); i += 1) {
@@ -85,7 +91,6 @@ export function* blendSteps(
       }
     }
   }
-  return blended;
 }
 
 /** The voice with as little of the noise as can be, in steps. For blendClean. */
@@ -173,16 +178,16 @@ interface Noise {
 }
 
 function* learnNoise(looks: Looks): Steps<Noise | null> {
-  const first = yield* firstGuess(looks);
-  if (!first) return null;
-  const pauses = yield* findPauses(looks, first);
-  const pieces = yield* listenToPauses(looks, pauses);
-  if (pieces.length === 0) {
-    // Nobody ever stops for breath. Whatever stands out may be a voice held for long, so
-    // only what lies between is noise for certain.
-    const between = lowestAround(first, 6);
-    return { at: (_, into) => into.set(between) };
-  }
+  const guess = yield* firstGuess(looks);
+  if (!guess) return null;
+  const { first, all } = guess;
+  const between = lowestAround(first, 6);
+  const pieces = isOneNote(first, between, all)
+    ? []
+    : yield* listenToPauses(looks, yield* findPauses(looks, first));
+  // Nobody ever stops for breath. Whatever stands out may be a voice held for long, so
+  // only what lies between is noise for certain.
+  if (pieces.length === 0) return { at: (_, into) => into.set(between) };
 
   // The noise at a moment is that of the pauses around it, the nearest most of all.
   const { bins, sampleRate } = looks;
@@ -210,14 +215,33 @@ function* learnNoise(looks: Looks): Steps<Noise | null> {
   };
 }
 
-/** The level each frequency falls to again and again. Null when there is nothing in the recording at all. */
-function* firstGuess(looks: Looks): Steps<Float64Array | null> {
+/**
+ * Whether it is one note from end to end, however loud and soft it gets. What
+ * is there even in the quietest moments stands out like a note, and is all that
+ * is ever there. With a hum under a voice, the voice is somewhere else.
+ */
+function isOneNote(first: Float64Array, between: Float64Array, all: Float64Array): boolean {
+  let power = 0;
+  let ofNote = 0;
+  for (let k = 0; k < all.length; k += 1) {
+    power += all[k]!;
+    if (first[k]! > STANDS_OUT * between[k]!) ofNote += all[k]!;
+  }
+  return ofNote > ONE_NOTE * power;
+}
+
+/**
+ * The level each frequency falls to again and again, and its power in all of the
+ * recording. Null when there is nothing in the recording at all.
+ */
+function* firstGuess(looks: Looks): Steps<{ first: Float64Array; all: Float64Array } | null> {
   const { bins, count } = looks;
   const heights = new Uint32Array(bins * LEVELS);
   // Evened out over a few looks: a single one of plain noise can be anything.
   const span = 4;
   const recent = Array.from({ length: span }, () => new Float64Array(bins));
   const sum = new Float64Array(bins);
+  const all = new Float64Array(bins);
   let held = 0;
   let seen = 0;
   for (let n = 0; n < count; n += 1) {
@@ -226,6 +250,7 @@ function* firstGuess(looks: Looks): Steps<Float64Array | null> {
       held = 0;
     } else {
       held += 1;
+      for (let k = 0; k < bins; k += 1) all[k] = all[k]! + row[k]!;
       if (held >= span) {
         sum.fill(0);
         for (const each of recent) for (let k = 0; k < bins; k += 1) sum[k] = sum[k]! + each[k]!;
@@ -240,7 +265,7 @@ function* firstGuess(looks: Looks): Steps<Float64Array | null> {
     if (n % AT_ONCE === AT_ONCE - 1) yield;
   }
   if (seen === 0) return null;
-  return Float64Array.from({ length: bins }, (_, k) => {
+  const first = Float64Array.from({ length: bins }, (_, k) => {
     let level = 0;
     let below = 0;
     for (; level < LEVELS - 1; level += 1) {
@@ -249,6 +274,7 @@ function* firstGuess(looks: Looks): Steps<Float64Array | null> {
     }
     return 10 ** ((level + 0.5 + LOWEST_DB) / 10);
   });
+  return { first, all };
 }
 
 function lowestAround(values: Float64Array, reach: number): Float64Array {

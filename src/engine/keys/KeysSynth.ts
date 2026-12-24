@@ -137,6 +137,7 @@ export class KeysSynth implements KeysControl {
       pedalHeld: false,
       gate,
       level: 1,
+      riseSec: 0,
       sources,
       nodes,
     };

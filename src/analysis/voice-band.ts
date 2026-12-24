@@ -21,14 +21,23 @@ export interface VoiceBand {
  * rate. Nothing moves in time. A sample that is not a number counts as silence.
  */
 export function toVoiceBand(recording: Float32Array, sampleRate: number): VoiceBand {
-  return finish(voiceBandSteps(recording, sampleRate));
+  return finish(voiceBandSteps([recording], sampleRate));
 }
 
-export function* voiceBandSteps(recording: Float32Array, sampleRate: number): Steps<VoiceBand> {
+/** Of two channels it is the voice in the middle: half of each. */
+export function* voiceBandSteps(
+  channels: readonly Float32Array[],
+  sampleRate: number,
+): Steps<VoiceBand> {
   const step = Math.max(1, Math.round(sampleRate / LISTENING_RATE));
-  const samples = new Float32Array(Math.ceil(recording.length / step));
+  const length = channels[0]?.length ?? 0;
+  const samples = new Float32Array(Math.ceil(length / step));
   if (step === 1) {
-    for (let n = 0; n < samples.length; n += 1) samples[n] = recording[n]! || 0;
+    for (let from = 0; from < samples.length; from += AT_ONCE) {
+      const to = Math.min(samples.length, from + AT_ONCE);
+      const recording = mixOf(channels, from, to);
+      for (let n = from; n < to; n += 1) samples[n] = recording[n - from]! || 0;
+    }
     return { samples, sampleRate, step };
   }
 
@@ -44,14 +53,25 @@ export function* voiceBandSteps(recording: Float32Array, sampleRate: number): St
   for (let i = 0; i <= reach; i += 1) filter[i] = filter[i]! / sum;
 
   for (let from = 0; from < samples.length; from += AT_ONCE) {
-    thinOut(recording, samples, step, filter, from, Math.min(samples.length, from + AT_ONCE));
+    const to = Math.min(samples.length, from + AT_ONCE);
+    const start = Math.max(0, from * step - reach);
+    const recording = mixOf(channels, start, Math.min(length, to * step + reach));
+    thinOut(recording, start, samples, step, filter, from, to);
     yield;
   }
   return { samples, sampleRate: sampleRate / step, step };
 }
 
+/** What is heard of both channels together from one sample to another. Of one channel, that part of it. */
+export function mixOf(channels: readonly Float32Array[], from: number, to: number): Float32Array {
+  const [left, right] = channels.map((channel) => channel.subarray(from, to));
+  return left && right ? left.map((x, i) => (x + right[i]!) / 2) : (left ?? new Float32Array(0));
+}
+
+/** `recording` is the part of it that is needed, from sample `start` on. */
 function thinOut(
   recording: Float32Array,
+  start: number,
   samples: Float32Array,
   step: number,
   filter: Float64Array,
@@ -61,7 +81,7 @@ function thinOut(
   const reach = filter.length - 1;
   const last = recording.length - 1;
   for (let n = from; n < to; n += 1) {
-    const centre = n * step;
+    const centre = n * step - start;
     let y = filter[0]! * (recording[centre]! || 0);
     const inside = centre >= reach && centre + reach <= last;
     for (let i = 1; i <= reach; i += 1) {
@@ -81,7 +101,12 @@ export function keepLowVoice(samples: Float32Array, sampleRate: number): Float32
   return finish(lowVoiceSteps(samples, sampleRate));
 }
 
-export function* lowVoiceSteps(samples: Float32Array, sampleRate: number): Steps<Float32Array> {
+/** `into` may be the samples themselves, when they are not needed any more. */
+export function* lowVoiceSteps(
+  samples: Float32Array,
+  sampleRate: number,
+  into: Float32Array = new Float32Array(samples.length),
+): Steps<Float32Array> {
   // Second-order high-pass (Butterworth).
   const w = Math.tan((Math.PI * 60) / sampleRate);
   const norm = 1 / (1 + Math.SQRT2 * w + w * w);
@@ -101,38 +126,31 @@ export function* lowVoiceSteps(samples: Float32Array, sampleRate: number): Steps
     sum += i === 0 ? 1 : 2 * bell[i]!;
   }
 
-  const high = new Float32Array(samples.length + 2 * reach);
-  for (let i = 0; i < samples.length; i += 1) {
-    const x = samples[i]!;
-    const y = norm * (x - 2 * x1 + x2) - a1 * y1 - a2 * y2;
-    x2 = x1;
-    x1 = x;
-    y2 = y1;
-    y1 = y;
-    high[i + reach] = y;
-  }
-  yield;
-  const out = new Float32Array(samples.length);
-  for (let from = 0; from < out.length; from += 4 * AT_ONCE) {
-    soften(high, out, bell, sum, from, Math.min(out.length, from + 4 * AT_ONCE));
+  // The average looks a little ahead, so it is always `reach` samples behind the high-pass.
+  const high = new Float32Array(4 * AT_ONCE + 2 * reach);
+  for (let from = 0; from < samples.length + reach; from += 4 * AT_ONCE) {
+    high.copyWithin(0, 4 * AT_ONCE);
+    for (let i = 0; i < 4 * AT_ONCE; i += 1) {
+      if (from + i >= samples.length) {
+        high[2 * reach + i] = 0;
+        continue;
+      }
+      const x = samples[from + i]!;
+      const y = norm * (x - 2 * x1 + x2) - a1 * y1 - a2 * y2;
+      x2 = x1;
+      x1 = x;
+      y2 = y1;
+      y1 = y;
+      high[2 * reach + i] = y;
+    }
+    const to = Math.min(samples.length, from + 4 * AT_ONCE - reach);
+    for (let n = Math.max(0, from - reach); n < to; n += 1) {
+      const centre = n - from + 2 * reach;
+      let y = high[centre]!;
+      for (let k = 1; k <= reach; k += 1) y += bell[k]! * (high[centre - k]! + high[centre + k]!);
+      into[n] = y / sum;
+    }
     yield;
   }
-  return out;
-}
-
-function soften(
-  high: Float32Array,
-  out: Float32Array,
-  bell: Float64Array,
-  sum: number,
-  from: number,
-  to: number,
-): void {
-  const reach = bell.length - 1;
-  for (let i = from; i < to; i += 1) {
-    const centre = i + reach;
-    let y = high[centre]!;
-    for (let k = 1; k <= reach; k += 1) y += bell[k]! * (high[centre - k]! + high[centre + k]!);
-    out[i] = y / sum;
-  }
+  return into;
 }

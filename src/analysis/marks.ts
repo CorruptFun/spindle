@@ -62,11 +62,12 @@ function* walk(
   shortestReach: number,
 ): Steps<Walk> {
   const found: Walk = { at: [], alike: [] };
+  const room = { around: new Float64Array(0), weight: new Float64Array(0) };
   let mark = start;
   while (direction * (limit - mark) > 0) {
     const guess = periodAt(mark);
     const period = periodAt(mark + (direction * guess) / 2);
-    const step = nextPeriod(voice, Math.round(mark), direction, period, shortestReach);
+    const step = nextPeriod(voice, Math.round(mark), direction, period, shortestReach, room);
     mark += direction * step.length;
     if (mark < 0 || mark > voice.length - 1) break;
     found.at.push(mark);
@@ -83,6 +84,8 @@ function nextPeriod(
   direction: 1 | -1,
   period: number,
   shortestReach: number,
+  /** Used again for every period: there are thousands of them. */
+  room: { around: Float64Array; weight: Float64Array },
 ): { length: number; alike: number } {
   const reach = Math.round(Math.max(period, shortestReach));
   const least = Math.max(2, Math.floor(period * (1 - SEARCH)) - 1);
@@ -90,8 +93,11 @@ function nextPeriod(
   const score = new Float64Array(most - least + 1);
 
   // The sound here, weighted once; the sound there is compared with it as it is.
-  const around = new Float64Array(2 * reach + 1);
-  const weight = new Float64Array(2 * reach + 1);
+  if (room.around.length <= 2 * reach) {
+    room.around = new Float64Array(4 * reach + 1);
+    room.weight = new Float64Array(4 * reach + 1);
+  }
+  const { around, weight } = room;
   let own = 1e-12;
   for (let i = 0; i <= 2 * reach; i += 1) {
     const x = voice[here - reach + i] ?? 0;

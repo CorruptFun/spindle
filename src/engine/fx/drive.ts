@@ -26,6 +26,10 @@ const LEAN_AT = LEAN / Math.sqrt(1 + LEAN * LEAN);
 const LEAN_SLOPE = (1 + LEAN * LEAN) ** -1.5;
 /** Bending makes loud sound softer. It is measured over about this long and given back. */
 const LOUDNESS_SEC = 0.1;
+/** What is much softer than what was measured counts at once, or a room would be lifted after every phrase. */
+const RECENT_SEC = 0.012;
+/** How many times as strong as the sound of just now the measured one may be. Twice is what any note does. */
+const MOST_OLD = 4;
 /** The measured levels are never taken as less than this (squared, -80 dB): silence has no loudness. */
 const QUIET = 1e-8;
 const NOTHING = 1e-20;
@@ -75,6 +79,7 @@ export interface DriveState {
   /** How much of the difference is left after one step, for the knob and for the measured levels. */
   readonly settle: number;
   readonly forget: number;
+  readonly fall: number;
   readonly leak: number;
   /** The filter that keeps the highs out of it. */
   readonly b: number;
@@ -83,6 +88,8 @@ export interface DriveState {
   /** The level that goes into the bend and the one that comes out, squared, of both sides together. */
   before: number;
   after: number;
+  /** The strongest step of just now, squared like them. */
+  recent: number;
   /** At the end of the last step: how far the sound is turned up into the bend, and up again after it. */
   into: number;
   gain: number;
@@ -99,12 +106,14 @@ export function createDriveState(sampleRate: number, amount: number): DriveState
     added: 0,
     settle: Math.exp(-STEP / (SETTLE_SEC * sampleRate)),
     forget: Math.exp(-STEP / (LOUDNESS_SEC * sampleRate)),
+    fall: Math.exp(-STEP / (RECENT_SEC * sampleRate)),
     leak: 1 - Math.exp((-2 * Math.PI * DC_HZ) / sampleRate),
     b: w * w * norm,
     a1: 2 * (w * w - 1) * norm,
     a2: (1 - Math.SQRT2 * w + w * w) * norm,
     before: 0,
     after: 0,
+    recent: 0,
     into: 1,
     gain: 1,
     left: new Float64Array(MEMORY),
@@ -126,6 +135,7 @@ export function setDrive(state: DriveState, amount: number): void {
   state.gain = 1;
   state.before = 0;
   state.after = 0;
+  state.recent = 0;
   state.left.fill(0);
   state.right.fill(0);
 }
@@ -159,13 +169,29 @@ export function driveBlock(
     state.gain = Math.sqrt((state.before + QUIET) / (state.after + QUIET));
     state.before *= state.forget;
     state.after *= state.forget;
+    const old = state.before;
     driveSide(state, state.left, inLeft, outLeft, at, end, added, into, gain);
     driveSide(state, state.right, inRight, outRight, at, end, added, into, gain);
+    letGoOfLoud(state, state.before - old);
   }
   tidy(state.left);
   tidy(state.right);
   if (state.before < NOTHING) state.before = 0;
   if (state.after < NOTHING) state.after = 0;
+  if (state.recent < NOTHING) state.recent = 0;
+}
+
+/**
+ * After a loud sound the measured levels take a while to come down, and until
+ * then something soft would be made up for as if it were loud. Both are let go
+ * of alike, so that what is made up for does not jump.
+ */
+function letGoOfLoud(state: DriveState, step: number): void {
+  state.recent = Math.max(step, state.recent * state.fall);
+  const most = (MOST_OLD * state.recent) / (1 - state.forget);
+  if (state.before <= most) return;
+  state.after *= most / state.before;
+  state.before = most;
 }
 
 function driveSide(

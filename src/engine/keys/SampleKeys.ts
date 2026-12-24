@@ -59,10 +59,11 @@ export class SampleKeys implements KeysControl<SampleVoice | null> {
     source.playbackRate.value = rate;
     const level = clamp(velocity, 0, 1) ** TOUCH;
     const gate = context.createGain();
-    if (loop || into > 0) {
+    const riseSec = loop || into > 0 ? JOIN_SEC : 0;
+    if (riseSec > 0) {
       gate.gain.value = 0;
       gate.gain.setValueAtTime(0, start);
-      gate.gain.linearRampToValueAtTime(level, start + JOIN_SEC);
+      gate.gain.linearRampToValueAtTime(level, start + riseSec);
     } else {
       gate.gain.value = level;
     }
@@ -79,6 +80,7 @@ export class SampleKeys implements KeysControl<SampleVoice | null> {
       pedalHeld: false,
       gate,
       level,
+      riseSec,
       sources: [source],
       nodes: [source, gate],
     };

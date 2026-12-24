@@ -1,5 +1,5 @@
 import { finish, type Steps } from './steps';
-import { lowVoiceSteps, voiceBandSteps } from './voice-band';
+import { lowVoiceSteps, mixOf, voiceBandSteps } from './voice-band';
 
 export interface PitchTrack {
   /** Frame `n` tells of the moment `n * hopSec`, and a little to each side of it. */
@@ -48,26 +48,51 @@ export function detectPitch(samples: Float32Array, sampleRate: number): PitchTra
 }
 
 export function* pitchSteps(samples: Float32Array, sampleRate: number): Steps<PitchTrack> {
-  const band = yield* voiceBandSteps(samples, sampleRate);
+  return yield* followPitch(yield* hearVoice([samples], sampleRate));
+}
+
+/** All of a recording that it takes to find its pitch: a third of it, so the recording can go. */
+export interface HeardVoice {
+  readonly voice: Float32Array;
+  readonly sampleRate: number;
+  /** Samples of `voice` from one frame to the next. */
+  readonly hop: number;
+  readonly level: Float32Array;
+}
+
+export function* hearVoice(
+  channels: readonly Float32Array[],
+  sampleRate: number,
+): Steps<HeardVoice> {
+  const band = yield* voiceBandSteps(channels, sampleRate);
   const hop = Math.max(1, Math.round(band.sampleRate * HOP_SEC));
   const frames = Math.ceil(band.samples.length / hop);
-  const hopSec = hop / band.sampleRate;
-  const level = measureLevel(samples, hop * band.step, frames);
-  if (frames === 0) return { hopSec, hz: new Float32Array(0), level };
+  const level = measureLevel(channels, hop * band.step, frames);
+  const voice = yield* lowVoiceSteps(band.samples, band.sampleRate, band.samples);
+  return { voice, sampleRate: band.sampleRate, hop, level };
+}
 
-  const voice = yield* lowVoiceSteps(band.samples, band.sampleRate);
-  const gate = findGate(measureLevel(voice, hop, frames));
-  const guesses = yield* listen(voice, band.sampleRate, hop, frames);
-  return { hopSec, hz: yield* settle(guesses, gate, band.sampleRate, frames), level };
+export function* followPitch({ voice, sampleRate, hop, level }: HeardVoice): Steps<PitchTrack> {
+  const hopSec = hop / sampleRate;
+  const frames = level.length;
+  if (frames === 0) return { hopSec, hz: new Float32Array(0), level };
+  const gate = findGate(measureLevel([voice], hop, frames));
+  const guesses = yield* listen(voice, sampleRate, hop, frames);
+  return { hopSec, hz: yield* settle(guesses, gate, sampleRate, frames), level };
 }
 
 /** RMS around each frame, two hops to each side. */
-function measureLevel(samples: Float32Array, hop: number, frames: number): Float32Array {
+function measureLevel(
+  channels: readonly Float32Array[],
+  hop: number,
+  frames: number,
+): Float32Array {
   const energy = new Float64Array(frames);
+  const length = channels[0]?.length ?? 0;
   for (let f = 0; f < frames; f += 1) {
-    const end = Math.min(samples.length, (f + 1) * hop);
+    const samples = mixOf(channels, f * hop, Math.min(length, (f + 1) * hop));
     let sum = 0;
-    for (let i = f * hop; i < end; i += 1) {
+    for (let i = 0; i < samples.length; i += 1) {
       const x = samples[i]! || 0;
       sum += x * x;
     }
@@ -78,7 +103,7 @@ function measureLevel(samples: Float32Array, hop: number, frames: number): Float
     let sum = 0;
     for (let b = Math.max(0, f - 2); b < Math.min(frames, f + 2); b += 1) sum += energy[b]!;
     const from = Math.max(0, (f - 2) * hop);
-    const to = Math.min(samples.length, (f + 2) * hop);
+    const to = Math.min(length, (f + 2) * hop);
     level[f] = Math.sqrt(sum / Math.max(1, to - from));
   }
   return level;
