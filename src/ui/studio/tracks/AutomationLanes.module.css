@@ -1,0 +1,172 @@
+/*
+ * The lines drawn over the clips, one lane above another. The clips below have
+ * stepped back (see ClipView), and the line has a dark edge of its own, so it
+ * stands out from whatever lies under it.
+ */
+.lanes {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  pointer-events: none;
+}
+
+.lane {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+
+/* The track in hand, which is the one that is cleared. */
+.lane[data-selected='true'] {
+  background: var(--vinyl-sheen);
+}
+
+/* The empty part of a lane: anywhere on it makes a point. */
+.face {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: crosshair;
+  pointer-events: auto;
+}
+
+.lanes[data-still='true'] .face,
+.lanes[data-still='true'] .point::before {
+  cursor: default;
+}
+
+.face:focus-visible {
+  outline-offset: -3px;
+}
+
+.drawing {
+  position: absolute;
+  top: 0;
+  height: 100%;
+}
+
+.drawing path {
+  fill: none;
+}
+
+/* The height that changes nothing. */
+.middle {
+  stroke: var(--ink-faint);
+  stroke-width: 1;
+}
+
+.casing {
+  stroke: var(--chassis);
+  stroke-width: 6;
+  stroke-linejoin: round;
+}
+
+.line {
+  stroke: var(--track);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+
+/* Nothing is drawn yet: this is where the line would lie. */
+.rest {
+  stroke: var(--track);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  opacity: 0.7;
+}
+
+/* A full touch target with a small dot in the middle of it. */
+.point {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: var(--touch-min);
+  height: var(--touch-min);
+  margin: calc(var(--touch-min) / -2) 0 0 calc(var(--touch-min) / -2);
+  pointer-events: auto;
+  cursor: crosshair;
+  /* Room for its value beside it. */
+  scroll-margin-right: var(--space-7);
+}
+
+.point[data-chosen='true'] {
+  z-index: 1;
+  /* A finger on the chosen point moves it; on any other it scrolls the timeline until it rests. */
+  touch-action: none;
+}
+
+.point:focus-visible {
+  outline: none;
+}
+
+.point::before {
+  content: '';
+  box-sizing: border-box;
+  width: calc(var(--space-3) + 2px);
+  height: calc(var(--space-3) + 2px);
+  border: 2px solid var(--chassis);
+  border-radius: 50%;
+  background: var(--track);
+  cursor: grab;
+}
+
+.point[data-chosen='true']::before {
+  width: calc(var(--space-4) + 2px);
+  height: calc(var(--space-4) + 2px);
+  border: 3px solid var(--track);
+  background: var(--ink);
+  outline: 2px solid var(--chassis);
+}
+
+.point:focus-visible::before {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* What it is worth: beside a point that is moved with the keyboard, and over one that is held. */
+.tag,
+.bubble {
+  border-radius: var(--radius-cap);
+  background: var(--ink);
+  color: var(--chassis);
+  font-weight: 650;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* At its side, where the playhead does not run through it. */
+.tag {
+  position: absolute;
+  left: calc(50% + var(--space-4));
+  display: none;
+  padding: 0 var(--space-2);
+  font-size: var(--text-s);
+}
+
+.point:focus-visible .tag {
+  display: block;
+}
+
+.bubble {
+  position: fixed;
+  z-index: 4;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-m);
+  transform: translate(-50%, calc(-100% - var(--space-4)));
+}
+
+/* Clear of the finger. */
+.bubble[data-finger='true'] {
+  transform: translate(-50%, calc(-100% - var(--space-7)));
+}
+
+.hint {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

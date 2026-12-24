@@ -1,0 +1,300 @@
+/*
+ * A clip: a slab in its track's colour, with its name along the top edge and
+ * the picture of what it plays underneath. The one that is chosen is ringed in
+ * ink and shows its handles.
+ */
+.clip {
+  position: absolute;
+  z-index: 0;
+}
+
+/* It cannot be heard, so it gives up its colour. */
+.clip[data-audible='false'] .face {
+  --track: var(--ink-dim);
+}
+
+.clip[data-selected='true'] {
+  z-index: 1;
+  /* A finger on the chosen clip moves it; on any other it scrolls the timeline. */
+  touch-action: none;
+}
+
+.clip[data-dragging='true'] {
+  z-index: 2;
+}
+
+.face {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  /* `clip` rather than `hidden` keeps the name able to stick to the scrolling timeline. */
+  overflow: clip;
+  border: 1px solid var(--track);
+  border-radius: var(--radius-cap);
+  background: var(--panel-raised);
+  color: var(--track);
+  text-align: left;
+  cursor: grab;
+}
+
+.clip[data-dragging='true'] .face {
+  cursor: grabbing;
+}
+
+/* A little of the track's colour in the slab itself. */
+.face::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--track);
+  opacity: 0.14;
+}
+
+.clip[data-selected='true'] .face {
+  outline: 2px solid var(--ink);
+  outline-offset: 0;
+}
+
+.face:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.title {
+  position: relative;
+  display: flex;
+  flex: none;
+  background: var(--track);
+  color: var(--chassis);
+}
+
+.name {
+  position: sticky;
+  left: var(--head-width);
+  min-width: 0;
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  font-size: var(--text-xs);
+  font-weight: 650;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picture {
+  position: absolute;
+  color: var(--track);
+}
+
+.state {
+  position: sticky;
+  left: var(--head-width);
+  align-self: flex-start;
+  padding: var(--space-3) var(--space-2);
+  color: var(--ink);
+  font-size: var(--text-s);
+  white-space: nowrap;
+}
+
+.fade {
+  position: absolute;
+}
+
+.fade[data-side='in'] {
+  left: 0;
+}
+
+.fade[data-side='out'] {
+  right: 0;
+}
+
+.shade {
+  fill: var(--chassis);
+  opacity: 0.45;
+}
+
+.slope {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+/* The mark stays in sight like the name does. */
+.takesPlace {
+  position: absolute;
+  bottom: 0;
+  display: flex;
+  pointer-events: none;
+}
+
+.takes {
+  position: sticky;
+  left: calc(var(--head-width) + var(--space-1));
+  display: flex;
+  align-items: flex-end;
+  min-width: var(--touch-min);
+  height: var(--touch-min);
+  padding: 0 0 var(--space-1);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.takesMark {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--ink-faint);
+  border-radius: var(--radius-cap);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: var(--text-xs);
+  font-weight: 650;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .takes:hover .takesMark {
+    border-color: var(--ink);
+  }
+}
+
+.takes:focus-visible {
+  outline: none;
+}
+
+.takes:focus-visible .takesMark {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+[data-quiet='true'] .takesPlace {
+  display: none;
+}
+
+.handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: block;
+  cursor: ew-resize;
+}
+
+/* A recording has two things to take at each end: the corner fades, the edge below it trims. */
+.handle[data-split='true'][data-part='start'],
+.handle[data-split='true'][data-part='end'] {
+  top: 50%;
+}
+
+.handle[data-part='fade-in'],
+.handle[data-part='fade-out'] {
+  bottom: 50%;
+}
+
+/* The part of a handle that is seen: a bar on the edge, a round grip on the fade's corner. */
+.grip {
+  position: absolute;
+  background: var(--ink);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.clip[data-selected='true'] .grip {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .handle:hover .grip {
+    opacity: 1;
+  }
+}
+
+.handle[data-part='start'] .grip,
+.handle[data-part='end'] .grip {
+  top: 50%;
+  width: var(--space-1);
+  height: var(--space-5);
+  margin-top: calc(var(--space-5) / -2);
+  border-radius: 2px;
+}
+
+.clip[data-selected='true'] .handle[data-part='start'] .grip {
+  left: calc(var(--space-5) - 1px);
+}
+
+.clip[data-selected='true'] .handle[data-part='end'] .grip {
+  right: calc(var(--space-5) - 1px);
+}
+
+.handle[data-part='start'] .grip {
+  left: 0;
+}
+
+.handle[data-part='end'] .grip {
+  right: 0;
+}
+
+.handle[data-part='fade-in'] .grip,
+.handle[data-part='fade-out'] .grip {
+  top: calc(var(--space-3) / -2);
+  width: var(--space-3);
+  height: var(--space-3);
+  border: 2px solid var(--chassis);
+  border-radius: 50%;
+}
+
+.clip[data-selected='true'] .handle[data-part='fade-in'] .grip {
+  left: calc(var(--space-5) - var(--space-3) / 2);
+}
+
+.clip[data-selected='true'] .handle[data-part='fade-out'] .grip {
+  right: calc(var(--space-5) - var(--space-3) / 2);
+}
+
+.handle[data-part='fade-in'] .grip {
+  left: 0;
+}
+
+.handle[data-part='fade-out'] .grip {
+  right: 0;
+}
+
+.handle:focus-visible {
+  outline: none;
+}
+
+.handle:focus-visible .grip {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+/*
+ * While a line is drawn over the clips they step back: a name and a faint
+ * picture to find the way by, and nothing to take hold of.
+ */
+[data-quiet='true'] .face {
+  border-color: var(--hairline);
+  cursor: default;
+  pointer-events: none;
+}
+
+[data-quiet='true'] .title {
+  background: transparent;
+  color: var(--ink-dim);
+}
+
+[data-quiet='true'] .picture,
+[data-quiet='true'] .fade {
+  opacity: 0.35;
+}
+
+[data-quiet='true'] .handle {
+  display: none;
+}

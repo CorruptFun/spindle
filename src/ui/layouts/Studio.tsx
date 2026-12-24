@@ -4,6 +4,7 @@ import { STUDIO_MODES } from '@/config/studio';
 import { STEPS_PER_BAR } from '@/engine/sequencer/types';
 import { useBooth } from '@/state/booth';
 import { canUndoLoop, isLoopEdited, useStudio } from '@/state/studio';
+import { useTracks } from '@/state/tracks';
 import {
   FACTORY_LOOPS,
   isLayerEmpty,
@@ -22,10 +23,12 @@ import { KitPicker } from '@/ui/studio/KitPicker';
 import { LayerStrip } from '@/ui/studio/LayerStrip';
 import { LoopSlots } from '@/ui/studio/LoopSlots';
 import { PadGrid, type PadGridHandle } from '@/ui/studio/PadGrid';
-import { SongSheet } from '@/ui/studio/SongSheet';
-import { SongStrip } from '@/ui/studio/SongStrip';
+import { PadSoundSheet } from '@/ui/studio/PadSoundSheet';
 import { StepRow } from '@/ui/studio/StepRow';
 import { TransportBar } from '@/ui/studio/TransportBar';
+import { TracksView } from '@/ui/studio/tracks/TracksView';
+import { ViewSwitch } from '@/ui/studio/tracks/ViewSwitch';
+import { useNamedPads } from '@/ui/studio/use-named-pads';
 import { useStudioKeys } from '@/ui/studio/use-studio-keys';
 import { Workstation } from '@/ui/studio/Workstation';
 import styles from './Studio.module.css';
@@ -46,12 +49,58 @@ function mixOf(loop: StudioLoop): DrumPattern {
   return mix;
 }
 
+/** How long "Added" stands on the button before it is ready for another. */
+const ADDED_MS = 1200;
+
+/** Puts the loop on screen at the end of the song's drum track, without leaving the drum machine. */
+function AddToSong({ slot, name }: { slot: number; name: string }) {
+  const ready = useTracks((state) => state.ready);
+  const addLoop = useTracks((state) => state.addLoop);
+  const [added, setAdded] = useState(false);
+  useEffect(() => {
+    if (!added) return;
+    const timer = window.setTimeout(() => setAdded(false), ADDED_MS);
+    return () => window.clearTimeout(timer);
+  }, [added]);
+  return (
+    <button
+      type="button"
+      className={styles.addToSong}
+      disabled={!ready}
+      aria-label={`Add ${name} to the song`}
+      onClick={() => {
+        if (addLoop(slot)) setAdded(true);
+      }}
+    >
+      <span aria-live="polite">{added ? 'Added' : 'Add to song'}</span>
+    </button>
+  );
+}
+
+/** The room for making music: the drum machine, and in Mix and Pro the song on its timeline. */
+export function Studio({ mode }: { mode: ModeDefinition }) {
+  const view = useTracks((state) => state.view);
+  const leave = useTracks((state) => state.leave);
+  const engineFailed = useBooth((state) => state.engineFailed);
+  const onTimeline = STUDIO_MODES[mode.id].song && view === 'tracks' && !engineFailed;
+
+  // Switching to a mode without the timeline, or to another room, ends what was going on in it.
+  // Coming to the timeline ends the loop of the drum machine, which has no button here.
+  useEffect(() => {
+    if (!onTimeline) return;
+    useStudio.getState().stop();
+    return leave;
+  }, [onTimeline, leave]);
+
+  return onTimeline ? <TracksView mode={mode} /> : <DrumMachine mode={mode} />;
+}
+
 /**
  * The drum machine: a kit, eight loops, eight pads, four layers, and the
  * transport. On a desk-sized screen Mix and Pro lay the same parts out as a
- * small workstation, with the whole beat as a grid and the song on screen.
+ * small workstation, with the whole beat as a grid.
  */
-export function Studio({ mode }: { mode: ModeDefinition }) {
+function DrumMachine({ mode }: { mode: ModeDefinition }) {
   const features = STUDIO_MODES[mode.id];
   const desktop = useIsDesktop();
   // The workstation is for the modes that edit steps. Play stays the instrument it is.
@@ -68,9 +117,6 @@ export function Studio({ mode }: { mode: ModeDefinition }) {
   const selectedLayer = useStudio((state) => state.selectedLayer);
   const bar = useStudio((state) => state.bar);
   const undo = useStudio((state) => state.undo);
-  const songPlaying = useStudio((state) => state.songPlaying);
-  const songPosition = useStudio((state) => state.songPosition);
-
   const hitPad = useStudio((state) => state.hitPad);
   const togglePlay = useStudio((state) => state.togglePlay);
   const toggleRecord = useStudio((state) => state.toggleRecord);
@@ -87,27 +133,15 @@ export function Studio({ mode }: { mode: ModeDefinition }) {
   const clearLoop = useStudio((state) => state.clearLoop);
   const undoLoop = useStudio((state) => state.undoLoop);
   const stopRecording = useStudio((state) => state.stopRecording);
-  const addToSong = useStudio((state) => state.addToSong);
-  const removeFromSong = useStudio((state) => state.removeFromSong);
-  const clearSong = useStudio((state) => state.clearSong);
-  const toggleSong = useStudio((state) => state.toggleSong);
-
-  const [songOpen, setSongOpen] = useState(false);
-  const openSong = useCallback(() => setSongOpen(true), []);
-  const closeSong = useCallback(() => setSongOpen(false), []);
-
   // Recording must never stay on in a mode that shows no record button.
   useEffect(() => {
     if (!features.record) stopRecording();
   }, [features.record, stopRecording]);
 
-  // At the desk the song is on screen. A sheet left open must not come back when the window shrinks.
-  useEffect(() => {
-    if (desk) setSongOpen(false);
-  }, [desk]);
-
   const kit = KITS.find((known) => known.id === project.kitId) ?? KITS[0];
   const loop = project.slots[project.activeSlot];
+  const namedPads = useNamedPads();
+  const [soundsOpen, setSoundsOpen] = useState(false);
 
   // Each tile pictures what its loop plays: the mix of its layers that are on.
   const slots = useMemo(
@@ -192,6 +226,7 @@ export function Studio({ mode }: { mode: ModeDefinition }) {
         busy={!kitReady}
         showNames={features.names}
         onPick={pickKit}
+        onSounds={features.stepEditor ? () => setSoundsOpen(true) : undefined}
       />
       <LoopSlots
         slots={slots}
@@ -202,6 +237,10 @@ export function Studio({ mode }: { mode: ModeDefinition }) {
         onSelect={selectSlot}
       />
     </div>
+  );
+
+  const sounds = features.stepEditor && (
+    <PadSoundSheet open={soundsOpen} onClose={() => setSoundsOpen(false)} />
   );
 
   const layerKeys = features.layers ? (
@@ -215,8 +254,7 @@ export function Studio({ mode }: { mode: ModeDefinition }) {
     />
   ) : undefined;
 
-  /** The transport, with or without the cap that opens the song sheet. */
-  const transport = (showSong: boolean) => (
+  const transport = (
     <TransportBar
       playing={playing}
       recording={recording}
@@ -226,8 +264,6 @@ export function Studio({ mode }: { mode: ModeDefinition }) {
       showTempo={features.tempo}
       showSwing={features.swing}
       showLoopTools={features.stepEditor}
-      showSong={showSong}
-      songPlaying={songPlaying}
       canUndo={canUndoLoop(undo, project)}
       canClear={!isLoopEmpty(loop)}
       canReset={isLoopEdited(project, project.activeSlot)}
@@ -238,34 +274,25 @@ export function Studio({ mode }: { mode: ModeDefinition }) {
       onUndo={undoLoop}
       onClear={clearLoop}
       onReset={resetLoop}
-      onSong={openSong}
     />
   );
+
+  const songRow = features.song ? (
+    <div className={styles.songRow}>
+      <ViewSwitch />
+      <AddToSong slot={project.activeSlot} name={slots[project.activeSlot]?.name ?? 'Loop'} />
+    </div>
+  ) : undefined;
 
   if (desk) {
     return (
       <section className={styles.studio} data-mode={mode.id} data-desk="true" aria-label="Studio">
         <Workstation
           shelf={shelf}
-          song={
-            features.song ? (
-              // The song's tiles share the loop tiles' cached mixes.
-              <SongStrip
-                loops={slots}
-                song={project.song}
-                position={songPosition}
-                playing={songPlaying}
-                current={project.activeSlot}
-                onAdd={addToSong}
-                onRemove={removeFromSong}
-                onClear={clearSong}
-                onTogglePlay={toggleSong}
-              />
-            ) : undefined
-          }
+          song={songRow}
           beat={
             <BeatGrid
-              pads={kit.pads}
+              pads={namedPads}
               lanes={loop.layers[selectedLayer]?.pattern.lanes ?? []}
               otherLanes={otherLanes}
               bars={loop.bars}
@@ -282,7 +309,7 @@ export function Studio({ mode }: { mode: ModeDefinition }) {
           pads={
             <PadGrid
               ref={pads}
-              pads={kit.pads}
+              pads={namedPads}
               readGlow={readGlow}
               onHit={hitPad}
               running={playing}
@@ -292,17 +319,17 @@ export function Studio({ mode }: { mode: ModeDefinition }) {
               keyCaps={PAD_KEYS}
             />
           }
-          // The song is on screen here, so the transport needs no way to it.
-          transport={transport(false)}
+          transport={transport}
           meter={<LevelMeter read={readLevel} label="Drums level" />}
         />
+        {sounds}
       </section>
     );
   }
 
   // A one-bar loop has no second bar to show.
   const shownBar = Math.min(bar, loop.bars - 1);
-  const editedPad = kit.pads[selectedPad];
+  const editedPad = namedPads[selectedPad];
   const from = shownBar * STEPS_PER_BAR;
   // The keys show the chosen layer; what the other layers play on this pad is outlined.
   const steps = (loop.layers[selectedLayer]?.pattern.lanes[selectedPad] ?? []).slice(
@@ -316,12 +343,13 @@ export function Studio({ mode }: { mode: ModeDefinition }) {
 
   return (
     <section className={styles.studio} data-mode={mode.id} aria-label="Studio">
+      {songRow}
       {shelf}
 
       <div className={styles.pads}>
         <PadGrid
           ref={pads}
-          pads={kit.pads}
+          pads={namedPads}
           readGlow={readGlow}
           onHit={hitPad}
           running={playing}
@@ -350,27 +378,12 @@ export function Studio({ mode }: { mode: ModeDefinition }) {
       )}
 
       <div className={styles.transport}>
-        {transport(features.song)}
+        {transport}
         <div className={styles.meter}>
           <LevelMeter read={readLevel} label="Drums level" orientation="horizontal" />
         </div>
       </div>
-
-      {features.song && (
-        // The song's tiles share the loop tiles' cached mixes.
-        <SongSheet
-          open={songOpen}
-          onClose={closeSong}
-          loops={slots}
-          song={project.song}
-          position={songPosition}
-          playing={songPlaying}
-          onAdd={addToSong}
-          onRemove={removeFromSong}
-          onClear={clearSong}
-          onTogglePlay={toggleSong}
-        />
-      )}
+      {sounds}
     </section>
   );
 }

@@ -74,28 +74,38 @@ the same abilities are reachable at three skill levels. This is the checklist th
 
 ## Studio
 
-| Capability                                     | Play | Mix | Pro | Stage | Notes                                               |
-| ---------------------------------------------- | :--: | :-: | :-: | :---: | --------------------------------------------------- |
-| Eight drum pads                                |  ●   |  ●  |  ●  |  S1   | Several at once; colour marks the drum family       |
-| Four synthesised kits, one in 808 style        |  ●   |  ●  |  ●  |  S1   | Nothing downloaded or licensed                      |
-| Eight ready-made loops, swapped on the bar     |  ●   |  ●  |  ●  |  S1   |                                                     |
-| Record your hits into a loop                   |  –   |  ●  |  ●  |  S1   | Snapped to the nearest step; a click keeps the beat |
-| Four layers per loop, recorded one by one      |  –   |  ●  |  ●  |  S1   | Each can be switched off or emptied on its own      |
-| Clear a loop to build your own                 |  –   |  ●  |  ●  |  S1   | Reset brings the ready-made loop back               |
-| Undo a recording, clear or reset               |  –   |  ●  |  ●  |  S1   | A second Undo puts it back                          |
-| Step editor                                    |  –   |  ●  |  ●  |  S1   | One pad at a time, sixteen steps                    |
-| Tempo                                          |  –   |  ●  |  ●  |  S1   |                                                     |
-| Swing                                          |  –   |  –  |  ●  |  S1   |                                                     |
-| Beat kept on the device                        |  ●   |  ●  |  ●  |  S1   |                                                     |
-| Chain loops into a song                        |  –   |  ●  |  ●  |  S1   | Up to sixteen, each played through once, in time    |
-| The whole beat as a grid (desk-sized screens)  |  –   |  ●  |  ●  |  S1   | Eight rows of steps, both bars where they fit       |
-| Bass, keys and lead instruments                |  ◐   |  ●  |  ●  |  S2   | Play: a keyboard that cannot hit a wrong note       |
-| Note editor                                    |  –   |  ●  |  ●  |  S2   |                                                     |
-| Song timeline: sections of any length, repeats |  ◐   |  ●  |  ●  |  S3   | Builds on the chain of loops                        |
-| Mixer and effects per sound                    |  –   |  ◐  |  ●  |  S3   |                                                     |
-| Record voice or instrument                     |  –   |  ●  |  ●  |  S4   | Needs the microphone, asked for when used           |
-| Your own sounds on the pads                    |  –   |  ●  |  ●  |  S4   |                                                     |
-| Save as an audio file, save projects           |  ●   |  ●  |  ●  |  S5   |                                                     |
+| Capability                                    | Play | Mix | Pro | Stage  | Notes                                               |
+| --------------------------------------------- | :--: | :-: | :-: | :----: | --------------------------------------------------- |
+| Eight drum pads                               |  ●   |  ●  |  ●  |   S1   | Several at once; colour marks the drum family       |
+| Four synthesised kits, one in 808 style       |  ●   |  ●  |  ●  |   S1   | Nothing downloaded or licensed                      |
+| Eight ready-made loops, swapped on the bar    |  ●   |  ●  |  ●  |   S1   |                                                     |
+| Record your hits into a loop                  |  –   |  ●  |  ●  |   S1   | Snapped to the nearest step; a click keeps the beat |
+| Four layers per loop, recorded one by one     |  –   |  ●  |  ●  |   S1   | Each can be switched off or emptied on its own      |
+| Clear a loop to build your own                |  –   |  ●  |  ●  |   S1   | Reset brings the ready-made loop back               |
+| Undo a recording, clear or reset              |  –   |  ●  |  ●  |   S1   | A second Undo puts it back                          |
+| Step editor                                   |  –   |  ●  |  ●  |   S1   | One pad at a time, sixteen steps                    |
+| Tempo                                         |  –   |  ●  |  ●  |   S1   |                                                     |
+| Swing                                         |  –   |  –  |  ●  |   S1   |                                                     |
+| Beat kept on the device                       |  ●   |  ●  |  ●  |   S1   |                                                     |
+| The whole beat as a grid (desk-sized screens) |  –   |  ●  |  ●  |   S1   | Eight rows of steps, both bars where they fit       |
+| Bass, keys, lead and pad tracks               |  –   |  ●  |  ●  |   S2   | Eight sounds; played, recorded or written           |
+| A keyboard that cannot hit a wrong note       |  ●   |  –  |  –  | later  | Play mode, in the Studio                            |
+| Piano roll, with a scale to keep to           |  –   |  ●  |  ●  |   S2   | Fingers, mouse, letter keys or MIDI                 |
+| Song timeline: loops, recordings and files    |  –   |  ●  |  ●  | Tracks | One drum track, up to fifteen more                  |
+| Record from the microphone, with a count-in   |  –   |  ●  |  ●  | Tracks | Asked for when used; delay corrected                |
+| Move, trim, fade, split and duplicate clips   |  –   |  ●  |  ●  | Tracks | Fifty steps of undo                                 |
+| Volume, pan, mute, solo, meter per track      |  –   |  ●  |  ●  | Tracks |                                                     |
+| Choose the microphone                         |  –   |  –  |  ●  | Tracks | Where the browser lists several                     |
+| Songs kept on the device, WAV export          |  –   |  ●  |  ●  | Tracks |                                                     |
+| One-tap effects, EQ, compressor on each track |  –   |  ◐  |  ●  |   S3   | Mix has fewer controls                              |
+| Reverb and delay shared by the song           |  –   |  ●  |  ●  |   S3   | A send on every track                               |
+| Vocal tuning to the song's scale              |  –   |  ●  |  ●  |   S3   | From gentle to robotic; the recording is kept       |
+| Automation: volume, pan, reverb, delay        |  –   |  ●  |  ●  |   S3   | Drawn over the tracks                               |
+| Record round and round, join the best parts   |  –   |  ●  |  ●  |   S4   | Up to sixteen takes of one part                     |
+| Hum a tune, get its notes                     |  –   |  ●  |  ●  |   S4   |                                                     |
+| Your own sounds on the pads                   |  –   |  ●  |  ●  |   S4   | Recorded, from a file or from the song              |
+| Each track as a file, project files           |  –   |  ●  |  ●  |   S5   | For another program, or another device              |
+| Send a song to a deck                         |  –   |  ●  |  ●  |   S5   |                                                     |
 
 ## Piano
 

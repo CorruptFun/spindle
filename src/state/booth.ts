@@ -13,6 +13,7 @@ import {
   audioFilesFromDataTransfer,
   decodeAudioFile,
   describeAudioFile,
+  isAudioFile,
   MAX_TRACK_SECONDS,
   pickAudioFiles,
 } from '@/sources/local';
@@ -104,6 +105,8 @@ interface BoothState {
   pickTrack: (deck: DeckId, track: TrackMeta) => Promise<void>;
   /** Choose files from this device, add them to My music, and put the first on the deck. */
   addMusic: (deck: DeckId) => Promise<void>;
+  /** Put a track that is ready made on a deck, such as a song from the Studio. The deck stops. */
+  putOnDeck: (deck: DeckId, track: LoadedTrack) => Promise<void>;
   /** Files were dropped on a deck. */
   dropOnDeck: (deck: DeckId, data: DataTransfer) => Promise<void>;
 }
@@ -307,8 +310,23 @@ export const useBooth = create<BoothState>()((set, get) => {
     },
 
     async addMusic(deck) {
-      const [first] = addFiles(await pickAudioFiles());
+      const chosen = await pickAudioFiles();
+      const files = chosen.filter(isAudioFile);
+      if (files.length === 0 && chosen.length > 0) {
+        set({ notice: LOAD_PROBLEMS.unsupported, noticeDeck: deck });
+        return;
+      }
+      const [first] = addFiles(files);
       if (first) await get().pickTrack(deck, first);
+    },
+
+    async putOnDeck(deck, track) {
+      const { engine, playing } = get();
+      if (engine && playing[deck]) {
+        engine.deck(deck).setMotor(false);
+        setDeck('playing', deck, false);
+      }
+      await loadOnto(deck, track.meta.ref, async () => track);
     },
 
     async dropOnDeck(deck, data) {

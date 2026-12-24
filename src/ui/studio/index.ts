@@ -15,8 +15,6 @@ export * from './LayerStrip';
 export * from './LoopPicture';
 export * from './LoopSlots';
 export * from './PadGrid';
-export * from './SongSheet';
-export * from './SongStrip';
 export * from './StepRow';
 export * from './TransportBar';
 export * from './Workstation';

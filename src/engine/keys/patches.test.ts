@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { decayAt, KEYS_PATCHES, layerPeak, panOf, ringsOutAfter } from './patches';
-import { KEYS_VOICE_IDS } from './types';
+import { INSTRUMENT_IDS } from './types';
 
-const patches = KEYS_VOICE_IDS.map((id) => KEYS_PATCHES[id]);
+const patches = INSTRUMENT_IDS.map((id) => KEYS_PATCHES[id]);
 
 describe('the keyboard sounds', () => {
   it('has a patch for every voice, under its own name', () => {
-    for (const id of KEYS_VOICE_IDS) expect(KEYS_PATCHES[id].id).toBe(id);
+    for (const id of INSTRUMENT_IDS) expect(KEYS_PATCHES[id].id).toBe(id);
   });
 
   it('describes every layer with levels and times that can be played', () => {

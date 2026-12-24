@@ -177,6 +177,23 @@
   white-space: nowrap;
 }
 
+/* The person's own sound: the same dot as on a loop that was changed. A ring while the sound is not there. */
+.own {
+  position: absolute;
+  right: calc(var(--space-1) + 2px);
+  bottom: calc(var(--space-1) + 2px);
+  width: calc(var(--space-1) + 3px);
+  height: calc(var(--space-1) + 3px);
+  border: 1px solid var(--ink);
+  border-radius: 50%;
+  background: var(--ink);
+  pointer-events: none;
+}
+
+.own[data-own='missing'] {
+  background: transparent;
+}
+
 /*
  * The small block that sits beside the transport on a desk-sized screen:
  * four by two whatever its shape, the pads closer together. A pad with its

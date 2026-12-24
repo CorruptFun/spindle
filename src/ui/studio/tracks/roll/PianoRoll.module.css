@@ -1,0 +1,331 @@
+/*
+ * The piano roll: a sheet of time across and pitch up, with a piano standing on
+ * its side at the left and, when it is asked for, a keyboard to play below.
+ */
+.roll {
+  display: flex;
+  flex: 1.3 1 0;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* The keyboard takes its height from the timeline, not from the notes. */
+.roll[data-playing='true'] {
+  flex-grow: 3;
+}
+
+.roll[data-size='phone'] {
+  gap: var(--space-1);
+}
+
+.tools {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.group[data-place='end'] {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  gap: 0;
+}
+
+.velocity {
+  display: flex;
+  flex: 0 1 calc(var(--space-7) * 4);
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 0 var(--space-2);
+  color: var(--ink-dim);
+  font-size: var(--text-s);
+}
+
+.velocity input {
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  height: var(--touch-min);
+  margin: 0;
+  accent-color: var(--ink);
+  cursor: grab;
+}
+
+.scroller {
+  position: relative;
+  isolation: isolate;
+  flex: 1 1 0;
+  min-height: calc(var(--touch-min) * 2);
+  overflow: auto;
+  /* See Timeline.module.css. */
+  overscroll-behavior: contain auto;
+  /* One finger scrolls. Two are ours: they zoom. */
+  touch-action: pan-x pan-y;
+  scroll-padding: var(--space-7) var(--space-5) var(--space-5)
+    calc(var(--keys-width) + var(--space-5));
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--well);
+  scrollbar-color: var(--hairline) transparent;
+  scrollbar-width: thin;
+}
+
+.scroller:focus-visible {
+  outline-color: var(--ink-faint);
+  outline-offset: -2px;
+}
+
+.content {
+  position: relative;
+}
+
+.rulerRow {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+  display: flex;
+  /* Room for the bar that repeats above the numbers. */
+  height: calc(var(--space-4) + var(--space-5));
+  border-bottom: 1px solid var(--hairline);
+  background: var(--panel);
+}
+
+.corner {
+  position: sticky;
+  z-index: 1;
+  left: 0;
+  flex: none;
+  width: var(--keys-width);
+  border-right: 1px solid var(--hairline);
+  background: var(--panel);
+}
+
+/* Shows the clip's own stretch of something that is laid out along the whole song. */
+.rulerWindow {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+}
+
+.sheet > .rulerWindow {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+}
+
+.shifted {
+  position: absolute;
+  top: 0;
+  display: flex;
+  height: 100%;
+}
+
+.body {
+  position: relative;
+  display: flex;
+}
+
+.side {
+  position: sticky;
+  z-index: 2;
+  left: 0;
+  flex: none;
+  width: var(--keys-width);
+  background: var(--key-white);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.sideKey {
+  position: absolute;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 100%;
+  padding-right: var(--space-1);
+  border-bottom: 1px solid var(--key-white-side);
+  color: var(--chassis);
+  font-size: var(--text-xs);
+  font-weight: 650;
+  pointer-events: none;
+}
+
+.sideKey[data-black='true'] {
+  width: 62%;
+  border-bottom: 0;
+  border-radius: 0 var(--radius-cap) var(--radius-cap) 0;
+  background: var(--key-black);
+  color: var(--ink);
+}
+
+.sheet {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  cursor: crosshair;
+}
+
+.row {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  border-bottom: 1px solid transparent;
+  background: var(--panel-raised);
+}
+
+.row[data-dark='true'] {
+  background: var(--well);
+}
+
+/* The first note of every octave stands on a line, to count from. */
+.row[data-c='true'] {
+  border-bottom-color: var(--ink-faint);
+}
+
+.note {
+  position: absolute;
+  padding: 0;
+  border: 1px solid var(--chassis);
+  border-radius: 4px;
+  background: var(--chassis);
+  cursor: grab;
+}
+
+/* The harder it is struck, the more of the track's colour it has. */
+.note::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+  background: var(--track);
+  opacity: var(--force);
+}
+
+.note[aria-pressed='true'] {
+  z-index: 1;
+  border-color: var(--ink);
+  outline: 1px solid var(--ink);
+  outline-offset: 0;
+  /* A finger on a chosen note moves it; on any other it scrolls. */
+  touch-action: none;
+}
+
+.note[data-outside='true'] {
+  border-style: dashed;
+  border-color: var(--ink-dim);
+}
+
+.note:focus-visible {
+  z-index: 2;
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.end {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(10px, 40%);
+  cursor: ew-resize;
+}
+
+/* A finger needs more to take hold of, and there is only air beyond the end. */
+@media (pointer: coarse) {
+  .note[aria-pressed='true'] .end {
+    right: -20px;
+    width: calc(20px + min(10px, 40%));
+  }
+}
+
+.playhead {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+  pointer-events: none;
+}
+
+.playing {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+  height: calc(var(--touch-min) * 2 + var(--space-5));
+}
+
+.beside {
+  display: flex;
+  flex: none;
+  flex-flow: column wrap;
+  align-content: center;
+  justify-content: center;
+}
+
+.keyboard {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/*
+ * A phone on its side. The tools are one line that is pushed along to reach the
+ * middle of it: the way back and the keyboard stay in sight at its two ends.
+ */
+@media (max-height: 480px) {
+  .tools {
+    flex-wrap: nowrap;
+    gap: var(--space-1);
+    /* Room for the focus ring, which would be cut off at the edge. */
+    margin-block: calc(-1 * var(--space-1));
+    padding-block: var(--space-1);
+    overflow: auto hidden;
+    /* What is brought into view must not end up under either of them. */
+    scroll-padding-inline: calc(var(--touch-min) + var(--space-1));
+    scrollbar-width: none;
+  }
+
+  .tools::-webkit-scrollbar {
+    display: none;
+  }
+
+  .group {
+    flex: none;
+  }
+
+  .group[data-place='end'] {
+    flex: 1 0 auto;
+  }
+
+  .group:first-child > :first-child,
+  .group[data-place='end'] > :last-child {
+    position: sticky;
+    z-index: 1;
+    left: 0;
+    background: var(--panel);
+  }
+
+  .group[data-place='end'] > :last-child {
+    right: 0;
+    left: auto;
+  }
+
+  .velocity {
+    flex: 1 0 calc(var(--touch-min) * 3);
+  }
+
+  .playing {
+    height: calc(var(--touch-min) * 2);
+  }
+}

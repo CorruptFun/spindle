@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Workspace } from '@/state/settings';
+import { useTracks } from '@/state/tracks';
 import { Sheet } from '@/ui/components/Sheet';
 import styles from './HelpSheet.module.css';
 import { useIsDesktop } from './use-desktop';
@@ -115,6 +116,14 @@ const WAVE = (
     <path d="M12 4v16" {...stroke} strokeWidth={1.5} />
   </>
 );
+/** A line through two points. */
+const LINE = (
+  <>
+    <path d="M3.5 18 9.5 8.5 15 13.5 20.5 5.5" {...stroke} />
+    <circle cx="9.5" cy="8.5" r="2.5" fill="currentColor" />
+    <circle cx="15" cy="13.5" r="2.5" fill="currentColor" />
+  </>
+);
 const LEVELS = (
   <>
     <rect x="4" y="14" width="4" height="6" rx="1" fill="currentColor" />
@@ -225,16 +234,14 @@ const TIPS: Readonly<Record<Workspace, readonly Tip[]>> = {
       beyondPlay: true,
     },
     {
-      mark: SONG,
-      text: 'Song puts loops in a row and plays them one after another.',
+      mark: DOT,
+      text: 'Sounds puts a sound of your own on a pad: record it, or take it from a file or a recording. Drag its two ends to trim it.',
       beyondPlay: true,
-      desk: 'never',
     },
     {
       mark: SONG,
-      text: 'The song row plays loops one after another. The plus adds the loop you are on; click one in the row to take it out.',
+      text: 'Add to song puts this loop at the end of your song. Tracks is where the song is built, and where you record your voice.',
       beyondPlay: true,
-      desk: 'only',
     },
     {
       mark: KEY,
@@ -293,6 +300,72 @@ const TIPS: Readonly<Record<Workspace, readonly Tip[]>> = {
   ],
 };
 
+/** The Studio's other view has a guide of its own. */
+const TIMELINE_TIPS: readonly Tip[] = [
+  {
+    mark: LAYERS,
+    text: 'The Drums track plays the loops from Beat. Add one, then drag its right edge to repeat it. Change the loop in Beat and the song changes too.',
+  },
+  {
+    mark: DOT,
+    text: 'Press record to sing or play along: four clicks, then the song starts. The browser asks about the microphone the first time. Headphones keep the song out of the recording.',
+  },
+  {
+    mark: GRID,
+    text: 'Tap a clip to choose it. Drag it to move it, drag its ends to trim it, and drag its top corners to fade a recording in or out.',
+  },
+  {
+    mark: SONG,
+    text: 'Press Track to add a bass, keys, a lead or a pad, then Notes to open its piano roll. Tap an empty place for a note, drag it to move it, and drag its right end to change its length. Pick a scale and new notes stay in it.',
+  },
+  {
+    mark: KEY,
+    text: 'Keyboard, in the piano roll, brings out keys to play. Press record and what you play becomes notes; record again to add more on top. Tidy pulls them onto the grid.',
+  },
+  {
+    mark: LOOP,
+    text: 'Switch on the repeat key before you record and it goes round and round, a take each time. Press the takes mark on the clip, or double tap the clip, and drag along the takes to choose the best part of each.',
+  },
+  {
+    mark: SONG,
+    text: 'Hum a tune, choose its clip, open it with the Clip key above the tracks, and press Turn into notes: any instrument can play it.',
+  },
+  {
+    mark: STEPS,
+    text: 'M silences a track. S plays only the tracks that have it on.',
+  },
+  {
+    mark: LAYERS,
+    text: 'Press a track’s name for its effects. The buttons are quick starts: Voice for singing, Drums for drums. Tuning pulls a voice onto the notes of the scale.',
+  },
+  {
+    mark: LINE,
+    text: 'Automation draws a line over each track that changes its volume, pan, reverb or delay along the song. Tap for a point and drag it; with a finger, rest on it first. Double tap a point to take it away.',
+  },
+  {
+    mark: SONG,
+    text: 'To move a song to another device, open the list of songs and press Save as a file. It holds everything, recordings too.',
+  },
+  {
+    mark: PLAY,
+    text: 'If recordings sound early or late, open Input, take your headphones out and press Check timing.',
+  },
+  {
+    mark: CLEAR,
+    text: 'Every recording stays in the Recordings list, even after its clip is deleted. Export makes a sound file of the whole song, or of each track, and can put the song on a deck.',
+  },
+  {
+    mark: KEY,
+    text: 'Space plays and stops, R records, S splits, A turns Automation on and off, Delete removes what is chosen, and Ctrl or Cmd with Z undoes. In the piano roll, arrows move notes, and with Shift change their length or octave.',
+    desk: 'only',
+  },
+  {
+    mark: KEY,
+    text: 'Enter opens the chosen clip. On a take, arrows mark a stretch, Shift with them changes its length, and Enter chooses it. Hold Alt or Option while you drag to leave the grid.',
+    desk: 'only',
+  },
+];
+
 const HEADINGS: Readonly<Record<Workspace, string>> = {
   decks: 'How to play',
   studio: 'How to make a beat',
@@ -311,14 +384,20 @@ interface HelpSheetProps {
 /** The guide. The instrument itself carries no explanations; they all live here. */
 export function HelpSheet({ workspace, simple, open, onClose }: HelpSheetProps) {
   const desk = useIsDesktop();
-  const tips = [...TIPS[workspace], ...EVERYWHERE].filter(
+  const timeline = useTracks((state) => state.view === 'tracks');
+  const onTimeline = timeline && workspace === 'studio' && !simple;
+  const tips = [...(onTimeline ? TIMELINE_TIPS : TIPS[workspace]), ...EVERYWHERE].filter(
     (tip) =>
       !(simple && tip.beyondPlay) &&
       !(!simple && tip.onlyPlay) &&
       tip.desk !== (desk ? 'never' : 'only'),
   );
   return (
-    <Sheet open={open} onClose={onClose} heading={HEADINGS[workspace]}>
+    <Sheet
+      open={open}
+      onClose={onClose}
+      heading={onTimeline ? 'How to make a song' : HEADINGS[workspace]}
+    >
       <ul className={styles.tips}>
         {tips.map((tip) => (
           <li key={tip.text} className={styles.tip}>

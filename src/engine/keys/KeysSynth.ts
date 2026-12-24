@@ -1,8 +1,9 @@
 import { clamp, midiToFrequency } from '@/lib/audio-math';
 import { decayAt, KEYS_PATCHES, layerPeak, panOf, ringsOutAfter } from './patches';
 import type { KeysPatch, PatchLayer } from './patches';
+import { Room } from './room';
 import { DEFAULT_VELOCITY } from './types';
-import type { KeysControl, KeysVoiceId } from './types';
+import type { InstrumentId, KeysControl, StruckNote } from './types';
 
 /** Most notes that may ring at once; the oldest is faded out to make room. */
 const MAX_VOICES = 24;
@@ -11,11 +12,6 @@ const CUT_SEC = 0.03;
 /** The lowest and highest notes a piano has. Anything outside is not a key. */
 const LOWEST_NOTE = 21;
 const HIGHEST_NOTE = 108;
-
-/** The room the instrument stands in: a short, dark tail under the notes. */
-const ROOM_SEC = 1.3;
-const ROOM_LEVEL = 0.2;
-const ROOM_DECAY_SEC = 0.28;
 
 interface Voice {
   readonly midi: number;
@@ -45,15 +41,15 @@ export class KeysSynth implements KeysControl {
 
   private readonly context: BaseAudioContext;
   private readonly dry: GainNode;
-  private readonly room: ConvolverNode;
-  private readonly roomLevel: GainNode;
+  private readonly room: Room | null;
   private readonly waves = new Map<readonly number[], PeriodicWave>();
   /** Oldest first. Voices leave the list when they end. */
   private readonly voices: Voice[] = [];
   private patch: KeysPatch = KEYS_PATCHES.piano;
   private sustain = false;
 
-  constructor(context: BaseAudioContext) {
+  /** An instrument that is given a room elsewhere brings none of its own (`ownRoom` false). */
+  constructor(context: BaseAudioContext, ownRoom = true) {
     this.context = context;
 
     this.output = context.createGain();
@@ -65,26 +61,24 @@ export class KeysSynth implements KeysControl {
     this.dry = context.createGain();
     this.dry.connect(this.output);
 
-    this.room = context.createConvolver();
-    this.room.buffer = roomImpulse(context);
-    this.roomLevel = context.createGain();
-    this.roomLevel.gain.value = ROOM_LEVEL;
-    this.dry.connect(this.room);
-    this.room.connect(this.roomLevel);
-    this.roomLevel.connect(this.output);
+    this.room = ownRoom ? new Room(context) : null;
+    if (this.room) {
+      this.dry.connect(this.room.input);
+      this.room.output.connect(this.output);
+    }
   }
 
-  get voice(): KeysVoiceId {
+  get voice(): InstrumentId {
     return this.patch.id;
   }
 
-  setVoice(voice: KeysVoiceId): void {
+  setVoice(voice: InstrumentId): void {
     this.patch = KEYS_PATCHES[voice] ?? this.patch;
   }
 
-  noteOn(midi: number, velocity = DEFAULT_VELOCITY, when?: number): void {
-    if (!Number.isInteger(midi) || midi < LOWEST_NOTE || midi > HIGHEST_NOTE) return;
-    if (!(velocity > 0)) return;
+  noteOn(midi: number, velocity = DEFAULT_VELOCITY, when?: number): StruckNote | null {
+    if (!Number.isInteger(midi) || midi < LOWEST_NOTE || midi > HIGHEST_NOTE) return null;
+    if (!(velocity > 0)) return null;
     const now = this.context.currentTime;
     const start = when !== undefined && Number.isFinite(when) ? Math.max(when, now) : now;
 
@@ -104,7 +98,9 @@ export class KeysSynth implements KeysControl {
     }
     if (oldest && ringing >= MAX_VOICES) this.cut(oldest, start);
 
-    this.voices.push(this.build(midi, clamp(velocity, 0, 1), start));
+    const voice = this.build(midi, clamp(velocity, 0, 1), start);
+    this.voices.push(voice);
+    return voice;
   }
 
   noteOff(midi: number, when?: number): void {
@@ -131,6 +127,16 @@ export class KeysSynth implements KeysControl {
     }
   }
 
+  endNote(note: StruckNote, when: number): void {
+    const voice = this.voices.find((each) => each === note);
+    if (!voice || voice.endsAt <= when) return;
+    if (voice.start >= when) this.cut(voice, when);
+    else if (voice.patch.damped && voice.releaseAt > when) {
+      voice.pedalHeld = false;
+      this.fade(voice, when, voice.patch.releaseSec);
+    }
+  }
+
   silence(): void {
     const now = this.context.currentTime;
     for (const voice of [...this.voices]) this.cut(voice, now);
@@ -151,8 +157,7 @@ export class KeysSynth implements KeysControl {
     this.voices.length = 0;
     this.waves.clear();
     this.dry.disconnect();
-    this.room.disconnect();
-    this.roomLevel.disconnect();
+    this.room?.dispose();
     this.output.disconnect();
   }
 
@@ -213,7 +218,7 @@ export class KeysSynth implements KeysControl {
     const level = context.createGain();
     level.gain.value = patch.gain;
     const pan = context.createStereoPanner();
-    pan.pan.value = panOf(midi);
+    pan.pan.value = panOf(midi) * (patch.spread ?? 1);
     gate.connect(level);
     level.connect(pan);
     pan.connect(this.dry);
@@ -312,32 +317,4 @@ export class KeysSynth implements KeysControl {
     }
     return wave;
   }
-}
-
-/**
- * The sound of a small room, made rather than recorded: noise that dies away,
- * darker as it goes, different in each ear. Always the same noise, so the
- * instrument sounds the same every time it is opened.
- */
-function roomImpulse(context: BaseAudioContext): AudioBuffer {
-  const frames = Math.max(1, Math.round(ROOM_SEC * context.sampleRate));
-  const buffer = context.createBuffer(2, frames, context.sampleRate);
-  let seed = 0x2f6e2b1;
-  const noise = () => {
-    // A small linear congruential generator: plenty for a reverb tail.
-    seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
-    return seed / 0x80000000;
-  };
-  for (let channel = 0; channel < 2; channel += 1) {
-    const data = buffer.getChannelData(channel);
-    let smooth = 0;
-    for (let i = 0; i < frames; i += 1) {
-      const t = i / context.sampleRate;
-      // The top end is lost first, as in a furnished room.
-      const darken = 0.08 + 0.5 * Math.exp(-t / 0.12);
-      smooth += darken * (noise() - smooth);
-      data[i] = smooth * Math.exp(-t / ROOM_DECAY_SEC);
-    }
-  }
-  return buffer;
 }

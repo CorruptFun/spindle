@@ -9,6 +9,8 @@ export interface MixerControl {
   readonly padsInput: AudioNode;
   /** Where the keyboard instrument plugs in. Like the pads, it joins after the crossfader. */
   readonly keysInput: AudioNode;
+  /** Where the Studio's songs plug in, already mixed from their tracks. After the crossfader too. */
+  readonly songInput: AudioNode;
   /** The finished mix, after the limiter. The engine connects this to the speakers. */
   readonly output: AudioNode;
 

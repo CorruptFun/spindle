@@ -1,0 +1,228 @@
+/*
+ * The transport of the Tracks view. Its lines are laid out by the component,
+ * because what stands beside what changes with the screen; every line fits
+ * without wrapping at the size it is made for.
+ */
+.bar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.group[data-place='middle'] {
+  flex: none;
+  gap: var(--space-3);
+}
+
+/* On one line the transport stays in the middle: what is on either side takes an equal share. */
+.bar[data-size='wide'] .group:first-child,
+.bar[data-size='wide'] .group:last-child {
+  flex: 1 1 0;
+}
+
+.bar[data-size='wide'] .group:last-child {
+  justify-content: flex-end;
+}
+
+.bar[data-size='tablet'] .line:last-child {
+  justify-content: center;
+}
+
+.bar[data-size='phone'] .line {
+  gap: var(--space-1);
+}
+
+.caps {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+/* The song's name, and the way to the others. */
+.song {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  min-height: var(--touch-min);
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  font-weight: 650;
+  cursor: pointer;
+  transition: border-color var(--dur) var(--ease-out);
+}
+
+.bar[data-size='phone'] .song {
+  flex: 1 1 0;
+  justify-content: center;
+  padding: 0 var(--space-1);
+}
+
+.song:hover {
+  border-color: var(--hairline);
+}
+
+.song:active {
+  background: var(--panel-raised);
+}
+
+.songName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.more {
+  flex: none;
+  width: var(--space-5);
+  height: var(--space-5);
+  color: var(--ink-dim);
+}
+
+/* Bar and beat, and the tempo: recessed windows like the Beat view's tempo. */
+.position,
+.tempo {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: var(--touch-min);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--well);
+}
+
+.position {
+  justify-content: center;
+  width: calc(var(--space-7) + var(--space-6));
+}
+
+.number {
+  font-size: var(--text-l);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.nudge {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--touch-min);
+  height: var(--touch-min);
+  /* The target covers the window's own edge as well. */
+  margin-block: -1px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  touch-action: none;
+  transition:
+    opacity var(--dur) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.nudge:active {
+  transform: scale(0.9);
+}
+
+.nudgeMark {
+  width: var(--space-4);
+  height: var(--space-4);
+}
+
+.nudge[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.nudge[aria-disabled='true']:active {
+  transform: none;
+}
+
+.bpm {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: var(--space-1);
+  min-width: calc(var(--space-7) + var(--space-4));
+  border-radius: var(--radius-cap);
+  transition: opacity var(--dur) var(--ease-out);
+}
+
+.tempo[data-locked='true'] .bpm {
+  opacity: 0.4;
+}
+
+.unit {
+  color: var(--ink-dim);
+  font-size: var(--text-xs);
+  font-weight: 650;
+  letter-spacing: var(--label-tracking);
+}
+
+/* A phone: the same windows, closer in, without the printed unit. */
+.bar[data-size='phone'] .position {
+  flex: 1 1 0;
+  width: auto;
+  min-width: calc(var(--space-7) + var(--space-3));
+}
+
+.bar[data-size='phone'] .unit {
+  display: none;
+}
+
+.bar[data-size='phone'] .bpm {
+  min-width: calc(var(--space-6) + var(--space-1));
+}
+
+.bar[data-size='phone'] .number {
+  font-size: var(--text-m);
+}
+
+/* A phone on its side: every line is a part of the view's own, see TracksView.module.css. */
+@media (max-height: 480px) {
+  .bar {
+    display: contents;
+  }
+
+  .bar .line {
+    flex: 1 0 auto;
+  }
+
+  /* The first holds the song's name, which gives way before anything else does. */
+  .bar .line:first-child {
+    flex: 1 0 var(--song-line);
+    width: 0;
+  }
+
+  .bar[data-size='phone'] .position {
+    min-width: calc(var(--space-7) + var(--space-1));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nudge:active {
+    transform: none;
+  }
+}

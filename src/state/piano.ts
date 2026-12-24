@@ -99,6 +99,20 @@ export function onOutsideKey(listener: (midi: number, down: boolean) => void): (
   return () => outsideListeners.delete(listener);
 }
 
+/** Whoever is asked first about a MIDI keyboard's keys, before the Piano room. */
+let midiTaker: ((event: MidiEvent) => boolean) | null = null;
+
+/**
+ * Have a MIDI keyboard play something else than the Piano room's instrument.
+ * The taker says whether it did. Returns the way to give the keyboard back.
+ */
+export function takeMidi(taker: (event: MidiEvent) => boolean): () => void {
+  midiTaker = taker;
+  return () => {
+    if (midiTaker === taker) midiTaker = null;
+  };
+}
+
 type Kept = Pick<PianoState, 'voice' | 'sustain' | 'noteNames' | 'shift' | 'stars' | 'midiWanted'>;
 
 /** What was saved, with anything that is not what it should be left out. Exported for its tests. */
@@ -155,13 +169,24 @@ export const usePiano = create<PianoState>()(
         });
       };
 
+      /** Keys of a MIDI keyboard that are down. */
+      const midiHeld = new Set<number>();
+      /** Its keys cannot come up any more: it is unplugged, or not listened to. */
+      const letGoOfMidi = (): void => {
+        for (const midi of [...midiHeld]) onMidi({ kind: 'off', midi });
+      };
+
       const onMidi = (event: MidiEvent): void => {
         if (event.kind === 'sustain') {
           pedalDown = event.on;
           applySustain();
           return;
         }
-        if (event.kind === 'on') get().keyDown(event.midi, event.velocity);
+        if (event.kind === 'on') midiHeld.add(event.midi);
+        else midiHeld.delete(event.midi);
+        if (midiTaker?.(event)) {
+          // The Piano room has nothing to play.
+        } else if (event.kind === 'on') get().keyDown(event.midi, event.velocity);
         else get().keyUp(event.midi);
         for (const listener of outsideListeners) listener(event.midi, event.kind === 'on');
       };
@@ -170,7 +195,10 @@ export const usePiano = create<PianoState>()(
         if (connection || get().midi === 'asking') return;
         set({ midi: 'asking' });
         try {
-          connection = await openMidiInputs(onMidi, (midiDevices) => set({ midiDevices }));
+          connection = await openMidiInputs(onMidi, (midiDevices) => {
+            if (midiDevices.length < get().midiDevices.length) letGoOfMidi();
+            set({ midiDevices });
+          });
           set({ midi: 'on', midiWanted: true });
         } catch {
           set({ midi: 'refused', midiDevices: [], midiWanted: false });
@@ -180,6 +208,7 @@ export const usePiano = create<PianoState>()(
       const disconnectMidi = (): void => {
         connection?.close();
         connection = null;
+        letGoOfMidi();
         pedalDown = false;
         applySustain();
         set({ midi: 'off', midiDevices: [], midiWanted: false });

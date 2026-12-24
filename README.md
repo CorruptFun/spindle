@@ -3,7 +3,7 @@
 A turntable DJ app for every age. It installs from the browser, works offline, and has three
 skill levels on one audio engine: **Play** for small kids, **Mix** for learners, **Pro** for
 the full booth. It has three rooms: the **Decks**, for playing and mixing records, the
-**Studio**, for making beats on drum pads, and the **Piano**, a keyboard with lessons that light
+**Studio**, for making beats and recording songs over them, and the **Piano**, a keyboard with lessons that light
 up the keys to play.
 
 **Try it: <https://corruptfun.github.io/spindle/>** On a phone or tablet, open the link and
@@ -40,10 +40,10 @@ Pushing to `main` checks, builds and publishes the app to GitHub Pages.
 ```
 src/engine      the audio engine (no UI code allowed)
 src/synth       every built-in sound, made by code
-src/studio      drum kits, loops and saving a beat
+src/studio      drum kits, loops, and songs on a timeline
 src/sources     where music comes from: starter songs, your files, Apple Music, Spotify
 src/analysis    waveform, BPM and key detection (workers)
-src/library     the collection stored on the device
+src/library     songs and recordings stored on the device
 src/controllers MIDI and keyboard input
 src/ui          components and the Play / Mix / Pro layouts
 src/state       stores between the engine and the screen
@@ -69,13 +69,21 @@ The app runs entirely on your device.
 - **It talks to one address only:** the site it is served from, to download the app itself.
   A content security policy tells the browser to block everything else, and a lint rule fails
   the build if network code is added.
-- **It stores three things, on your device only:** the room and skill level you last chose,
-  the beat you made in the Studio, and in the Piano room your settings and the stars you have
-  earned.
-- **It asks for nothing unless you ask it to.** No microphone, camera, location or
-  notifications. The one exception is the MIDI switch in the Piano room: pressing it makes the
-  browser ask whether the app may listen to a MIDI keyboard plugged into the device. The notes
-  you play are used to make sound on the device and go nowhere else.
+- **It stores four things, on your device only:** the room and skill level you last chose, the
+  songs you make in the Studio with their recordings and the files you add to them, how your
+  microphone's timing is corrected, and in the Piano room your settings and the stars you have
+  earned. Clearing the browser's data for the site erases them, so export songs you
+  want to keep, or save them as project files.
+- **It asks for nothing unless you ask it to.** No camera, location or notifications. Two
+  things make the browser ask you something:
+  - **Recording in the Studio** (Mix and Pro) asks for the microphone, the first time you arm a
+    track, press record, check the timing or record a sound for a pad. The microphone is let go when no
+    track is armed, when the pad's sound is made, or when you leave the song. Recordings are kept on the device and go nowhere else. The first one may
+    also make the browser ask whether the site can store data for good, so that it is not cleared
+    to make room.
+  - **The MIDI switch in the Piano room** asks whether the app may listen to a MIDI keyboard
+    plugged into the device. The notes you play are used to make sound on the device and go
+    nowhere else.
 
 The site is hosted on GitHub Pages, so GitHub, like any web host, sees the internet address of
 a device when it downloads the app.
@@ -83,7 +91,8 @@ a device when it downloads the app.
 ## Your music
 
 The decks play audio files you own: iTunes Store purchases, CD rips, Bandcamp downloads, your
-own recordings. Files are decoded and kept on your device and are never uploaded.
+own recordings. The Studio can use them in a song too. Files are decoded and kept on your device
+and are never uploaded.
 
 Apple Music and Spotify are planned as a listen-only jukebox beside the decks. Their audio is
 protected and their terms do not allow third-party apps to mix it.

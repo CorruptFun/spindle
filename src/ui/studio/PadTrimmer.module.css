@@ -1,0 +1,104 @@
+/*
+ * A recording in a recessed window, the part that plays in the pad's colour and
+ * the rest shaded. The handles stand outside the part they hold, so that they
+ * can be told apart however short it is; the window is wider than the picture
+ * by a handle at each side for that.
+ */
+.frame {
+  --grip: calc(var(--space-5) + var(--space-1));
+  padding: 0 var(--grip);
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--well);
+}
+
+.wave {
+  position: relative;
+  height: calc(var(--space-7) * 2);
+}
+
+.picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--family);
+}
+
+.shade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--well);
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.whole {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 2px;
+  background: color-mix(in oklab, var(--family) 14%, transparent);
+  cursor: grab;
+  touch-action: none;
+}
+
+/* What a finger finds is wider than what is seen, most of it away from the sound. */
+.handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--touch-min);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.handle[data-end='start'] {
+  margin-left: calc(-1 * var(--grip));
+}
+
+.handle[data-end='end'] {
+  margin-left: calc(var(--grip) - var(--touch-min));
+}
+
+.handle::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--space-4);
+  background:
+    linear-gradient(var(--chassis), var(--chassis)) center / 2px 30% no-repeat,
+    var(--ink);
+}
+
+.handle[data-end='start']::before {
+  left: calc(var(--grip) - var(--space-4));
+}
+
+.handle[data-end='end']::before {
+  right: calc(var(--grip) - var(--space-4));
+}
+
+.handle:focus-visible {
+  outline-offset: -3px;
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.length {
+  flex: 1;
+  font-size: var(--text-s);
+  font-variant-numeric: tabular-nums;
+}
+
+.whole[data-held='true'] {
+  cursor: grabbing;
+}

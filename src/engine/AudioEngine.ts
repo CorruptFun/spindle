@@ -9,6 +9,8 @@ import { PadBank } from './sampler/PadBank';
 import type { PadBankControl } from './sampler/types';
 import { Sequencer } from './sequencer/Sequencer';
 import type { SequencerControl } from './sequencer/types';
+import { SongPlayer } from './tracks/SongPlayer';
+import type { SongPlayerControl } from './tracks/types';
 
 /**
  * The whole instrument: four decks, a bank of drum pads and a keyboard plugged
@@ -23,6 +25,8 @@ export interface AudioEngine {
   readonly sequencer: SequencerControl;
   /** The keyboard instrument: notes played by hand, or placed in time. */
   readonly keys: KeysControl;
+  /** Plays the Studio's songs: loops and recordings on a timeline. */
+  readonly song: SongPlayerControl;
   /**
    * Browsers keep audio silent until the person touches the page. Call this
    * from a touch, click or key press; calling it again is harmless.
@@ -65,6 +69,8 @@ export async function createAudioEngine(
   const keys = new KeysSynth(context);
   keys.output.connect(mixer.keysInput);
 
+  const song = new SongPlayer(context, mixer.songInput);
+
   mixer.output.connect(context.destination);
 
   return {
@@ -73,6 +79,7 @@ export async function createAudioEngine(
     pads,
     sequencer,
     keys,
+    song,
     deck(id) {
       const deck = decks.get(id);
       if (!deck) throw new Error(`No deck ${id} in this engine`);
@@ -95,6 +102,7 @@ export async function createAudioEngine(
       sequencer.dispose();
       pads.dispose();
       keys.dispose();
+      song.dispose();
       for (const deck of decks.values()) deck.dispose();
       mixer.dispose();
       await context.close();

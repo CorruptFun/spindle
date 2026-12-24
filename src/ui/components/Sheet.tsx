@@ -12,6 +12,8 @@ interface SheetProps {
   /** Something small shown before the heading, such as a deck's badge. */
   lead?: ReactNode;
   style?: CSSProperties;
+  /** At the side of a screen with the width for it, so that what it is about stays in sight. */
+  side?: boolean;
   /** Controls that belong beside Close, so they never scroll out of reach. */
   actions?: ReactNode;
   children: ReactNode;
@@ -23,8 +25,18 @@ interface SheetProps {
  * inside it and Escape closes it without extra code. Every sheet in the app is
  * this one, so there is one place where it has to work on every browser.
  */
-export function Sheet({ open, onClose, heading, lead, style, actions, children }: SheetProps) {
+export function Sheet({
+  open,
+  onClose,
+  heading,
+  lead,
+  style,
+  side = false,
+  actions,
+  children,
+}: SheetProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
   // Read by the dialog's own events, which can arrive after the parent has already closed it.
   const openRef = useRef(open);
@@ -45,6 +57,8 @@ export function Sheet({ open, onClose, heading, lead, style, actions, children }
     if (open && !dialog.open) {
       if (modal) dialog.showModal();
       else dialog.setAttribute('open', '');
+      // The browser chooses the first control. A text field would bring up a phone's keyboard, over the sheet.
+      if (document.activeElement instanceof HTMLInputElement) headingRef.current?.focus();
     }
     if (!open && dialog.open) {
       if (modal) dialog.close();
@@ -85,6 +99,7 @@ export function Sheet({ open, onClose, heading, lead, style, actions, children }
     <dialog
       ref={dialogRef}
       className={styles.sheet}
+      data-side={side}
       style={style}
       aria-labelledby={headingId}
       onPointerDown={onPointerDown}
@@ -94,7 +109,7 @@ export function Sheet({ open, onClose, heading, lead, style, actions, children }
         <div className={styles.content}>
           <header className={styles.header}>
             {lead}
-            <h2 id={headingId} className={styles.heading}>
+            <h2 ref={headingRef} id={headingId} className={styles.heading} tabIndex={-1}>
               {heading}
             </h2>
           </header>

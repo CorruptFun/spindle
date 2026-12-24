@@ -1,31 +1,35 @@
 import { create } from 'zustand';
 import { BRAND } from '@/config/brand';
 import type { AudioEngine } from '@/engine/AudioEngine';
-import { STEPS_PER_BAR, type DrumPattern } from '@/engine/sequencer/types';
+import type { PadSound } from '@/engine/sampler/types';
+import { STEPS_PER_BAR } from '@/engine/sequencer/types';
 import {
-  addToSong,
   clearLayer,
   clearLoop,
   defaultProject,
   factoryLoop,
   isLayerEmpty,
   isLoopEmpty,
-  KITS,
   LAYER_COUNT,
   loopsEqual,
   mixLoop,
   parseProject,
   recordIntoLayer,
-  removeFromSong,
-  renderKit,
   serializeProject,
   setLayerMuted,
   toggleLayerStep,
   type StudioLoop,
   type StudioProject,
 } from '@/studio';
+import { changePad } from '@/studio/pads';
+import type { OwnPad } from '@/studio/types';
+import { onPadSounds, padSounds } from './pad-sounds';
 
-const STORAGE_KEY = `${BRAND.storagePrefix}.studio.v1`;
+/** The beat of the song that is open. The song itself is kept with the others: see state/tracks. */
+const STORAGE_KEY = `${BRAND.storagePrefix}.studio.v2`;
+/** Where the beat was kept before there were songs. Read once, never written, so an older version still finds it. */
+const OWNER_KEY = `${STORAGE_KEY}.song`;
+const OLD_STORAGE_KEY = `${BRAND.storagePrefix}.studio.v1`;
 /** Wait for a pause in the edits before writing the beat to the device. */
 const SAVE_DELAY_MS = 400;
 /** Where the drums sit in the mix. A busy loop at full level peaks above full scale and would lean on the limiter. */
@@ -35,7 +39,11 @@ const RECORDED_VELOCITY = 0.9;
 
 function loadProject(): StudioProject {
   try {
-    return parseProject(localStorage.getItem(STORAGE_KEY)) ?? defaultProject();
+    return (
+      parseProject(localStorage.getItem(STORAGE_KEY)) ??
+      parseProject(localStorage.getItem(OLD_STORAGE_KEY)) ??
+      defaultProject()
+    );
   } catch {
     // Storage can be switched off (private browsing); the beat then simply is not kept.
     return defaultProject();
@@ -43,23 +51,51 @@ function loadProject(): StudioProject {
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let keeping = true;
+/** The song the beat on the device belongs to. */
+let owner = readOwner();
+
+function readOwner(): string | null {
+  try {
+    return localStorage.getItem(OWNER_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function beatOwner(): string | null {
+  return owner;
+}
+
+/**
+ * Say which song the beat belongs to from here on. It is written with the
+ * beat, so that a beat is never taken for the newest of another song.
+ */
+export function setBeatOwner(songId: string): void {
+  owner = songId;
+}
+
+/**
+ * Do not write the beat to the device from here on. For a second copy of the
+ * app: the beat kept there belongs to the song that is open in the first.
+ */
+export function stopKeepingBeat(): void {
+  keeping = false;
+  clearTimeout(saveTimer);
+}
 
 function saveSoon(project: StudioProject): void {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, serializeProject(project));
-    } catch {
-      // Nothing to do: see loadProject.
-    }
-  }, SAVE_DELAY_MS);
+  saveTimer = setTimeout(() => saveNow(project), SAVE_DELAY_MS);
 }
 
 /** Write the beat now, without waiting. */
 function saveNow(project: StudioProject): void {
   clearTimeout(saveTimer);
+  if (!keeping) return;
   try {
     localStorage.setItem(STORAGE_KEY, serializeProject(project));
+    if (owner !== null) localStorage.setItem(OWNER_KEY, owner);
   } catch {
     // Nothing to do: see loadProject.
   }
@@ -93,11 +129,6 @@ interface StudioState {
    * Undoing swaps it with the loop as it is, so a second Undo puts the change back.
    */
   undo: LoopSnapshot | null;
-  /** The song is playing: its loops one after another, rather than one loop going round. */
-  songPlaying: boolean;
-  /** The song entry being heard, for the screen. -1 when the song is not playing. */
-  songPosition: number;
-
   /** Connect to the audio engine once it exists: load the kit and hand over the beat. */
   attach: (engine: AudioEngine) => void;
   hitPad: (pad: number) => void;
@@ -120,7 +151,12 @@ interface StudioState {
   setBar: (bar: number) => void;
   setTempo: (bpm: number) => void;
   setSwing: (swing: number) => void;
+  /** The person's own sounds stay on their pads. */
   pickKit: (kitId: string) => void;
+  /** Put a sound of the person's own on a pad, or give it back the kit's with null. */
+  setPad: (pad: number, sound: OwnPad | null) => void;
+  /** Hear a pad, without it being a hit: nothing is recorded or chosen. */
+  soundPad: (pad: number) => void;
   /** Put the current loop back the way it shipped. */
   resetLoop: () => void;
   /** Empty the current loop, every layer, to build one from nothing. */
@@ -129,16 +165,13 @@ interface StudioState {
   clearLayer: () => void;
   /** Take back the last recording, clear or reset of the current loop; again to put it back. */
   undoLoop: () => void;
-  /** Put a loop at the end of the song. */
-  addToSong: (slot: number) => void;
-  /** Take the entry at this place out of the song. */
-  removeFromSong: (index: number) => void;
-  clearSong: () => void;
-  /** Play the song from the top, or stop it. */
-  toggleSong: () => void;
+  /** Another song's beat takes the place of this one. */
+  openBeat: (project: StudioProject) => void;
 }
 
 let engine: AudioEngine | null = null;
+/** What the engine has on its pads. */
+let onPads: readonly PadSound[] = [];
 /**
  * The slot whose loop has already been kept for Undo during the recording in
  * progress. One recording is one thing to undo, however many hits it has.
@@ -153,11 +186,15 @@ export const useStudio = create<StudioState>()((set, get) => {
   const activeLoop = (project: StudioProject): StudioLoop =>
     project.slots[project.activeSlot] ?? defaultProject().slots[0]!;
 
+  const keep = (project: StudioProject): void => {
+    set({ project });
+    saveSoon(project);
+  };
+
   /** Change the project, keep it saved. */
   const update = (change: Partial<StudioProject>): StudioProject => {
     const project = { ...get().project, ...change };
-    set({ project });
-    saveSoon(project);
+    keep(project);
     return project;
   };
 
@@ -183,42 +220,6 @@ export const useStudio = create<StudioState>()((set, get) => {
     replaceActiveLoop(loop);
   };
 
-  /** What the sequencer plays for the song: each entry's mix, in order. */
-  const songMixes = (project: StudioProject): DrumPattern[] =>
-    project.song.flatMap((slot) => {
-      const loop = project.slots[slot];
-      return loop ? [mixLoop(loop)] : [];
-    });
-
-  /**
-   * Touching the loop leaves the song: the loop that is sounding stays the
-   * active one and keeps going round, so the change is heard on it.
-   */
-  const leaveSong = (): void => {
-    if (!get().songPlaying) return;
-    engine?.sequencer.setChain(null);
-    // The next entry may already be collected a moment ahead of the bar line the screen has
-    // shown. Handing over the loop on screen keeps the sound and the screen in agreement;
-    // when they already agree it carries on from the same step, unheard.
-    engine?.sequencer.setPattern(mixLoop(activeLoop(get().project)), 'now');
-    set({ songPlaying: false, songPosition: -1 });
-  };
-
-  /** A new song list. While the song plays it carries on with the new list; empty, it ends. */
-  const changeSong = (song: readonly number[], moved?: (index: number) => number): void => {
-    if (song === get().project.song) return;
-    const project = update({ song });
-    if (!get().songPlaying) return;
-    if (song.length === 0) {
-      leaveSong();
-      return;
-    }
-    engine?.sequencer.setChain(songMixes(project), moved);
-    // -1 for a moment when the entry being heard was itself taken out: nothing is ringed
-    // until the next one begins.
-    set({ songPosition: engine?.sequencer.chainPosition() ?? -1 });
-  };
-
   /** Recording on or off. The click runs with it: an empty loop gives nothing to play along to. */
   const setRecording = (recording: boolean): void => {
     takeSlot = null;
@@ -226,14 +227,17 @@ export const useStudio = create<StudioState>()((set, get) => {
     if (get().recording !== recording) set({ recording });
   };
 
-  const loadKit = (kitId: string): void => {
+  /** Put the beat's sounds on the pads, as far as they are not there already. */
+  const dressPads = (): void => {
     if (!engine) return;
-    const kit = KITS.some((known) => known.id === kitId) ? kitId : KITS[0]!.id;
-    renderKit(kit, engine.context.sampleRate).forEach((sound, pad) => {
-      engine?.pads.setSound(pad, sound);
+    const sounds = padSounds(get().project, engine.context.sampleRate);
+    sounds.forEach((sound, pad) => {
+      if (sound !== onPads[pad]) engine?.pads.setSound(pad, sound);
     });
-    set({ kitReady: true });
+    onPads = sounds;
+    if (!get().kitReady) set({ kitReady: true });
   };
+  onPadSounds(dressPads);
 
   return {
     project: loadProject(),
@@ -245,12 +249,11 @@ export const useStudio = create<StudioState>()((set, get) => {
     selectedLayer: 0,
     bar: 0,
     undo: null,
-    songPlaying: false,
-    songPosition: -1,
 
     attach(nextEngine) {
       if (engine === nextEngine) return;
       engine = nextEngine;
+      onPads = [];
       const { project } = get();
 
       engine.mixer.setPadsLevel(PADS_LEVEL);
@@ -260,21 +263,12 @@ export const useStudio = create<StudioState>()((set, get) => {
       engine.sequencer.setClick(get().recording);
       // A queued loop becomes the current one when its bar line arrives.
       engine.sequencer.onBar = () => {
-        // In a song, the loop on screen follows the one being heard.
-        if (get().songPlaying) {
-          const position = engine?.sequencer.chainPosition() ?? -1;
-          const slot = get().project.song[position];
-          if (position < 0 || position === get().songPosition || slot === undefined) return;
-          if (slot !== get().project.activeSlot) update({ activeSlot: slot });
-          set({ songPosition: position, bar: 0 });
-          return;
-        }
         const { queuedSlot } = get();
         if (queuedSlot === null || engine?.sequencer.changePending) return;
         update({ activeSlot: queuedSlot });
         set({ queuedSlot: null, bar: 0 });
       };
-      loadKit(project.kitId);
+      dressPads();
     },
 
     hitPad(pad) {
@@ -312,8 +306,6 @@ export const useStudio = create<StudioState>()((set, get) => {
         return;
       }
       void engine.resume();
-      // Play always means the loop on screen, never the song.
-      engine.sequencer.setChain(null);
       engine.sequencer.setPattern(mixLoop(activeLoop(get().project)), 'now');
       engine.sequencer.start();
       set({ playing: true });
@@ -321,14 +313,12 @@ export const useStudio = create<StudioState>()((set, get) => {
 
     stop() {
       engine?.sequencer.stop();
-      engine?.sequencer.setChain(null);
       setRecording(false);
-      set({ playing: false, queuedSlot: null, songPlaying: false, songPosition: -1 });
+      set({ playing: false, queuedSlot: null });
     },
 
     toggleRecord() {
       const recording = !get().recording;
-      if (recording) leaveSong();
       setRecording(recording);
       // Nothing can be recorded into a loop that is not running, so Record starts it.
       if (recording && !get().playing) get().togglePlay();
@@ -339,7 +329,6 @@ export const useStudio = create<StudioState>()((set, get) => {
     },
 
     selectSlot(slot) {
-      leaveSong();
       const { project, playing, queuedSlot } = get();
       const loop = project.slots[slot];
       if (!engine || !loop) return;
@@ -371,14 +360,12 @@ export const useStudio = create<StudioState>()((set, get) => {
         return;
       }
       // The chosen layer again: switch it off, or back on. Not something Undo takes back.
-      leaveSong();
       const loop = activeLoop(project);
       const muted = loop.layers[layer]?.muted ?? false;
       replaceActiveLoop(setLayerMuted(loop, layer, !muted));
     },
 
     toggleStep(step) {
-      leaveSong();
       const { project, selectedPad, selectedLayer, bar } = get();
       const loop = activeLoop(project);
       const next = toggleLayerStep(loop, selectedLayer, selectedPad, bar * STEPS_PER_BAR + step);
@@ -386,7 +373,6 @@ export const useStudio = create<StudioState>()((set, get) => {
     },
 
     toggleStepAt(pad, step) {
-      leaveSong();
       const { project, selectedLayer } = get();
       const loop = activeLoop(project);
       const next = toggleLayerStep(loop, selectedLayer, pad, step);
@@ -412,24 +398,35 @@ export const useStudio = create<StudioState>()((set, get) => {
 
     pickKit(kitId) {
       update({ kitId });
-      loadKit(kitId);
+      dressPads();
+    },
+
+    setPad(pad, sound) {
+      const { project } = get();
+      const next = changePad(project, pad, sound);
+      if (next === project) return;
+      keep(next);
+      dressPads();
+    },
+
+    soundPad(pad) {
+      if (!engine) return;
+      void engine.resume();
+      engine.pads.trigger(pad);
     },
 
     resetLoop() {
-      leaveSong();
       const { project } = get();
       const factory = factoryLoop(project.activeSlot);
       if (factory && isLoopEdited(project, project.activeSlot)) wipe(factory);
     },
 
     clearLoop() {
-      leaveSong();
       const current = activeLoop(get().project);
       if (!isLoopEmpty(current)) wipe(clearLoop(current));
     },
 
     clearLayer() {
-      leaveSong();
       const { project, selectedLayer } = get();
       const current = activeLoop(project);
       const layer = current.layers[selectedLayer];
@@ -437,7 +434,6 @@ export const useStudio = create<StudioState>()((set, get) => {
     },
 
     undoLoop() {
-      leaveSong();
       const { undo, project } = get();
       if (!undo || undo.slot !== project.activeSlot) return;
       set({ undo: { slot: undo.slot, loop: activeLoop(project) } });
@@ -446,38 +442,17 @@ export const useStudio = create<StudioState>()((set, get) => {
       replaceActiveLoop(undo.loop);
     },
 
-    addToSong(slot) {
-      changeSong(addToSong(get().project.song, slot));
-    },
-
-    removeFromSong(index) {
-      // Everything after the entry taken out moves down one place; the entry itself, if it is
-      // the one being heard, plays to its end and the one that was after it comes next.
-      changeSong(removeFromSong(get().project.song, index), (place) =>
-        place >= index ? place - 1 : place,
-      );
-    },
-
-    clearSong() {
-      if (get().project.song.length > 0) changeSong([]);
-    },
-
-    toggleSong() {
-      if (!engine) return;
-      if (get().songPlaying) {
-        get().stop();
-        return;
-      }
-      const { project } = get();
-      const first = project.song[0];
-      if (first === undefined) return;
-      // Whatever was playing stops; the song starts from its first entry.
+    openBeat(project) {
       get().stop();
-      void engine.resume();
-      engine.sequencer.setChain(songMixes(project));
-      engine.sequencer.start();
-      if (first !== project.activeSlot) update({ activeSlot: first });
-      set({ playing: true, songPlaying: true, songPosition: 0, queuedSlot: null, bar: 0 });
+      keep(project);
+      // At once: which song is open is remembered separately, and the two must agree.
+      saveNow(project);
+      set({ undo: null, bar: 0 });
+      if (!engine) return;
+      engine.sequencer.setTempo(project.bpm);
+      engine.sequencer.setSwing(project.swing);
+      engine.sequencer.setPattern(mixLoop(activeLoop(project)), 'now');
+      dressPads();
     },
   };
 });

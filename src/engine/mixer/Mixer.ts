@@ -24,6 +24,7 @@ export class Mixer implements MixerControl {
   readonly output: GainNode;
   readonly padsInput: GainNode;
   readonly keysInput: GainNode;
+  readonly songInput: GainNode;
 
   private readonly context: BaseAudioContext;
   private readonly channels = new Map<DeckId, Channel>();
@@ -78,6 +79,13 @@ export class Mixer implements MixerControl {
     this.keysInput.channelInterpretation = 'speakers';
     this.keysInput.connect(this.sum);
     this.keysMeter = this.createMeter(this.keysInput);
+
+    // A song arrives with its own faders already applied, so this is only a way in.
+    this.songInput = context.createGain();
+    this.songInput.channelCount = 2;
+    this.songInput.channelCountMode = 'explicit';
+    this.songInput.channelInterpretation = 'speakers';
+    this.songInput.connect(this.sum);
 
     for (const deck of decks) {
       if (this.channels.has(deck)) continue;
@@ -161,6 +169,7 @@ export class Mixer implements MixerControl {
     this.padsInput.disconnect();
     this.padsMeter.analyser.disconnect();
     this.keysInput.disconnect();
+    this.songInput.disconnect();
     this.keysMeter.analyser.disconnect();
     this.sum.disconnect();
     this.masterVolume.disconnect();

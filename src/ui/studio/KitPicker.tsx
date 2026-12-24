@@ -10,6 +10,18 @@ interface KitPickerProps {
   busy: boolean;
   showNames: boolean;
   onPick: (kitId: string) => void;
+  /** Opens the way to the person's own sounds. Left out where there is none. */
+  onSounds?: () => void;
+}
+
+/** A pad with a wave on it: the pads can sound like anything. */
+function SoundsMark() {
+  return (
+    <svg viewBox="0 0 24 24" className={styles.mark}>
+      <rect x="3.5" y="3.5" width="17" height="17" rx="3.5" />
+      <path d="M8 11v2M12 8v8M16 10.5v3" />
+    </svg>
+  );
 }
 
 /**
@@ -17,7 +29,7 @@ interface KitPickerProps {
  * without reading. The chosen kit is a light cap; while it is being prepared
  * its shape breathes and the other tiles wait, the way the song picker does.
  */
-export function KitPicker({ kits, active, busy, showNames, onPick }: KitPickerProps) {
+export function KitPicker({ kits, active, busy, showNames, onPick, onSounds }: KitPickerProps) {
   return (
     <div className={styles.kits} role="group" aria-label="Drum kit" data-names={showNames}>
       {kits.map((kit) => {
@@ -46,6 +58,22 @@ export function KitPicker({ kits, active, busy, showNames, onPick }: KitPickerPr
           </button>
         );
       })}
+      {onSounds && (
+        <button
+          type="button"
+          className={styles.tile}
+          aria-label="Sounds on the pads"
+          aria-haspopup="dialog"
+          onClick={onSounds}
+        >
+          <span className={styles.glyph} aria-hidden="true">
+            <SoundsMark />
+          </span>
+          <span className={styles.name} aria-hidden="true">
+            Sounds
+          </span>
+        </button>
+      )}
     </div>
   );
 }

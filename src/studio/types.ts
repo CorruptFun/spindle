@@ -79,6 +79,24 @@ export interface StudioLoop {
   readonly layers: readonly LoopLayer[];
 }
 
+/** An own sound's fader where it is about as loud as the kit's. Above it there are 5 dB more. */
+export const DEFAULT_PAD_LEVEL = 0.75;
+/** Two octaves up or down. */
+export const MAX_PAD_SEMITONES = 24;
+
+/** A sound of the person's own on a pad: a stretch of one of the song's recordings. */
+export interface OwnPad {
+  readonly takeId: string;
+  /** One short word for the pad. */
+  readonly name: string;
+  readonly startSec: number;
+  readonly lengthSec: number;
+  /** Played higher or lower, and so shorter or longer. */
+  readonly semitones: number;
+  /** Fader travel, 0..1. */
+  readonly level: number;
+}
+
 /** Everything about a beat that is worth keeping between visits. Plain data. */
 export interface StudioProject {
   readonly version: 2;
@@ -90,6 +108,8 @@ export interface StudioProject {
   readonly activeSlot: number;
   /** The song: slot numbers in playing order. A slot may appear many times; at most SONG_MAX. */
   readonly song: readonly number[];
+  /** Own sounds, by pad. null or missing is the kit's sound. */
+  readonly pads?: readonly (OwnPad | null)[];
 }
 
 export type { DrumPattern, PatternBars };

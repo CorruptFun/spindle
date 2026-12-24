@@ -170,37 +170,69 @@ host. The aim is a drum machine that grows into a small, friendly studio.
   it, then pick the next. A layer can be switched off or emptied without touching the others.
   Beats saved before layers existed are split into layers by drum family, with nothing lost.
 - Tempo, and swing in Pro. The beat is kept on the device between visits.
-- A song in Mix and Pro: up to sixteen loops in a row, each played all the way through once,
-  then the next, and round again, never out of time. Touching a loop leaves the song and keeps
-  that loop going.
 - On a desk-sized screen the Studio is a small workstation: the whole beat as a grid (a row of
-  steps for every pad, both bars where they fit), the layers above it, the song as a strip on
-  screen, and compact pads. Keyboard: play and stop, record, the eight pads, the four layers,
+  steps for every pad, both bars where they fit), the layers above it, and compact pads. Keyboard: play and stop, record, the eight pads, the four layers,
   undo.
 
 **Done when** a child can make a beat they are proud of with no instructions.
 
-### S2 · Instruments
+### Tracks — built, waiting on ears and real devices
 
-Bass, keys and lead sounds from the same synth. A keyboard locked to a scale, so no note is
-wrong. A note editor for melodies. Loops that hold notes as well as drums.
+The first stage of the recording studio, and the parts of S3, S4 and S5 it needed. The design is
+in [the spec](superpowers/specs/2026-12-23-studio-tracks-design.md).
 
-### S3 · Songs
+- A timeline in Mix and Pro, beside the drum machine. A drum track plays the loops, and follows
+  them when they are changed; up to fifteen more tracks hold recordings and files.
+- Recording from the microphone with a count-in, corrected for the delay of the device, saved as
+  it is made. Every take is kept.
+- Clips: move, trim, fade, split, duplicate, with fifty steps of undo.
+- Volume, pan, mute, solo and a meter for each track.
+- Songs are kept on the device and exported as WAV files.
 
-Grow the chain of loops (built in S1) into a song timeline: sections of different lengths,
-a loop repeated a set number of times, and a view of the whole song. Mute and solo. A mixer
-channel and effects for each sound.
+**Done when** someone can record a voice over a beat in time, balance the two, and play the
+exported file in another app.
 
-### S4 · Record
+Sample positions, levels and the export are measured in a browser. Real microphones, and timing
+on an iPhone, an iPad and an Android phone, have not been tried.
 
-Record a voice or an instrument through the microphone, and put your own recorded sounds on
-the pads. This is the first feature that needs a permission; it is asked for only at the moment
-of recording, and the recording stays on the device.
+### S2 · Instruments — built for the timeline, waiting on ears and real devices
 
-### S5 · Finish and share
+The second stage of the recording studio. The design is in
+[the spec](superpowers/specs/2026-12-23-studio-instruments-design.md).
 
-Save the song as an audio file. Save and open projects as files. Send a beat from the Studio
-to a deck.
+- Instrument tracks with eight sounds: the Piano's four, two basses, a lead and a pad.
+- A piano roll to write notes and put right what was played, with a scale to keep to, a grid with
+  triplets, and Tidy to pull notes onto it.
+- Recording what is played on the screen, the computer's letter keys or a MIDI keyboard.
+
+Still to come: a keyboard for Play mode that is locked to a scale, so no note is wrong, and loops
+in the drum machine that hold notes as well as drums.
+
+### S3 · Mixing — built, waiting on ears and real devices
+
+This and the next two are in
+[one spec](superpowers/specs/2026-12-24-studio-mixing-and-takes-design.md).
+
+- Effects on each track: one-tap starting points, EQ, a compressor, and sends to a reverb and a delay
+  that the whole song shares.
+- Vocal tuning to the song's scale, from gentle to robotic. The recording itself is never changed.
+- Automation: volume, pan, reverb and delay that change along the song, drawn over the tracks.
+
+### S4 · Takes — built, waiting on ears and real devices
+
+- Recording round and round a stretch, a take each time, and choosing the best parts of each.
+  Recording over something keeps what was there as a take.
+- Humming a melody to get its notes.
+- Your own sounds on the pads: recorded, from a file, or from a recording in the song.
+
+### S5 · Finish and share — built
+
+- The song as a WAV file, or each track as a file of its own for another program.
+- A whole song, recordings included, as one file to open in Spindle on another device.
+- A song from the Studio onto a deck.
+
+**Not checked for any of the three:** real voices, microphones and instruments, how the presets sound to
+a person, Safari, Firefox, and the load on an older tablet with many effects on.
 
 ## Piano track
 
@@ -257,8 +289,7 @@ owns, which includes anything bought from the iTunes Store. The detail and the s
 ## Decisions needed from the owner
 
 The next piece of work is a choice between the rooms: **M2** (waveforms and tempo at the
-decks), **S2** (instruments in the Studio, which can now use the Piano's keyboard and sounds)
-or **P2** (playing in time).
+decks), **S3** (effects, vocal tuning and automation in the Studio) or **P2** (playing in time).
 
 | #   | Decision                                                                                                                                                                    | Needed by | Default if nobody decides                 |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ----------------------------------------- |

@@ -45,16 +45,18 @@ src/
     core/         Audio context, master bus, clock, shared types (capabilities).
     deck/         One loaded track and its playhead.
     mixer/        Faders, crossfader, EQ, filter, cue bus, master.
-    fx/           Effect units and their registry.
+    fx/           The Studio's effects: EQ, compressor, reverb, echo. Deck effects come later.
     sampler/      The eight drum pads: one-shot sounds, played now or at an exact time.
     keys/         The keyboard instrument: notes built from oscillators as keys go down.
     sequencer/    Keeps the beat and plays drum loops on the pads.
     sync/         Tempo maths, beat grids, sync, quantize, key lock.
-    recorder/     Capture the master bus to a file.
+    tracks/       Plays a song's recordings, drum hits and notes on a timeline, live or into a file.
+    recorder/     The microphone: capture in pieces, and measuring the way out and back.
     worklets/     Code that runs on the audio thread.
-  analysis/     Web Workers: waveform peaks, BPM, beat grid, key.
+  analysis/     Learning from audio: waveform peaks; a voice's pitch, tuning it, turning it into notes (in a worker).
   synth/        Sounds made by code: drums, basses, keys and the DSP under them. No audio files.
   studio/       Making music: drum kits, ready-made loops, loop edits, saving a beat. Plain data.
+    tracks/       The song on a timeline: clips, edits, undo, and the score the engine plays.
   piano/        Notes, where the keys sit, lessons and tunes, the rules for following one. Plain data.
   sources/      Where music comes from. One folder per source, one contract.
     crate/        Starter songs, synthesised in code. Full decks.
@@ -121,6 +123,9 @@ flowchart LR
   eq -. "pre-fader" .-> cue["Cue bus"] --> phones["Headphones"]
   fader --> xf["Crossfader"] --> beatfx["Beat FX"] --> master["Master bus"]
   pads["Sampler pads"] --> master
+  song["Song tracks<br/>EQ, compressor, fader, balance"] --> master
+  song -. "sends" .-> space["Song reverb and echo"] --> master
+  mic["Microphone"] -. "monitor" .-> master
   keys["Keyboard instrument"] --> master
   master --> limiter["Limiter + safe-volume cap"] --> out["Speakers"]
   master --> rec["Recorder"]
@@ -146,12 +151,13 @@ in `state/` hold only what changes at human speed.
 
 ## Storage
 
-| What                                      | Where                             |
-| ----------------------------------------- | --------------------------------- |
-| Imported audio, cached waveform peaks     | Origin-private file system (OPFS) |
-| Track records, cues, grids, crates        | IndexedDB                         |
-| Preferences, the Studio beat, Piano stars | localStorage (through `state/`)   |
-| App code and bundled crate                | Service worker cache              |
+| What                                     | Where                             |
+| ---------------------------------------- | --------------------------------- |
+| Imported audio, cached waveform peaks    | Origin-private file system (OPFS) |
+| Track records, cues, grids, crates       | IndexedDB                         |
+| Studio songs, recordings, imported files | IndexedDB (`library/`)            |
+| Preferences, the open beat, Piano stars  | localStorage (through `state/`)   |
+| App code and bundled crate               | Service worker cache              |
 
 Nothing leaves the device. The app asks the browser for persistent storage once the listener
 has imported something worth keeping.
@@ -194,6 +200,45 @@ keys works), and the falling notes are a canvas drawn from the same key position
 A key pressed on screen, on the computer keyboard or on a MIDI keyboard all arrive at the same
 place, `keyDown` in `state/piano.ts`, so a lesson cannot tell them apart.
 
+## The Studio's songs
+
+`studio/tracks` is plain data and pure functions. A song is tracks of clips; places are in beats,
+and how much of a recording a clip plays is in seconds, so a tempo change moves recordings but
+never stretches them. `buildScore` works a song out into events, hits and notes at times in seconds, and
+that flat list is all `engine/tracks` knows. `SongPlayer` schedules it a moment ahead on the live
+context; an export gives the same class an offline context, whose clock is stopped every few seconds for
+the next part to be scheduled, so the file is what was heard.
+
+A recording is stamped with the audio clock as it is captured. Where it belongs is the time the
+song's first beat was due, plus the limiter's delay, plus the way out of the speaker and back in,
+which the browser reports or Check timing measures. Each piece is written to IndexedDB as it
+arrives, with its place in the song, so a crash costs less than a second. Audio is erased only
+when no saved song lists it.
+
+Instrument tracks hold clips of notes, in beats, and `buildScore` adds them to that list. Each has
+a `KeysSynth` of its own playing into its strip, and all of them share one room, which costs more
+than the notes. A note already laid down can be taken back by the handle `noteOn` returned, which
+is how an edit or a cycle's jump ends it. Notes played by hand go to the same synth at once, from
+`playNote` in `state/tracks`; while recording they are kept with the place the song was heard at.
+
+Each track has a strip: EQ, compressor, volume line, fader, balance, and sends to one reverb and one
+echo that the whole song shares. Parts of it are only built once a track needs them, so a plain
+track costs and sounds what it always did. The compressor is our own worklet, because the
+browser's holds the sound back. Lines along the song (automation) are laid down with the notes, a
+moment ahead, in both the live and the offline player.
+
+Tuning is done ahead of time: a worker finds the pitch of a take and moves it to the scale, and the
+result is played like any other recording. Only the setting is saved. A clip can list several
+recordings that line up with it (`layers`), which is what a take is; joining the best parts of them
+is splitting the clip and choosing a layer for each piece. Own pad sounds are takes too, cut and
+pitched on the way to the pad.
+
+An export starts a quarter of a second early and drops that part, because a new limiter opens
+slowly and the first beat would be too quiet. Songs are saved as version 3; versions 1 and 2 are
+still read. A project file is a zip of the song as JSON and its takes as WAV files.
+
+The open song's beat belongs to `state/studio` and is put into the song whenever it is saved.
+
 ## Decisions made so far
 
 | Decision                                         | Why                                                                                                  |
@@ -205,4 +250,5 @@ place, `keyDown` in `state/piano.ts`, so a lesson cannot tell them apart.
 | Streaming is listen-only                         | The audio is encrypted and both services' terms forbid mixing it. See [STREAMING.md](STREAMING.md).  |
 | Service worker updates on request only           | An automatic reload could stop the music mid-mix.                                                    |
 | The keyboard is oscillators, not recordings      | Nothing to download or license, no wait before the first note, and four sounds for the price of one. |
+| A song plays and exports through one class       | Two paths would drift apart, and the file would not be what was heard.                               |
 | MIDI only when its switch is pressed             | Opening the app never brings up a permission question. It is remembered once granted.                |

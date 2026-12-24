@@ -1,0 +1,123 @@
+.row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.row[data-size='tablet'] {
+  gap: var(--space-2);
+}
+
+/* A phone: seven tools, just as wide as the line. The first two stay put when the rest give way to others. */
+.row[data-size='phone'] {
+  gap: 0;
+  min-width: calc(var(--touch-min) * 7);
+}
+
+.row[data-size='phone'] > .group:not(:first-child) {
+  margin-left: auto;
+}
+
+.group {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+.group[hidden] {
+  display: none;
+}
+
+.group[data-lines] {
+  gap: var(--space-2);
+}
+
+.group[data-place='end'] {
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/* The printed label sits inside the window with its value: one target, one name. */
+.snap {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  height: var(--touch-min);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--well);
+}
+
+.label {
+  position: absolute;
+  inset: var(--space-1) 0 auto;
+  color: var(--ink-dim);
+  font-size: var(--text-xs);
+  font-weight: 650;
+  letter-spacing: var(--label-tracking);
+  line-height: 1.4;
+  text-align: center;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.select {
+  width: calc(var(--space-7) + var(--space-5));
+  height: var(--touch-min);
+  margin-block: -1px;
+  padding: var(--space-4) var(--space-2) 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-s);
+  font-weight: 650;
+  text-align: center;
+  text-align-last: center;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.select option {
+  background: var(--panel);
+  color: var(--ink);
+}
+
+@media (max-width: 719px), (max-height: 480px) {
+  .select {
+    width: calc(var(--space-7) + var(--space-4));
+  }
+}
+
+/* A phone on its side: the tools share a line with the tempo. */
+@media (max-height: 480px) {
+  .row {
+    flex: 1 0 auto;
+    gap: var(--space-1);
+  }
+
+  .select {
+    width: calc(var(--space-7) + var(--space-2));
+  }
+}
+
+/* As wide as its longest word, everywhere. */
+.group[data-lines] .select {
+  width: calc(var(--space-7) + var(--space-5) + var(--space-1));
+}
+
+.snap[data-wide='true'] .select {
+  width: calc(var(--space-7) * 2 + var(--space-2));
+}
+
+.select:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

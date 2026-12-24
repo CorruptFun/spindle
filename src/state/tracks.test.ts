@@ -1,0 +1,1436 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AudioEngine } from '@/engine/AudioEngine';
+import { LIMITER_DELAY_SEC } from '@/engine/mixer/mix-law';
+import type { CaptureChunk, MicrophoneControl } from '@/engine/recorder/types';
+import type { SongRender } from '@/engine/tracks/render';
+import type { SongScore } from '@/engine/tracks/types';
+import { MemoryStore } from '@/library/memory-store';
+import { defaultProject, serializeProject } from '@/studio';
+import type { AudioClip, SongDoc } from '@/studio/tracks';
+import { unpackProject } from '@/studio/tracks/project-file';
+
+const RATE = 1000;
+const ROUND_TRIP = 0.1;
+
+class FakeBuffer {
+  readonly data: Float32Array[];
+  readonly length: number;
+  readonly numberOfChannels: number;
+  readonly sampleRate: number;
+  constructor(options: { length: number; numberOfChannels: number; sampleRate: number }) {
+    this.length = options.length;
+    this.numberOfChannels = options.numberOfChannels;
+    this.sampleRate = options.sampleRate;
+    this.data = Array.from(
+      { length: options.numberOfChannels },
+      () => new Float32Array(options.length),
+    );
+  }
+  getChannelData(channel: number) {
+    return this.data[channel]!;
+  }
+}
+
+function fakeStorage(): Storage {
+  const items = new Map<string, string>();
+  return {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => void items.set(key, value),
+    removeItem: (key: string) => void items.delete(key),
+    clear: () => items.clear(),
+    key: () => null,
+    length: 0,
+  };
+}
+
+/** Modules are loaded afresh for each app, so an error must be made by the class that app knows. */
+const refusal = async () =>
+  new (await import('@/engine/recorder/types')).MicrophoneError('refused');
+const full = async () => new (await import('@/library/song-store-types')).StoreFullError();
+const notThere = async () =>
+  new (await import('@/engine/recorder/types')).MicrophoneError('missing');
+
+/** A store that is still there at the next visit, as far as the app can tell. */
+const lastingStore = () => Object.assign(new MemoryStore(), { lasting: true });
+
+/** A fresh app on the same device: new stores, whatever was in storage still there. */
+async function start(store: MemoryStore = new MemoryStore()) {
+  vi.resetModules();
+  const { useTracks, attachTracks, loadSongs, restSongs } = await import('./tracks');
+  const { useStudio } = await import('./studio');
+  const { useBooth } = await import('./booth');
+
+  const context = Object.assign(new EventTarget(), {
+    currentTime: 100,
+    sampleRate: RATE,
+    state: 'running',
+  });
+  let onChunk: ((chunk: CaptureChunk) => void) | null = null;
+  const song = {
+    score: null as SongScore | null,
+    playing: false,
+    from: 0,
+    onEnded: null,
+    setScore: (score: SongScore) => void (song.score = score),
+    setStrips() {},
+    setBuffer() {},
+    setKit() {},
+    clear() {},
+    setSpace() {},
+    setCycle() {},
+    setClick() {},
+    noteOn: vi.fn(),
+    noteOff: vi.fn(),
+    /** Sound begins at once; the song `countInBeats` later. */
+    play: ({ fromSec, countInBeats = 0 }: { fromSec: number; countInBeats?: number }) => {
+      song.playing = true;
+      song.from = fromSec;
+      song.startedAt = context.currentTime + countInBeats * song.score!.secPerBeat;
+      return song.startedAt;
+    },
+    stop: () => void (song.playing = false),
+    startedAt: 0,
+    positionSec: () => song.from + context.currentTime - song.startedAt,
+    stripLevel: () => 0,
+    stripSqueeze: () => 0,
+  };
+  const microphone = {
+    isOpen: false,
+    deviceId: 'mic',
+    problem: null as Error | null,
+    onLost: null as (() => void) | null,
+    onOutputsChange: null as (() => void) | null,
+    /** Inputs that have been unplugged. */
+    gone: [] as string[],
+    open: async (deviceId = '') => {
+      if (microphone.problem) throw microphone.problem;
+      if (microphone.gone.includes(deviceId)) throw await notThere();
+      microphone.isOpen = true;
+    },
+    close: () => void (microphone.isOpen = false),
+    startCapture: (handler: (chunk: CaptureChunk) => void) => void (onChunk = handler),
+    stopCapture: async () => void (onChunk = null),
+    level: () => 0,
+    setMonitor: vi.fn(),
+    devices: async () => [],
+    reportedRoundTripSec: () => ROUND_TRIP,
+    measureRoundTripSec: async () => 0.05,
+    dispose() {},
+  };
+  const engine = {
+    context,
+    mixer: { setPadsLevel() {}, songInput: {} },
+    pads: { setSound() {}, trigger() {} },
+    sequencer: {
+      bpm: 120,
+      swing: 0,
+      setTempo(bpm: number) {
+        engine.sequencer.bpm = bpm;
+      },
+      setSwing() {},
+      setPattern() {},
+      setClick() {},
+      start() {},
+      stop() {},
+    },
+    song,
+    resume: async () => {},
+  };
+  useStudio.getState().attach(engine as unknown as AudioEngine);
+  attachTracks(engine as unknown as AudioEngine, microphone as unknown as MicrophoneControl);
+  await loadSongs(store);
+
+  /** Let `seconds` of sound arrive from the microphone. */
+  const hear = (seconds: number) => {
+    const frames = Math.round(seconds * RATE);
+    const startFrame = Math.round(context.currentTime * RATE);
+    context.currentTime += seconds;
+    onChunk?.({ startFrame, samples: new Float32Array(frames).fill(0.5) });
+  };
+  const settle = () => vi.advanceTimersByTimeAsync(1000);
+  /** Press Record, wait out the count-in (two seconds at 120), and sing for a while. */
+  const record = async (seconds: number) => {
+    tracks().toggleRecord();
+    await settle();
+    hear(2);
+    await vi.advanceTimersByTimeAsync(2000);
+    hear(seconds);
+  };
+  const tracks = () => useTracks.getState();
+  const clips = () => tracks().song.tracks.flatMap((t) => (t.kind === 'audio' ? t.clips : []));
+  const notice = () => useBooth.getState().notice;
+  return {
+    tracks,
+    clips,
+    notice,
+    studio: () => useStudio.getState(),
+    store,
+    song,
+    microphone,
+    restSongs,
+    hear,
+    settle,
+    record,
+    context,
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('AudioBuffer', FakeBuffer);
+  vi.stubGlobal('localStorage', fakeStorage());
+  localStorage.setItem(
+    'spindle.studio.v1',
+    serializeProject({ ...defaultProject(), bpm: 120, song: [1, 4] }),
+  );
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('the first visit', () => {
+  it('turns the beat and its chain into a song and leaves the old copy alone', async () => {
+    const old = localStorage.getItem('spindle.studio.v1');
+    const app = await start();
+    await app.settle();
+    expect(app.tracks().songs).toMatchObject([{ name: 'My song' }]);
+    expect(app.tracks().song.tracks[0]!.clips).toMatchObject([{ slot: 1 }, { slot: 4 }]);
+    expect(app.studio().project).toMatchObject({ bpm: 120, song: [] });
+    expect(localStorage.getItem('spindle.studio.v1')).toBe(old);
+  });
+
+  it('keeps a newer edit of the beat that never reached the song', async () => {
+    const app = await start();
+    // A store that lasts is what makes the song be remembered as the open one.
+    localStorage.setItem('spindle.studio.song', app.tracks().song.id);
+    localStorage.setItem('spindle.studio.v2.song', app.tracks().song.id);
+    await app.settle();
+    localStorage.setItem('spindle.studio.v2', serializeProject({ ...defaultProject(), bpm: 77 }));
+    const again = await start(app.store);
+    expect(again.tracks().song.id).toBe(app.tracks().song.id);
+    expect(again.studio().project.bpm).toBe(77);
+  });
+
+  it('does not give a song the beat of a visit when the songs could not be reached', async () => {
+    const app = await start();
+    const id = app.tracks().song.id;
+    app.studio().setTempo(77);
+    await app.settle();
+    localStorage.setItem('spindle.studio.song', id);
+    // The database would not open, so this visit has a store of its own.
+    const without = await start();
+    await without.tracks().newSong();
+    await without.settle();
+    expect(without.studio().project.bpm).not.toBe(77);
+    const again = await start(app.store);
+    expect(again.tracks().song.id).toBe(id);
+    expect(again.studio().project.bpm).toBe(77);
+  });
+
+  it('does not overwrite a song it cannot read', async () => {
+    const store = new MemoryStore();
+    const app = await start(store);
+    const future = { ...app.tracks().song, id: 'future', version: 4 } as unknown as SongDoc;
+    await store.saveSong(future);
+    localStorage.setItem('spindle.studio.song', 'future');
+    const again = await start(store);
+    await again.settle();
+    expect(again.tracks().song.id).not.toBe('future');
+    expect(await store.loadSong('future')).toEqual(future);
+  });
+});
+
+describe('recording', () => {
+  it('puts the take where it was sung, corrected for the way out and back', async () => {
+    const app = await start();
+    app.tracks().setCursor(8);
+    await app.record(3);
+    expect(app.tracks().recording).toBe('on');
+    app.tracks().toggleRecord();
+    await app.settle();
+
+    const [clip] = app.clips();
+    const correction = ROUND_TRIP + LIMITER_DELAY_SEC;
+    expect(clip).toMatchObject({ start: 8, takeId: app.tracks().song.takes[0]!.id });
+    expect(clip!.offsetSec).toBeCloseTo(2 + correction, 5);
+    expect(clip!.lengthSec).toBeCloseTo(3 - correction, 5);
+    expect(app.tracks().recording).toBe('off');
+    expect((await app.store.loadTake(clip!.takeId))!.channels[0]).toHaveLength(5000);
+
+    app.tracks().undo();
+    expect(app.clips()).toHaveLength(0);
+    expect(app.tracks().song.takes).toHaveLength(1);
+  });
+
+  it('goes to the chosen track, not to the one recorded on last', async () => {
+    const app = await start();
+    app.tracks().addTrack();
+    app.tracks().addTrack('bass');
+    const [, voice, bass] = app.tracks().song.tracks.map((track) => track.id);
+    app.tracks().toggleRecord();
+    await app.settle();
+    app.tracks().toggleRecord();
+    expect(app.tracks().armedTrackId).toBe(bass);
+
+    app.tracks().selectTrack(voice!);
+    // The lit key never points at another track, and choosing one does not switch the microphone on.
+    expect(app.tracks()).toMatchObject({ armedTrackId: null, microphone: 'closed' });
+    await app.record(3);
+    expect(app.tracks()).toMatchObject({ recordingTrackId: voice, armedTrackId: voice });
+    app.tracks().toggleRecord();
+    await app.settle();
+    expect(app.clips()).toHaveLength(1);
+
+    // A second voice: the key goes along to the new track, and the microphone stays on.
+    app.tracks().addTrack();
+    const second = app.tracks().song.tracks[3]!.id;
+    expect(app.tracks()).toMatchObject({ armedTrackId: second, microphone: 'open' });
+    await app.record(3);
+    app.tracks().toggleRecord();
+    await app.settle();
+    expect(app.tracks().song.tracks.map((track) => track.clips.length)).toEqual([2, 1, 0, 1]);
+
+    app.tracks().selectTrack(bass!);
+    expect(app.tracks()).toMatchObject({ armedTrackId: bass, microphone: 'closed' });
+    expect(app.microphone.isOpen).toBe(false);
+  });
+
+  it('goes to the armed track when the drums are chosen', async () => {
+    const app = await start();
+    app.tracks().addTrack('bass');
+    const [drums, bass] = app.tracks().song.tracks.map((track) => track.id);
+    app.tracks().toggleArm(bass!);
+    app.tracks().selectTrack(drums!);
+    expect(app.tracks().armedTrackId).toBe(bass);
+    app.tracks().toggleRecord();
+    expect(app.tracks().recordingTrackId).toBe(bass);
+  });
+
+  it('stays where it began when another track is chosen in the middle of it', async () => {
+    const app = await start();
+    app.tracks().addTrack();
+    app.tracks().addTrack('bass');
+    const [, voice, bass] = app.tracks().song.tracks.map((track) => track.id);
+    app.tracks().selectTrack(bass!);
+    app.tracks().toggleRecord();
+    app.tracks().selectTrack(voice!);
+    expect(app.tracks()).toMatchObject({ recordingTrackId: bass, armedTrackId: bass });
+    app.tracks().toggleRecord();
+    // Over, with nothing played: the key is where the next one goes, or nowhere.
+    expect(app.tracks()).toMatchObject({ selectedTrackId: voice, armedTrackId: null });
+  });
+
+  it('uses the browser’s own input when the chosen one is not plugged in, and says so', async () => {
+    const app = await start();
+    app.microphone.gone = ['usb'];
+    app.tracks().chooseInput('usb');
+    app.tracks().toggleRecord();
+    await app.settle();
+    expect(app.tracks()).toMatchObject({ recording: 'count-in', inputId: '', microphone: 'open' });
+    expect(app.notice()).toMatch(/not connected/);
+  });
+
+  it('says that the take is kept when a call interrupts it', async () => {
+    const app = await start();
+    await app.record(2);
+    app.context.state = 'interrupted';
+    app.context.dispatchEvent(new Event('statechange'));
+    // The microphone goes a moment later, when the take is already being finished.
+    await vi.advanceTimersByTimeAsync(0);
+    app.microphone.onLost!();
+    await app.settle();
+    expect(app.clips()).toHaveLength(1);
+    expect(app.notice()).toMatch(/disconnected.*kept/);
+  });
+
+  it('switches Hear yourself off when the headphones are pulled out', async () => {
+    const app = await start();
+    app.microphone.onOutputsChange!();
+    expect(app.notice()).toBeNull();
+    app.tracks().setMonitor(true);
+    app.microphone.onOutputsChange!();
+    expect(app.tracks().monitor).toBe(false);
+    expect(app.microphone.setMonitor).toHaveBeenLastCalledWith(0);
+    expect(app.notice()).toMatch(/Hear yourself” is off/);
+  });
+
+  it('uses a measured timing instead of the browser’s figure', async () => {
+    const app = await start();
+    app.tracks().addTrack();
+    app.tracks().toggleArm(app.tracks().song.tracks[1]!.id);
+    await app.settle();
+    await app.tracks().checkTiming();
+    expect(app.tracks().timingMs).toBe(50);
+    await app.record(1);
+    app.tracks().toggleRecord();
+    await app.settle();
+    expect(app.clips()[0]!.offsetSec).toBeCloseTo(2 + 0.05 + LIMITER_DELAY_SEC, 5);
+  });
+
+  it('leaves nothing behind when stopped in the count-in', async () => {
+    const app = await start();
+    app.tracks().toggleRecord();
+    await app.settle();
+    app.hear(0.5);
+    app.tracks().toggleRecord();
+    await app.settle();
+    expect(app.clips()).toHaveLength(0);
+    expect(app.tracks().song.takes).toHaveLength(0);
+    expect(app.tracks().recording).toBe('off');
+  });
+
+  it('says why, and goes back to normal, when the microphone is refused', async () => {
+    const app = await start();
+    app.microphone.problem = await refusal();
+    app.tracks().toggleRecord();
+    await app.settle();
+    expect(app.notice()).toMatch(/not allowed/);
+    expect(app.tracks()).toMatchObject({
+      recording: 'off',
+      microphone: 'closed',
+      armedTrackId: null,
+    });
+    expect(app.song.playing).toBe(false);
+  });
+
+  it('keeps the take, in its own song, when another is opened in the middle of it', async () => {
+    const app = await start();
+    const first = app.tracks().song.id;
+    await app.record(2);
+    const opened = app.tracks().newSong();
+    await app.settle();
+    await opened;
+    expect(app.tracks().song.id).not.toBe(first);
+    expect(app.clips()).toHaveLength(0);
+    await app.tracks().openSong(first);
+    expect(app.clips()).toHaveLength(1);
+  });
+
+  it('keeps the take and lets go of the microphone when the room is left', async () => {
+    const app = await start();
+    await app.record(2);
+    app.tracks().leave();
+    await app.settle();
+    expect(app.clips()).toHaveLength(1);
+    expect(app.microphone.isOpen).toBe(false);
+  });
+
+  it('keeps the take when the microphone is unplugged', async () => {
+    const app = await start();
+    await app.record(2);
+    app.microphone.onLost!();
+    await app.settle();
+    expect(app.clips()).toHaveLength(1);
+    expect(app.notice()).toMatch(/disconnected.*kept/);
+  });
+
+  it('stops at ten minutes and keeps them', async () => {
+    const app = await start();
+    await app.record(300);
+    app.hear(301);
+    await app.settle();
+    expect(app.tracks().recording).toBe('off');
+    expect(app.clips()).toHaveLength(1);
+  });
+
+  it('stops when the device is full, and keeps what fitted', async () => {
+    const app = await start();
+    await app.record(2);
+    await app.settle();
+    vi.spyOn(app.store, 'appendTake').mockRejectedValue(await full());
+    app.hear(1);
+    await app.settle();
+    expect(app.tracks().recording).toBe('off');
+    expect(app.clips()[0]!.lengthSec).toBeCloseTo(2 - ROUND_TRIP - LIMITER_DELAY_SEC, 5);
+    expect(app.notice()).toMatch(/no room/);
+  });
+
+  it('stops at once, and says why, when nothing can be kept', async () => {
+    const app = await start();
+    vi.spyOn(app.store, 'beginTake').mockRejectedValue(await full());
+    app.tracks().toggleRecord();
+    await app.settle();
+    app.hear(0.1);
+    await app.settle();
+    expect(app.tracks().recording).toBe('off');
+    expect(app.notice()).toMatch(/no room/);
+  });
+
+  it('is not restarted by a tempo change made just before it', async () => {
+    const app = await start();
+    app.tracks().togglePlay();
+    app.tracks().addTrack();
+    app.tracks().toggleArm(app.tracks().song.tracks[1]!.id);
+    await app.settle();
+    const play = vi.spyOn(app.song, 'play');
+    app.tracks().setTempo(121);
+    app.tracks().toggleRecord();
+    await app.settle();
+    expect(play.mock.calls).toEqual([[expect.objectContaining({ recording: true })]]);
+  });
+
+  it('leaves the playhead where it is when an edit comes right after a tempo change', async () => {
+    const app = await start();
+    app.tracks().togglePlay();
+    app.context.currentTime += 4;
+    expect(app.tracks().readPosition()).toBe(8);
+    app.tracks().setTempo(60);
+    app.tracks().addTrack();
+    expect(app.tracks().readPosition()).toBe(8);
+    await app.settle();
+    expect(app.tracks().readPosition()).toBe(8);
+    app.context.currentTime += 1;
+    expect(app.tracks().readPosition()).toBe(9);
+  });
+
+  it('warns that nothing is kept after a recording that is only in memory', async () => {
+    const app = await start();
+    await app.record(2);
+    app.tracks().toggleRecord();
+    await app.settle();
+    expect(app.notice()).toMatch(/not keeping songs/);
+  });
+
+  it('does not let clips or the tempo change underneath it', async () => {
+    const app = await start();
+    await app.record(1);
+    const before = app.tracks().song.tracks;
+    const loop = before[0]!.clips[0]!.id;
+    app.tracks().editClip(loop, { type: 'move', start: 20, trackId: '' });
+    app.tracks().undo();
+    app.tracks().setTempo(90);
+    app.tracks().setCursor(3);
+    expect(app.tracks().song.tracks).toBe(before);
+    expect(app.studio().project.bpm).toBe(120);
+    expect(app.tracks().cursor).toBe(0);
+  });
+});
+
+describe('notes', () => {
+  async function withInstrument() {
+    const app = await start();
+    app.tracks().addTrack('bass');
+    const trackId = app.tracks().song.tracks[1]!.id;
+    const noteClips = () => {
+      const track = app.tracks().song.tracks[1]!;
+      return track.kind === 'notes' ? track.clips : [];
+    };
+    /** Let time pass on the audio clock, at two beats a second. */
+    const beats = async (count: number) => {
+      app.context.currentTime += count / 2;
+      await vi.advanceTimersByTimeAsync(count * 500);
+    };
+    return { ...app, trackId, noteClips, beats };
+  }
+
+  it('records what is played where it was heard, without asking for the microphone', async () => {
+    const app = await withInstrument();
+    app.tracks().setCursor(8);
+    app.tracks().toggleRecord();
+    expect(app.tracks().recording).toBe('count-in');
+    await app.beats(1);
+    app.tracks().playNote(40); // Trying a key in the count-in is not part of the song.
+    app.tracks().releaseNote(40);
+    await app.beats(2.8);
+    app.tracks().playNote(48, 0.6); // A little ahead of the first beat.
+    await app.beats(1.2);
+    app.tracks().releaseNote(48);
+    expect(app.tracks().recording).toBe('on');
+    await app.beats(1);
+    app.tracks().playNote(50, 0.9);
+    await app.beats(2);
+    app.tracks().toggleRecord(); // Still held down.
+
+    expect(app.microphone.isOpen).toBe(false);
+    expect(app.tracks()).toMatchObject({ recording: 'off', playing: false });
+    const [clip] = app.noteClips();
+    expect(clip).toMatchObject({ start: 8, length: 4 });
+    expect(clip!.notes.map((n) => [n.midi, n.start, n.velocity])).toEqual([
+      [48, 0, 0.6],
+      [50, expect.closeTo(2), 0.9],
+    ]);
+    expect(clip!.notes[0]!.length).toBeCloseTo(1);
+    expect(clip!.notes[1]!.length).toBeCloseTo(2);
+    app.tracks().undo();
+    expect(app.noteClips()).toHaveLength(0);
+  });
+
+  it('adds a second pass to the first', async () => {
+    const app = await withInstrument();
+    for (const midi of [48, 60]) {
+      app.tracks().toggleRecord();
+      await app.beats(5);
+      app.tracks().playNote(midi);
+      await app.beats(1);
+      app.tracks().releaseNote(midi);
+      app.tracks().toggleRecord();
+    }
+    expect(app.noteClips()).toHaveLength(1);
+    expect(app.noteClips()[0]!.notes.map((note) => note.midi)).toEqual([48, 60]);
+  });
+
+  it('keeps what was played, and leaves no key ringing, when the room is left', async () => {
+    const app = await withInstrument();
+    app.tracks().toggleRecord();
+    await app.beats(5);
+    app.tracks().playNote(48);
+    await app.beats(1);
+    app.tracks().leave();
+    expect(app.noteClips()[0]!.notes).toHaveLength(1);
+    expect(app.song.noteOff).toHaveBeenCalledWith(app.trackId, 48);
+    expect(app.tracks()).toMatchObject({ recording: 'off', armedTrackId: null, openClipId: null });
+  });
+
+  it('keeps the notes open when a recording joins their clip to the one before', async () => {
+    const app = await withInstrument();
+    app.tracks().newNoteClip(app.trackId, 0);
+    app.tracks().newNoteClip(app.trackId, 16);
+    app.tracks().setCursor(12);
+    app.tracks().toggleRecord();
+    await app.beats(5);
+    app.tracks().playNote(48);
+    await app.beats(6);
+    app.tracks().toggleRecord();
+    expect(app.noteClips()).toHaveLength(1);
+    expect(app.tracks().openClipId).toBe(app.noteClips()[0]!.id);
+  });
+
+  it('adds nothing when there is no room for a clip', async () => {
+    const app = await start();
+    const { tracks } = app.tracks().song;
+    app.tracks().setCursor(900 / app.song.score!.secPerBeat);
+    app.tracks().openNotes();
+    expect(app.tracks().song.tracks).toBe(tracks);
+    expect(app.tracks().openClipId).toBeNull();
+  });
+
+  it('makes nothing when nothing was played', async () => {
+    const app = await withInstrument();
+    const before = app.tracks().song.tracks;
+    app.tracks().toggleRecord();
+    await app.beats(8);
+    app.tracks().toggleRecord();
+    expect(app.tracks().song.tracks).toBe(before);
+  });
+
+  it('opens the clip under the playhead, or makes a track and a clip to write in', async () => {
+    const app = await start();
+    app.tracks().setCursor(5);
+    app.tracks().openNotes();
+    const made = app.tracks().openClipId;
+    expect(app.tracks().song.tracks[1]).toMatchObject({
+      kind: 'notes',
+      clips: [{ id: made, start: 4, length: 16 }],
+    });
+    app.tracks().closeNotes();
+    app.tracks().selectClip(null);
+    app.tracks().setCursor(12);
+    app.tracks().openNotes();
+    expect(app.tracks().openClipId).toBe(made);
+    // One step takes both the track and the clip away, and the roll with them.
+    app.tracks().undo();
+    expect(app.tracks().song.tracks).toHaveLength(1);
+    expect(app.tracks().openClipId).toBeNull();
+  });
+
+  it('writes, changes and removes the chosen notes, and saves them', async () => {
+    const app = await start();
+    app.tracks().openNotes();
+    app.tracks().addNote({ midi: 60, start: 1, length: 1, velocity: 0.8 });
+    app.tracks().changeNotes({ type: 'move', beats: 1, semitones: 2 });
+    await app.settle();
+    const saved = (await app.store.loadSong(app.tracks().song.id)) as SongDoc;
+    expect(saved.tracks[1]!.clips[0]).toMatchObject({ notes: [{ midi: 62, start: 2 }] });
+    app.tracks().removeNotes();
+    expect(app.tracks().song.tracks[1]!.clips[0]).toMatchObject({ notes: [] });
+    expect(app.tracks().noteIds.size).toBe(0);
+  });
+});
+
+describe('takes', () => {
+  async function withTake() {
+    const app = await start();
+    await app.record(2);
+    app.tracks().toggleRecord();
+    await app.settle();
+    return { ...app, take: app.tracks().song.takes[0]!.id };
+  }
+
+  it('will not delete one that a clip uses, or that Undo could bring back', async () => {
+    const app = await withTake();
+    app.tracks().deleteTake(app.take);
+    expect(app.notice()).toMatch(/uses that recording/);
+    app.tracks().deleteSelected();
+    app.tracks().deleteTake(app.take);
+    expect(app.notice()).toMatch(/Undo/);
+    expect(app.tracks().song.takes).toHaveLength(1);
+  });
+
+  it('is put back where the song began in it, not at the count-in', async () => {
+    const app = await start();
+    app.tracks().setCursor(8);
+    await app.record(3);
+    app.tracks().toggleRecord();
+    await app.settle();
+    const [first] = app.clips();
+    app.tracks().deleteSelected();
+    app.tracks().placeTake(first!.takeId);
+    expect(app.clips()).toEqual([{ ...first, id: expect.any(String) }]);
+    // Still known at the next visit, and unknown for takes made before it was written down.
+    await app.settle();
+    localStorage.setItem('spindle.studio.song', app.tracks().song.id);
+    const again = await start(app.store);
+    const { startSec, ...older } = again.tracks().song.takes[0]!;
+    expect(startSec).toBeCloseTo(first!.offsetSec, 5);
+    await app.store.saveSong({ ...again.tracks().song, takes: [older], tracks: [] });
+    const third = await start(app.store);
+    third.tracks().placeTake(older.id);
+    expect(third.clips()).toMatchObject([{ offsetSec: 0, lengthSec: 5 }]);
+  });
+
+  it('is finished by the next good save when the first one failed', async () => {
+    const app = await start();
+    const finish = vi.spyOn(app.store, 'finishTake');
+    const save = vi.spyOn(app.store, 'saveSong').mockRejectedValue(new Error('disk'));
+    await app.record(2);
+    app.tracks().toggleRecord();
+    await app.settle();
+    expect(finish).not.toHaveBeenCalled();
+    save.mockRestore();
+    app.tracks().addTrack();
+    await app.settle();
+    expect(finish.mock.calls).toEqual([[app.clips()[0]!.takeId]]);
+    // So its audio goes with the song.
+    const { takeId } = app.clips()[0]!;
+    await app.tracks().deleteSong(app.tracks().song.id);
+    expect(await app.store.loadTake(takeId)).toBeNull();
+  });
+
+  it('erases one for good once no song lists it', async () => {
+    const app = await withTake();
+    app.tracks().deleteSelected();
+    const copied = app.tracks().duplicateSong();
+    await app.settle();
+    await copied;
+    // The copy has no undo of its own, so the take can go from there; the first song still has it.
+    app.tracks().deleteTake(app.take);
+    await app.settle();
+    expect(await app.store.loadTake(app.take)).not.toBeNull();
+    const first = app.tracks().songs.find((song) => song.id !== app.tracks().song.id)!;
+    await app.tracks().deleteSong(first.id);
+    expect(await app.store.loadTake(app.take)).toBeNull();
+  });
+
+  it('goes back where it was being made after the app was cut off', async () => {
+    const app = await start();
+    await app.record(2);
+    await app.settle();
+    const songId = app.tracks().song.id;
+    const unfinished = [
+      {
+        take: {
+          ...app.tracks().song.takes[0],
+          id: 'lost',
+          name: 'Lost',
+          kind: 'recording' as const,
+          sampleRate: RATE,
+          frames: 0,
+          channels: 1 as const,
+          createdAt: 0,
+        },
+        place: { songId, trackId: 'gone', startBeat: 4, offsetSec: 1 },
+      },
+    ];
+    app.tracks().toggleRecord();
+    await app.settle();
+    await app.store.beginTake(unfinished[0]!.take, unfinished[0]!.place);
+    await app.store.appendTake('lost', [new Float32Array(3000)]);
+    vi.spyOn(app.store, 'unfinishedTakes').mockResolvedValue(unfinished);
+    localStorage.setItem('spindle.studio.song', songId);
+    const again = await start(app.store);
+    expect(again.tracks().unfinished).toHaveLength(1);
+    await again.tracks().keepUnfinished();
+    const clip = again.clips().find((each) => each.takeId === 'lost') as AudioClip;
+    expect(clip).toMatchObject({ start: 4, offsetSec: 1, lengthSec: 2 });
+    expect(again.tracks().song.takes.find((take) => take.id === 'lost')?.startSec).toBe(1);
+    expect(again.tracks().unfinished).toHaveLength(0);
+  });
+
+  it('gets a track of its own after a crash when something newer is where it was', async () => {
+    const app = await withTake();
+    const [good] = app.clips();
+    const trackId = app.tracks().song.tracks[1]!.id;
+    const songId = app.tracks().song.id;
+    const take = { ...app.tracks().song.takes[0]!, id: 'lost', name: 'Lost', frames: 3000 };
+    const place = { songId, trackId, startBeat: 1, offsetSec: 1 };
+    await app.store.beginTake(take, place);
+    await app.store.appendTake('lost', [new Float32Array(3000)]);
+    vi.spyOn(app.store, 'unfinishedTakes').mockResolvedValue([{ take, place }]);
+    localStorage.setItem('spindle.studio.song', songId);
+    const again = await start(app.store);
+    await again.tracks().keepUnfinished();
+    expect(again.tracks().song.tracks).toHaveLength(3);
+    expect(again.clips()).toMatchObject([good, { start: 1, takeId: 'lost' }]);
+  });
+});
+
+describe('a recording that cannot be read', () => {
+  it('is shown as having no sound rather than as loading for ever', async () => {
+    const app = await start();
+    await app.record(2);
+    app.tracks().toggleRecord();
+    await app.settle();
+    const { takeId } = app.clips()[0]!;
+    localStorage.setItem('spindle.studio.song', app.tracks().song.id);
+    vi.spyOn(app.store, 'loadTake').mockResolvedValue(null);
+    const again = await start(app.store);
+    await again.settle();
+    expect(again.tracks().peaks.get(takeId)?.peaks).toHaveLength(0);
+    expect(again.notice()).toMatch(/could not be read/);
+  });
+});
+
+describe('importing', () => {
+  const file = () => new File(['x'], 'Voice.wav', { type: 'audio/wav' });
+  const decoded = {
+    audio: { sampleRate: RATE, channels: [new Float32Array(2000).fill(0.1)] },
+    meta: { title: 'Voice' },
+  };
+
+  it('never replaces a clip because there was no room for another track', async () => {
+    const app = await start();
+    await app.record(2);
+    app.tracks().toggleRecord();
+    await app.settle();
+    while (app.tracks().song.tracks.length < 16) app.tracks().addTrack();
+    const last = app.tracks().song.tracks.at(-1)!.id;
+    app.tracks().editClip(app.clips()[0]!.id, { type: 'move', start: 0, trackId: last });
+    const before = app.clips();
+    const local = await import('@/sources/local');
+    vi.spyOn(local, 'decodeAudioFile').mockResolvedValue(decoded as never);
+    await app.tracks().importFiles([file()], undefined, 0);
+    expect(app.clips()).toEqual(before);
+    expect(app.tracks().song.takes.map((take) => take.name)).toContain('Voice');
+    expect(app.notice()).toMatch(/Recordings/);
+  });
+
+  it('keeps a file that finished reading after a recording had begun', async () => {
+    const app = await start();
+    const local = await import('@/sources/local');
+    let finish: (value: never) => void = () => undefined;
+    vi.spyOn(local, 'decodeAudioFile').mockReturnValue(
+      new Promise((resolve) => (finish = resolve)),
+    );
+    const importing = app.tracks().importFiles([file()]);
+    await app.record(2);
+    finish(decoded as never);
+    await importing;
+    expect(app.tracks().song.takes.map((take) => take.name)).toContain('Voice');
+    expect(app.notice()).toMatch(/Recordings/);
+    app.tracks().toggleRecord();
+    await app.settle();
+    expect(app.tracks().song.takes).toHaveLength(2);
+  });
+});
+
+describe('songs', () => {
+  it('lets go of the microphone when another song is opened', async () => {
+    const app = await start();
+    app.tracks().addTrack();
+    app.tracks().toggleArm(app.tracks().song.tracks[1]!.id);
+    await app.settle();
+    expect(app.microphone.isOpen).toBe(true);
+    await app.tracks().newSong();
+    expect(app.microphone.isOpen).toBe(false);
+    expect(app.tracks()).toMatchObject({ armedTrackId: null, microphone: 'closed' });
+  });
+
+  it('does not leave unsaved work behind without being told to', async () => {
+    const app = await start();
+    const id = app.tracks().song.id;
+    vi.spyOn(app.store, 'saveSong').mockRejectedValue(await full());
+    app.tracks().addTrack();
+    await app.tracks().newSong();
+    expect(app.tracks().song.id).toBe(id);
+    expect(app.notice()).toMatch(/Export it/);
+    await app.tracks().newSong();
+    expect(app.tracks().song.id).not.toBe(id);
+  });
+
+  it('does not complain about recordings it stopped reading because another song was opened', async () => {
+    const app = await start();
+    await app.record(2);
+    app.tracks().toggleRecord();
+    await app.settle();
+    const first = app.tracks().song.id;
+    await app.tracks().newSong();
+    const second = app.tracks().song.id;
+    await app.tracks().openSong(first);
+    await app.tracks().openSong(second);
+    await app.settle();
+    expect(app.notice()).not.toMatch(/could not be read/);
+  });
+
+  it('swaps the beat with the song and never leaves the app without one', async () => {
+    const app = await start();
+    const first = app.tracks().song.id;
+    await app.tracks().newSong();
+    app.studio().setTempo(140);
+    await app.tracks().openSong(first);
+    expect(app.studio().project.bpm).toBe(120);
+    const other = app.tracks().songs.find((song) => song.id !== first)!;
+    await app.tracks().openSong(other.id);
+    expect(app.studio().project.bpm).toBe(140);
+    await app.tracks().deleteSong(other.id);
+    expect(app.tracks().song.id).toBe(first);
+    await app.tracks().deleteSong(first);
+    expect(app.tracks().songs).toHaveLength(1);
+    expect(app.tracks().song.id).not.toBe(first);
+  });
+
+  it('can be left when a take in it could not be kept, once that has been said', async () => {
+    const app = await start();
+    const id = app.tracks().song.id;
+    vi.spyOn(app.store, 'appendTake').mockRejectedValue(await full());
+    app.tracks().toggleRecord();
+    await app.settle();
+    app.hear(5);
+    await app.settle();
+    expect(app.clips()).toHaveLength(1);
+    await app.tracks().newSong();
+    expect(app.tracks().song.id).toBe(id);
+    await app.tracks().newSong();
+    expect(app.tracks().song.id).not.toBe(id);
+  });
+
+  it('keeps an edit made while the next song is on its way', async () => {
+    const app = await start();
+    const first = app.tracks().song.id;
+    await app.tracks().newSong();
+    const second = app.tracks().song.id;
+    // A library that takes its time.
+    const slowly = () => new Promise((resolve) => setTimeout(resolve, 10));
+    const { saveSong, loadSong } = app.store;
+    vi.spyOn(app.store, 'saveSong').mockImplementation((song) =>
+      slowly().then(() => saveSong.call(app.store, song)),
+    );
+    vi.spyOn(app.store, 'loadSong').mockImplementation((id) =>
+      slowly().then(() => loadSong.call(app.store, id)),
+    );
+    const opening = app.tracks().openSong(first);
+    for (let i = 0; i < 4 && app.tracks().song.id === second; i += 1) {
+      app.tracks().addTrack();
+      await vi.advanceTimersByTimeAsync(8);
+    }
+    await app.settle();
+    await opening;
+    expect(app.tracks().song.id).toBe(first);
+    const back = app.tracks().openSong(second);
+    await app.settle();
+    await back;
+    expect(app.tracks().song.tracks).toHaveLength(5);
+  });
+
+  it('says once that a song cannot be saved, not at every edit', async () => {
+    const app = await start();
+    vi.spyOn(app.store, 'saveSong').mockRejectedValue(await full());
+    app.tracks().addTrack();
+    await app.settle();
+    expect(app.notice()).toMatch(/no room/);
+    const { useBooth } = await import('./booth');
+    useBooth.getState().dismissNotice();
+    app.tracks().addTrack();
+    await app.settle();
+    expect(app.notice()).toBeNull();
+  });
+});
+
+describe('closing the app', () => {
+  /** A page that can be hidden and left. Nothing it starts then gets to finish. */
+  function page() {
+    const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+    vi.stubGlobal('document', document);
+    vi.stubGlobal('window', new EventTarget());
+    return {
+      hide() {
+        document.visibilityState = 'hidden';
+        document.dispatchEvent(new Event('visibilitychange'));
+      },
+      leave: () => void window.dispatchEvent(new Event('pagehide')),
+    };
+  }
+  const lastingApp = async () => {
+    const app = await start(lastingStore());
+    await app.settle();
+    return app;
+  };
+
+  it('keeps an edit made just before a reload', async () => {
+    const { leave } = page();
+    const app = await lastingApp();
+    app.tracks().addTrack('bass');
+    app.tracks().renameSong('Late');
+    vi.spyOn(app.store, 'saveSong').mockReturnValue(new Promise(() => undefined));
+    app.tracks().addTrack();
+    leave();
+    vi.restoreAllMocks();
+    const again = await start(app.store);
+    expect(again.tracks().song.name).toBe('Late');
+    expect(again.tracks().song.tracks.map((track) => track.kind)).toEqual([
+      'drums',
+      'notes',
+      'audio',
+    ]);
+    // It is in the library now, and nowhere else.
+    expect(await app.store.loadSong(again.tracks().song.id)).toMatchObject({ name: 'Late' });
+    expect(localStorage.getItem('spindle.studio.unsaved')).toBeNull();
+  });
+
+  it('writes nothing twice when there is nothing new, or while the app is in use', async () => {
+    const { hide, leave } = page();
+    const app = await lastingApp();
+    const write = vi.spyOn(localStorage, 'setItem');
+    const wrote = () => write.mock.calls.filter(([key]) => key === 'spindle.studio.unsaved').length;
+    app.tracks().addTrack();
+    await app.settle();
+    hide();
+    leave();
+    expect(wrote()).toBe(0);
+    app.tracks().addTrack();
+    hide();
+    leave();
+    expect(wrote()).toBe(1);
+    // Only put away for a moment: the library has it, so the copy goes.
+    await app.settle();
+    expect(localStorage.getItem('spindle.studio.unsaved')).toBeNull();
+  });
+
+  it('never puts an older copy, or a deleted song, back', async () => {
+    const { leave } = page();
+    const app = await lastingApp();
+    app.tracks().addTrack();
+    leave();
+    const copy = localStorage.getItem('spindle.studio.unsaved')!;
+    await app.settle();
+    app.tracks().addTrack();
+    await app.settle();
+    localStorage.setItem('spindle.studio.unsaved', copy);
+    const again = await start(app.store);
+    expect(again.tracks().song.tracks).toHaveLength(3);
+
+    again.tracks().addTrack();
+    leave();
+    vi.spyOn(app.store, 'saveSong').mockRejectedValue(new Error('disk'));
+    await again.tracks().deleteSong(again.tracks().song.id);
+    expect(localStorage.getItem('spindle.studio.unsaved')).toBeNull();
+  });
+
+  it('leaves alone what belongs to the copy of the app in the other tab', async () => {
+    const { leave } = page();
+    const app = await start();
+    await app.settle();
+    app.tracks().addTrack();
+    leave();
+    expect(localStorage.getItem('spindle.studio.unsaved')).toBeNull();
+  });
+
+  it('keeps the notes of a recording that was still going on', async () => {
+    const { leave } = page();
+    const app = await lastingApp();
+    app.tracks().addTrack('bass');
+    app.tracks().toggleRecord();
+    app.context.currentTime += 3;
+    await vi.advanceTimersByTimeAsync(3000);
+    app.tracks().playNote(48);
+    app.context.currentTime += 1;
+    leave();
+    const again = await start(app.store);
+    expect(again.tracks().song.tracks[1]!.clips).toMatchObject([{ notes: [{ midi: 48 }] }]);
+  });
+
+  it('for a new version waits until the recording is over and saved', async () => {
+    const app = await start();
+    await app.record(2);
+    let rested: boolean | null = null;
+    void app.restSongs().then((saved) => (rested = saved));
+    await app.settle();
+    expect(rested).toBeNull();
+    app.tracks().toggleRecord();
+    await app.settle();
+    expect(rested).toBe(true);
+    expect(await app.store.loadSong(app.tracks().song.id)).toMatchObject({
+      takes: [{ id: app.clips()[0]!.takeId }],
+    });
+    vi.spyOn(app.store, 'saveSong').mockRejectedValue(await full());
+    app.tracks().addTrack();
+    expect(await app.restSongs()).toBe(false);
+  });
+});
+
+describe('lasting storage', () => {
+  it('is asked for once, when there is something to keep', async () => {
+    const persist = vi.fn(async () => true);
+    vi.stubGlobal('navigator', { storage: { persist } });
+    const app = await start(lastingStore());
+    await app.settle();
+    app.tracks().addTrack('bass');
+    await app.settle();
+    expect(persist).not.toHaveBeenCalled();
+    app.tracks().openNotes();
+    app.tracks().addNote({ midi: 48, start: 0, length: 1, velocity: 0.8 });
+    await app.settle();
+    expect(persist).toHaveBeenCalledTimes(1);
+    app.tracks().addNote({ midi: 50, start: 1, length: 1, velocity: 0.8 });
+    await app.settle();
+    await app.record(1);
+    expect(persist).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('mixing', () => {
+  it('drags a knob as one step to undo, and each knob as its own', async () => {
+    const app = await start();
+    const id = app.tracks().song.tracks[0]!.id;
+    const eq = () => app.tracks().song.tracks[0]!.effects;
+    for (const lowDb of [1, 2, 3]) app.tracks().changeEffects(id, { eq: { on: true, lowDb } });
+    app.tracks().changeEffects(id, { reverb: 0.5 });
+    expect(eq()).toMatchObject({ eq: { on: true, lowDb: 3 }, reverb: 0.5 });
+    app.tracks().undo();
+    expect(eq()).toMatchObject({ eq: { lowDb: 3 }, reverb: 0 });
+    app.tracks().undo();
+    expect(eq().eq).toMatchObject({ on: false, lowDb: 0 });
+  });
+
+  it('keeps the reverb and delay of the song with it', async () => {
+    const app = await start();
+    app.tracks().setSpace({ reverb: 'hall' });
+    await app.settle();
+    const saved = (await app.store.loadSong(app.tracks().song.id)) as SongDoc;
+    expect(saved.space.reverb).toBe('hall');
+  });
+});
+
+describe('tuning', () => {
+  afterEach(() => {
+    vi.doUnmock('@/analysis/voice-work');
+    vi.doUnmock('@/engine/tracks/render');
+  });
+
+  /** A song with a recording on a track, and a tuner and an export whose work is over when the test says so. */
+  async function sung() {
+    const held = { finish: () => {}, fail: () => {} };
+    const renders: SongRender[] = [];
+    vi.doMock('@/analysis/voice-work', () => ({
+      listenForPitch: () => Promise.resolve({ hopSec: 0.005, hz: [], level: [] }),
+      tuneInBackground: (channels: readonly Float32Array[]) =>
+        new Promise((resolve, reject) => {
+          held.finish = () => resolve(channels.map((samples) => samples.map((x) => -x)));
+          held.fail = () => reject(new Error('no memory'));
+        }),
+    }));
+    vi.doMock('@/engine/tracks/render', () => ({
+      renderSong: (render: SongRender) => {
+        renders.push(render);
+        return { done: Promise.reject(new Error('not here')), progress: () => 0, cancel() {} };
+      },
+    }));
+    const app = await start();
+    vi.spyOn(app.song, 'setBuffer');
+    await app.record(2);
+    app.tracks().toggleRecord();
+    await app.settle();
+    const track = app.tracks().song.tracks[1]!.id;
+    const take = app.clips()[0]!.takeId;
+    app.tracks().setTuning(track, { on: true });
+    await app.settle();
+    const played = () => app.song.score!.events.map((event) => event.bufferId);
+    return { ...app, held, renders, track, take, played };
+  }
+
+  it('is heard as soon as it is made, and made again for another scale', async () => {
+    const app = await sung();
+    expect(app.tracks().tuningTracks).toEqual(new Set([app.track]));
+    expect(app.played()).toEqual([app.take]);
+    app.held.finish();
+    await app.settle();
+    const [tuned] = app.played();
+    expect(tuned).not.toBe(app.take);
+    expect(app.song.setBuffer).toHaveBeenLastCalledWith(tuned, expect.anything());
+    expect(app.tracks().tuningTracks.size).toBe(0);
+
+    app.tracks().setScale({ root: 0, mode: 'major' });
+    expect(app.tracks().tuningTracks.size).toBe(1);
+    expect(app.played()).toEqual([tuned]);
+    await app.settle();
+    app.held.finish();
+    await app.settle();
+    expect(app.played()).toEqual([expect.stringContaining('0-major')]);
+    expect(app.song.setBuffer).toHaveBeenCalledWith(tuned, null);
+
+    // The scale, and then the tuning.
+    app.tracks().undo();
+    expect(app.tracks().song.scale).toBeNull();
+    app.tracks().undo();
+    expect(app.played()).toEqual([app.take]);
+  });
+
+  it('is given up when another song is opened', async () => {
+    const app = await sung();
+    await app.tracks().newSong();
+    app.held.finish();
+    await app.settle();
+    expect(app.tracks().tuningTracks.size).toBe(0);
+    expect(app.song.setBuffer).not.toHaveBeenCalledWith(
+      expect.stringContaining('tuned'),
+      expect.objectContaining({ sampleRate: RATE }),
+    );
+  });
+
+  it('is waited for by an export', async () => {
+    const app = await sung();
+    void app.tracks().exportSong({ sampleRate: 48000, bits: 16 });
+    await app.settle();
+    expect(app.renders).toHaveLength(0);
+    expect(app.tracks().exporting).toBe('song');
+    app.held.finish();
+    await app.settle();
+    const [render] = app.renders;
+    const [event] = render!.score.events;
+    expect(event!.bufferId).toContain('tuned');
+    expect([...render!.buffers.keys()]).toEqual([event!.bufferId]);
+  });
+
+  it('stops an export when it cannot be done, unless its track is not heard', async () => {
+    const app = await sung();
+    const exporting = app.tracks().exportSong({ sampleRate: 48000, bits: 16 });
+    await app.settle();
+    app.held.fail();
+    await app.settle();
+    expect(await exporting).toBe(false);
+    expect(app.renders).toHaveLength(0);
+    expect(app.notice()).toMatch(/could not be tuned.*mute it/);
+    app.tracks().toggleMute(app.track);
+    void app.tracks().exportSong({ sampleRate: 48000, bits: 16 });
+    await app.settle();
+    expect(app.renders).toHaveLength(1);
+  });
+});
+
+describe('automation', () => {
+  it('draws on the line being shown, and only then', async () => {
+    const app = await start();
+    const id = app.tracks().song.tracks[0]!.id;
+    const line = () =>
+      app.tracks().song.tracks[0]!.automation.volume?.map((p) => [p.beat, p.value]);
+    expect(app.tracks().addPoint(id, 4, 0.5)).toBe(false);
+    app.tracks().showAutomation('volume');
+    expect(app.tracks().addPoint(id, 4, 0.5)).toBe(true);
+    const { selectedPoint } = app.tracks();
+    app.tracks().movePoint(id, selectedPoint!.pointId, { beat: 6, value: 0.25 });
+    expect(line()).toEqual([[6, 0.25]]);
+    app.tracks().removePoint();
+    expect(line()).toBeUndefined();
+    expect(app.tracks().selectedPoint).toBeNull();
+    app.tracks().undo();
+    expect(line()).toEqual([[6, 0.25]]);
+    app.tracks().clearLine(id);
+    expect(line()).toBeUndefined();
+  });
+
+  it('gives way to the notes of a clip, and closes them', async () => {
+    const app = await start();
+    app.tracks().addTrack('bass');
+    app.tracks().showAutomation('pan');
+    app.tracks().openNotes();
+    const { openClipId } = app.tracks();
+    expect(openClipId).not.toBeNull();
+    expect(app.tracks().automation).toBeNull();
+    app.tracks().showAutomation('pan');
+    expect(app.tracks().openClipId).toBeNull();
+    expect(app.tracks().automation).toBe('pan');
+    app.tracks().openNotes(openClipId!);
+    expect(app.tracks().automation).toBeNull();
+  });
+
+  it('does not outlast its song, or a visit to another room', async () => {
+    const app = await start();
+    const draw = () => {
+      app.tracks().showAutomation('volume');
+      app.tracks().addPoint(app.tracks().song.tracks[0]!.id, 4, 0.5);
+      expect(app.tracks().selectedPoint).not.toBeNull();
+    };
+    draw();
+    await app.tracks().newSong();
+    expect(app.tracks()).toMatchObject({ automation: null, selectedPoint: null });
+    draw();
+    app.tracks().leave();
+    expect(app.tracks()).toMatchObject({ automation: null, selectedPoint: null });
+  });
+});
+
+describe('the song as a file', () => {
+  /** What the browser was handed to save. */
+  function downloads() {
+    const saved: { name: string; blob: Blob }[] = [];
+    let last: Blob;
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+      last = blob as Blob;
+      return 'blob:x';
+    });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    vi.stubGlobal('document', {
+      createElement: () => {
+        const link = {
+          href: '',
+          download: '',
+          click: () => saved.push({ name: link.download, blob: last }),
+          remove: () => undefined,
+        };
+        return link;
+      },
+      body: { appendChild: () => undefined },
+    });
+    return saved;
+  }
+
+  async function sung() {
+    const app = await start();
+    app.tracks().addTrack();
+    app.tracks().toggleArm(app.tracks().song.tracks.at(-1)!.id);
+    await app.record(2);
+    app.tracks().toggleRecord();
+    await app.settle();
+    const saved = downloads();
+    expect(await app.tracks().saveProject()).toBe(true);
+    expect(saved[0]!.name).toBe('My song.spindle');
+    expect(app.tracks().exporting).toBe(false);
+    return { app, file: new File([saved[0]!.blob], 'My song.spindle') };
+  }
+
+  it('saves everything and opens as a second song with the same sound', async () => {
+    const { app, file } = await sung();
+    const before = app.tracks().song;
+    expect(await app.tracks().openProject(file)).toBe(true);
+    const after = app.tracks().song;
+    expect(after.id).not.toBe(before.id);
+    expect(after.name).toBe('My song 2');
+    expect(
+      app
+        .tracks()
+        .songs.map((s) => s.name)
+        .sort(),
+    ).toEqual(['My song', 'My song 2']);
+    expect(app.clips()).toHaveLength(1);
+    const take = app.clips()[0]!.takeId;
+    expect(take).not.toBe(before.takes[0]!.id);
+    const [a, b] = [await app.store.loadTake(before.takes[0]!.id), await app.store.loadTake(take)];
+    expect(b).toEqual(a);
+    expect(app.tracks().exporting).toBe(false);
+  });
+
+  it('says so and changes nothing for a file that is not a song', async () => {
+    const { app, file } = await sung();
+    const id = app.tracks().song.id;
+    const damaged = new File([(await file.arrayBuffer()).slice(0, 500)], 'x.spindle');
+    expect(await app.tracks().openProject(damaged)).toBe(false);
+    expect(app.notice()).toMatch(/damaged/);
+    expect(app.tracks().song.id).toBe(id);
+    expect(app.tracks().songs).toHaveLength(1);
+  });
+
+  it.each(['appendTake', 'saveSong'] as const)(
+    'leaves nothing behind when %s finds the device full',
+    async (method) => {
+      const { app, file } = await sung();
+      const id = app.tracks().song.id;
+      const begun = vi.spyOn(app.store, 'beginTake');
+      const error = await full();
+      const real = app.store[method].bind(app.store) as (...args: unknown[]) => Promise<void>;
+      vi.spyOn(app.store, method).mockImplementation(async (...args: unknown[]) => {
+        // The open song can still be saved: only what comes from the file does not fit.
+        const [first] = args;
+        if (typeof first === 'object' && (first as SongDoc).id === id) return real(...args);
+        throw error;
+      });
+      expect(await app.tracks().openProject(file)).toBe(false);
+      expect(app.notice()).toMatch(/not enough room/);
+      expect(app.tracks().song.id).toBe(id);
+      expect(await app.store.songs()).toHaveLength(1);
+      expect(await app.store.loadTake(begun.mock.calls[0]![0].id)).toBeNull();
+    },
+  );
+
+  it('has the whole of a recording that the device had room for only the start of', async () => {
+    const app = await start();
+    app.tracks().addTrack();
+    app.tracks().toggleArm(app.tracks().song.tracks.at(-1)!.id);
+    app.tracks().toggleRecord();
+    await app.settle();
+    // Two seconds of count-in fit, and then nothing does.
+    app.hear(2);
+    await app.settle();
+    vi.spyOn(app.store, 'appendTake').mockRejectedValue(await full());
+    app.hear(3);
+    await app.settle();
+    const [clip] = app.clips();
+    const { frames } = app.tracks().song.takes[0]!;
+    expect(frames).toBe(5000);
+    const saved = downloads();
+    expect(await app.tracks().saveProject()).toBe(true);
+    const packed = unpackProject(new Uint8Array(await saved[0]!.blob.arrayBuffer()))!;
+    expect([...packed.audio.values()][0]!.channels[0]).toHaveLength(frames);
+    expect(packed.song.tracks[1]!.clips).toMatchObject([{ lengthSec: clip!.lengthSec }]);
+  });
+
+  it('names a recording that cannot be read and saves no file', async () => {
+    const app = await start();
+    app.tracks().addTrack();
+    app.tracks().toggleArm(app.tracks().song.tracks.at(-1)!.id);
+    await app.record(2);
+    app.tracks().toggleRecord();
+    await app.settle();
+    const name = app.tracks().song.takes[0]!.name;
+    // Another visit, where the take is not in memory and the device has lost it.
+    await app.tracks().newSong();
+    vi.spyOn(app.store, 'loadTake').mockResolvedValue(null);
+    await app.tracks().openSong(app.tracks().songs.find((s) => s.name === 'My song')!.id);
+    await app.settle();
+    const saved = downloads();
+    expect(await app.tracks().saveProject()).toBe(false);
+    expect(app.notice()).toContain(name);
+    expect(saved).toHaveLength(0);
+  });
+});
+
+describe('undo of what the whole song shares', () => {
+  it('takes back the scale and the space, a step each, and nothing else', async () => {
+    const app = await start();
+    app.tracks().addTrack();
+    const { tracks, space, scale } = app.tracks().song;
+    app.tracks().setSpace({ reverb: 'hall' });
+    app.tracks().setScale({ root: 2, mode: 'major' });
+    app.tracks().undo();
+    expect(app.tracks().song).toMatchObject({ scale, space: { ...space, reverb: 'hall' } });
+    app.tracks().undo();
+    expect(app.tracks().song).toMatchObject({ scale, space, tracks });
+    app.tracks().redo();
+    app.tracks().redo();
+    expect(app.tracks().song.scale).toEqual({ root: 2, mode: 'major' });
+    expect(app.tracks().song.space.reverb).toBe('hall');
+    expect(app.tracks().canRedo).toBe(false);
+  });
+
+  it('is one step for a drag, and none for choosing what is there', async () => {
+    const app = await start();
+    const { space } = app.tracks().song;
+    app.tracks().setSpace({ reverb: space.reverb });
+    app.tracks().setScale(null);
+    expect(app.tracks().canUndo).toBe(false);
+    for (const delayRepeats of [0.4, 0.5, 0.6]) app.tracks().setSpace({ delayRepeats });
+    app.tracks().undo();
+    expect(app.tracks().song.space).toEqual(space);
+    expect(app.tracks().canUndo).toBe(false);
+  });
+});
