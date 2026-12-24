@@ -266,6 +266,24 @@ describe('on a full device', () => {
     expect(app.notice()).toMatch(/“New song” .*not.*kept/);
   });
 
+  it('asks again before it leaves what was made since it asked', async () => {
+    const { device, app, original } = await withSong();
+    device.isBroken = true;
+    app.tracks().addTrack();
+    await app.settle();
+    await finished(app.tracks().newSong());
+    expect(app.notice()).toMatch(/not all saved/);
+    // They stay, and go on working.
+    app.hush();
+    app.tracks().addTrack();
+    await app.settle();
+    await finished(app.tracks().newSong());
+    expect(app.tracks().song.id).toBe(original);
+    expect(app.notice()).toMatch(/not all saved/);
+    await finished(app.tracks().newSong());
+    expect(app.tracks().song.id).not.toBe(original);
+  });
+
   it('a new song is saved as soon as there is room again', async () => {
     const { device, app, original } = await withSong();
     device.isFull = true;
@@ -310,6 +328,56 @@ describe('on a full device', () => {
     app.tracks().addTrack();
     await app.settle();
     expect(app.notice()).toMatch(/could not be saved/);
+  });
+});
+
+describe('recordings that nothing plays any more', () => {
+  it('are let go of once they are on the device, but for what the next undo needs', async () => {
+    const { app } = await withSong();
+    for (const id of ['b', 'c', 'd']) {
+      await app.record(id);
+      app.tracks().placeTake(id);
+      await app.settle();
+      app.tracks().undo();
+      await app.settle();
+    }
+    // One is on a pad, and one comes back with Redo.
+    expect([...app.buffers.keys()].sort()).toEqual(['a', 'd']);
+    app.tracks().addTrack();
+    await app.settle();
+    expect([...app.buffers.keys()]).toEqual(['a']);
+    // They are not gone: each is there again as soon as it is played.
+    app.tracks().placeTake('b');
+    await app.settle();
+    expect(app.buffers.has('b')).toBe(true);
+    app.tracks().undo();
+    app.tracks().addTrack();
+    await app.settle();
+    expect(app.buffers.has('b')).toBe(false);
+  });
+
+  it('come back with an undo that goes further', async () => {
+    const { app } = await withSong();
+    await app.record('b');
+    app.tracks().placeTake('b');
+    await app.settle();
+    const track = app.tracks().song.tracks.find(({ kind }) => kind === 'audio')!;
+    app.tracks().removeTrack(track.id);
+    app.tracks().addTrack();
+    app.tracks().addTrack();
+    await app.settle();
+    expect(app.buffers.has('b')).toBe(false);
+    for (let i = 0; i < 3; i += 1) app.tracks().undo();
+    await app.settle();
+    expect(app.buffers.has('b')).toBe(true);
+  });
+
+  it('stay as long as they are not on the device', async () => {
+    const { device, app } = await withSong();
+    device.isBroken = true;
+    await app.record('b');
+    await app.settle();
+    expect(app.buffers.has('b')).toBe(true);
   });
 });
 
@@ -667,7 +735,10 @@ describe('an app that was closed before a song was saved', () => {
     };
     Object.assign(device, { tidy });
     device.log.length = 0;
+    const finish = vi.spyOn(device, 'finishTake');
     const again = await visit(device);
+    // They are the song's now: deleted with it, and not offered again as something cut short.
+    expect(finish.mock.calls.map(([id]) => id)).toEqual(expect.arrayContaining(['a', 'b']));
     // What no song lists is cleared away first, which may make the room it takes, and they are not.
     expect(spared).toEqual([['a', 'b']]);
     expect(device.log.slice(0, 2)).toEqual(['tidy', 'save One']);

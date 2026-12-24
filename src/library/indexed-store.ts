@@ -300,9 +300,10 @@ export class IndexedStore implements SongStore {
       const takes = tx.objectStore(TAKES);
       for (const record of await result<TakeRecord[]>(takes.getAll())) {
         if (record.session === this.session || live.has(lockName(record.session))) continue;
-        if (spared.has(record.id)) continue;
         if (await isListed(tx, record.id)) {
           if (!record.finished) takes.put({ ...record, finished: true } satisfies TakeRecord);
+        } else if (spared.has(record.id)) {
+          continue;
         } else if (record.finished || !record.place || record.frames === 0) {
           await eraseTake(tx, record.id);
         }

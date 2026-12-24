@@ -19,6 +19,8 @@ import { MissingAudioError, packProject, unpackProject } from '@/studio/tracks/p
 import { useBooth } from './booth';
 import { renderWith } from './master';
 
+const WAIT_TO_OPEN = 'Wait until recording or exporting is over, then open the file.';
+
 export const PROJECT_EXTENSION = '.spindle';
 
 /** Far longer than a file name needs to be, and short enough for every file system. */
@@ -250,7 +252,7 @@ export function songFiles(host: SongFilesHost) {
 
   async function openProject(given?: File): Promise<boolean> {
     if (!host.free()) {
-      host.notify('Wait until recording or exporting is over, then open the file.');
+      host.notify(WAIT_TO_OPEN);
       return false;
     }
     // Before anything is waited for: browsers only open the picker straight from a press.
@@ -260,7 +262,12 @@ export function songFiles(host: SongFilesHost) {
 
   async function openFile(file: File): Promise<boolean> {
     const store = host.store();
-    if (!store || !host.free()) return false;
+    if (!store) return false;
+    if (!host.free()) {
+      // It was, when the file was chosen.
+      host.notify(WAIT_TO_OPEN);
+      return false;
+    }
     const wanted = host.begin('project');
     const stored: string[] = [];
     let added = false;
