@@ -39,6 +39,9 @@ export interface RenderingSong {
  */
 const PART_SEC = 0.5;
 
+/** A new limiter starts out shut and opens over about 150 ms. It is given that before the first beat. */
+const WARM_UP_SEC = 0.25;
+
 /** Echoes that would go on for longer than the file does are faded out over this. */
 const FADE_SEC = 2;
 
@@ -49,9 +52,12 @@ const FADE_SEC = 2;
 export function renderSong(song: SongRender): RenderingSong {
   const { score, strips, space, buffers, kit, sampleRate, limiter = true } = song;
   const tail = songTailSec(space, strips, score.secPerBeat, score.rides);
-  const seconds = score.endSec + tail;
-  const held = limiter ? Math.round(LIMITER_DELAY_SEC * sampleRate) : 0;
-  const frames = Math.ceil(seconds * sampleRate) + held;
+  // On a whole frame, so that everything lands where it does without one.
+  const warmUp = limiter ? Math.round(WARM_UP_SEC * sampleRate) : 0;
+  const startSec = warmUp / sampleRate;
+  const seconds = startSec + score.endSec + tail;
+  const before = limiter ? warmUp + Math.floor(LIMITER_DELAY_SEC * sampleRate) : 0;
+  const frames = Math.ceil((score.endSec + tail) * sampleRate) + before;
   const context = new OfflineAudioContext(2, frames, sampleRate);
   let cancelled = false;
   let clear = () => {};
@@ -72,7 +78,7 @@ export function renderSong(song: SongRender): RenderingSong {
     player.setScore(score);
     // Firefox cannot stop an offline clock. There the whole song is laid down at once.
     if (typeof context.suspend === 'function') {
-      player.playOffline(PART_SEC * 2);
+      player.playOffline(PART_SEC * 2, startSec);
       for (let at = PART_SEC; at < seconds; at += PART_SEC) {
         void context.suspend(at).then(() => {
           if (!cancelled) player.layDown(at + PART_SEC * 2);
@@ -80,13 +86,13 @@ export function renderSong(song: SongRender): RenderingSong {
         });
       }
     } else {
-      player.playOffline(Infinity);
+      player.playOffline(Infinity, startSec);
     }
 
     const audio = await context.startRendering();
     if (!cancelled) player.dispose();
-    // The limiter holds everything back a little: take that off the front, so beat one is at zero.
-    const channels = [0, 1].map((channel) => audio.getChannelData(channel).subarray(held));
+    // The limiter also holds everything back a little: take both off the front, so beat one is at zero.
+    const channels = [0, 1].map((channel) => audio.getChannelData(channel).subarray(before));
     if (tail >= MAX_TAIL_SEC) for (const channel of channels) fadeEnd(channel, sampleRate);
     return channels;
   };

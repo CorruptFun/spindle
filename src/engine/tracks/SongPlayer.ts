@@ -283,11 +283,11 @@ export class SongPlayer implements SongPlayerControl {
    * Play from the top on an offline context, whose clock no timer can follow:
    * lays down what is due before `untilSec`. Ask for the rest with `layDown`.
    */
-  playOffline(untilSec: number): void {
+  playOffline(untilSec: number, atSec = 0): void {
     this.offline = true;
     this.lookahead = untilSec;
     this.goesRound = false;
-    this.begin(0, 0, 0);
+    this.begin(atSec, 0, 0);
   }
 
   /** Lay down everything due before `untilSec` that is not yet. */
