@@ -19,10 +19,10 @@ export function CleanSection({ track }: { track: AudioTrack }) {
       onChange={(on) => setClean(id, { on })}
       state={
         <span className={mixer.working}>
-          <Working trackId={id} quiet />
+          <Working trackId={id} part={clean.on} quiet />
         </span>
       }
-      off={<p className={sheet.note}>Takes out hiss, hum and the sound of the room.</p>}
+      off={<p className={sheet.note}>Takes out hiss, hum and other steady noise.</p>}
     >
       <Slide
         label="Amount"

@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import styles from './Folds.module.css';
 import { Icon } from './icons';
 import { Switch } from './Switch';
@@ -13,6 +13,17 @@ export function Folds({ children, open = false }: { children: ReactNode; open?: 
       {children}
     </div>
   );
+}
+
+/** For what unfolds under its own heading: all of it comes into view, as far as it fits. Not what was open already. */
+export function useScrollOpened<T extends HTMLElement>(open: boolean) {
+  const ref = useRef<T>(null);
+  const was = useRef(open);
+  useEffect(() => {
+    if (open && !was.current) ref.current?.scrollIntoView({ block: 'nearest' });
+    was.current = open;
+  }, [open]);
+  return ref;
 }
 
 interface FoldProps {
@@ -42,8 +53,9 @@ export function Fold({
 }: FoldProps) {
   const [open, setOpen] = useState(() => leftOpen.has(id));
   const bodyId = useId();
+  const foldRef = useScrollOpened<HTMLElement>(open);
   return (
-    <section className={styles.fold} aria-label={heading}>
+    <section ref={foldRef} className={styles.fold} aria-label={heading}>
       <div className={styles.head}>
         <h3 className={styles.title}>
           <button

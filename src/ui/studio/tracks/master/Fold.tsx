@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from 'react';
+import { useScrollOpened } from '../Folds';
 import { Icon } from '../icons';
 import sheet from '../sheets.module.css';
 import styles from './Master.module.css';
@@ -16,8 +17,9 @@ export function Fold({
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const foldRef = useScrollOpened<HTMLDivElement>(open);
   return (
-    <div className={styles.fold}>
+    <div ref={foldRef} className={styles.fold}>
       <h3>
         <button
           type="button"

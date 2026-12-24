@@ -4,6 +4,7 @@ import { useSounds } from '@/state/sounds';
 import { useStudio } from '@/state/studio';
 import { useTracks } from '@/state/tracks';
 import type { KeptSound } from '@/library/song-store-types';
+import { beats } from './fit-note';
 import { Opened } from './Opened';
 import { placeName } from './pad-names';
 import { PadChoice } from './PadChoice';
@@ -65,9 +66,7 @@ function about({ lengthSec, settings }: KeptSound): string {
   const parts = [`${Math.min(MAX_PAD_SEC, lengthSec).toFixed(1)} s`];
   if (settings.mode !== 'once') parts.push(settings.mode === 'loop' ? 'Loop' : 'Hold');
   if (settings.reverse) parts.push('Backwards');
-  if (settings.fitBeats) {
-    parts.push(`${settings.fitBeats} ${settings.fitBeats === 1 ? 'beat' : 'beats'}`);
-  }
+  if (settings.fitBeats) parts.push(beats(settings.fitBeats));
   return parts.join(' · ');
 }
 
@@ -108,7 +107,11 @@ function Sound({ sound, verb, open, onOpen, onChoose, onPlayed }: SoundProps) {
           <Cap icon="more" label={`More about ${sound.name}`} pressed={open} onPress={onOpen} />
         </span>
       </div>
-      {open && <More sound={sound} onPlayed={onPlayed} />}
+      {open && (
+        <Opened>
+          <More sound={sound} onPlayed={onPlayed} />
+        </Opened>
+      )}
     </li>
   );
 }
@@ -123,44 +126,25 @@ function More({ sound, onPlayed }: { sound: KeptSound; onPlayed: () => void }) {
   const soundToInstrument = useTracks((state) => state.soundToInstrument);
   const pads = useStudio((state) => state.project.pads);
   const [choosing, setChoosing] = useState(false);
-  const [asking, setAsking] = useState<'delete' | number | null>(null);
-  const [there, setThere] = useState<number | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  /** Where it was put, and what it took the place of. */
+  const [there, setThere] = useState<{ pad: number; over: string | null } | null>(null);
 
   const put = (pad: number) => {
-    if (pads?.[pad] && asking !== pad) {
-      setAsking(pad);
-      return;
-    }
-    setAsking(null);
-    void putOnPad(sound.id, pad).then((done) => setThere(done ? pad : null));
+    const over = pads?.[pad]?.name ?? null;
+    void putOnPad(sound.id, pad).then((done) => setThere(done ? { pad, over } : null));
   };
 
-  if (asking !== null) {
-    const deleting = asking === 'delete';
-    const inTheWay = deleting ? '' : (pads?.[asking]?.name ?? '');
+  if (deleting) {
     return (
-      <div
-        className={sheet.ask}
-        role="alertdialog"
-        aria-label={deleting ? `Delete ${sound.name}?` : `Replace ${inTheWay}?`}
-      >
-        <p>
-          {deleting
-            ? `Delete “${sound.name}” for good? Songs that use it keep their own copy.`
-            : `“${inTheWay}” is on ${placeName(asking)}. Its trim and settings cannot be brought back.`}
-        </p>
+      <div className={sheet.ask} role="alertdialog" aria-label={`Delete ${sound.name}?`}>
+        <p>Delete “{sound.name}” for good? Songs that use it keep their own copy.</p>
         <div className={sheet.line}>
-          <WordButton autoFocus onClick={() => setAsking(null)}>
-            {deleting ? 'Keep it' : 'Leave it'}
+          <WordButton autoFocus onClick={() => setDeleting(false)}>
+            Keep it
           </WordButton>
-          <WordButton
-            strong
-            onClick={() => {
-              if (deleting) void remove(sound.id);
-              else put(asking);
-            }}
-          >
-            {deleting ? 'Delete' : 'Replace it'}
+          <WordButton strong onClick={() => void remove(sound.id)}>
+            Delete
           </WordButton>
         </div>
       </div>
@@ -191,7 +175,7 @@ function More({ sound, onPlayed }: { sound: KeptSound; onPlayed: () => void }) {
         <WordButton enabled={free} aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>
           Put on a pad
         </WordButton>
-        <WordButton enabled={free} onClick={() => setAsking('delete')}>
+        <WordButton enabled={free} onClick={() => setDeleting(true)}>
           Delete
         </WordButton>
       </div>
@@ -202,7 +186,8 @@ function More({ sound, onPlayed }: { sound: KeptSound; onPlayed: () => void }) {
       )}
       {there !== null && (
         <p className={sheet.note} role="status">
-          It is on {placeName(there)}.
+          It is on {placeName(there.pad)}
+          {there.over === null ? '.' : `, in place of “${there.over}”. Undo brings that back.`}
         </p>
       )}
     </div>

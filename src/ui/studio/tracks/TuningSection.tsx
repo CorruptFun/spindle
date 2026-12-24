@@ -33,13 +33,14 @@ export function TuningSection({ track, full, onClose }: TuningSectionProps) {
   const preset = tuning.on ? (tuningPresetOf(tuning)?.id ?? null) : OFF.id;
   /** Turning a knob is asking for it. */
   const turn = (to: Partial<Tuning>) => setTuning(id, { on: true, ...to });
+  const moved = movedNotes(track);
 
   return (
     <Section
       heading="Tuning"
       state={
         <span className={styles.line}>
-          <Working trackId={id} quiet />
+          <Working trackId={id} part={tuning.on || moved > 0} quiet />
           {preset === null && <span className={sheet.note}>Your own</span>}
         </span>
       }
@@ -116,7 +117,7 @@ export function TuningSection({ track, full, onClose }: TuningSectionProps) {
           {full && <Notes track={track} turn={turn} />}
         </Fold>
       </Folds>
-      <SingleNotes track={track} onClose={onClose} />
+      <SingleNotes track={track} moved={moved} onClose={onClose} />
     </Section>
   );
 }
@@ -160,10 +161,19 @@ function Notes({ track, turn }: { track: AudioTrack; turn: (to: Partial<Tuning>)
   );
 }
 
+const movedNotes = ({ pins }: AudioTrack) =>
+  Object.values(pins).reduce((sum, moved) => sum + moved.length, 0);
+
+interface SingleNotesProps {
+  track: AudioTrack;
+  /** How many have been moved. */
+  moved: number;
+  onClose: () => void;
+}
+
 /** The way to moving single notes by hand, and how many have been. */
-function SingleNotes({ track, onClose }: { track: AudioTrack; onClose: () => void }) {
+function SingleNotes({ track, moved, onClose }: SingleNotesProps) {
   const openVoice = useTracks((state) => state.openVoice);
-  const moved = Object.values(track.pins).reduce((sum, pins) => sum + pins.length, 0);
   const empty = track.clips.length === 0;
 
   const open = () => {

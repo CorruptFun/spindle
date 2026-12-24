@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { formatClock } from '@/lib/format-time';
 import { usePads } from '@/state/pads';
 import { useSounds } from '@/state/sounds';
@@ -32,8 +32,7 @@ export function SoundSources({ pad, own, bare }: SoundSourcesProps) {
   const hasTakes = useTracks((state) => state.song.takes.length > 0);
   const show = useSamplerView((state) => state.show);
   const [listing, setListing] = useState(false);
-  /** Undo does not reach the pads, so this is asked first. */
-  const [clearing, setClearing] = useState(false);
+  const record = useRef<HTMLButtonElement>(null);
   const recording = recordingPad !== null;
   const free = !recording && busyPad === null && !copying;
 
@@ -42,6 +41,7 @@ export function SoundSources({ pad, own, bare }: SoundSourcesProps) {
       <h3 className={sheet.label}>{own ? 'Another sound for this pad' : 'Put a sound on it'}</h3>
       <div className={styles.sources}>
         <button
+          ref={record}
           type="button"
           className={styles.record}
           aria-pressed={recording}
@@ -58,7 +58,7 @@ export function SoundSources({ pad, own, bare }: SoundSourcesProps) {
           {recording ? 'Stop' : 'Record'}
         </button>
         <div className={styles.others}>
-          {recording && <Listening />}
+          {recording && <Listening onCancel={() => record.current?.focus()} />}
           <div className={sheet.line} data-away={recording}>
             <WordButton enabled={free} onClick={() => void importPad(pad)}>
               From a file
@@ -86,27 +86,13 @@ export function SoundSources({ pad, own, bare }: SoundSourcesProps) {
       {listing && <Recordings pad={pad} onChosen={() => setListing(false)} />}
       {own && (
         <div className={styles.off}>
-          {clearing ? (
-            <div className={sheet.ask} role="alertdialog" aria-label={`Take ${own.name} off?`}>
-              <p>
-                Take “{own.name}” off the pad?{' '}
-                {bare ? 'The pad is empty then.' : 'The kit’s sound comes back.'} Its trim and
-                settings cannot be brought back.
-              </p>
-              <div className={sheet.line}>
-                <WordButton autoFocus onClick={() => setClearing(false)}>
-                  Leave it
-                </WordButton>
-                <WordButton strong onClick={() => clearPad(pad)}>
-                  Take it off
-                </WordButton>
-              </div>
-            </div>
-          ) : (
-            <WordButton enabled={free} onClick={() => setClearing(true)}>
-              Take it off
-            </WordButton>
-          )}
+          <WordButton enabled={free} onClick={() => clearPad(pad)}>
+            Take it off
+          </WordButton>
+          <p className={sheet.under}>
+            {bare ? 'The pad is empty then.' : 'The kit’s sound comes back.'} Undo puts “{own.name}”
+            back on it.
+          </p>
         </div>
       )}
     </section>

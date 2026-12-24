@@ -8,7 +8,7 @@ import { secPerBeat } from '@/studio/tracks/time';
 import type { AudioClip, AudioTrack, NotePin, Scale } from '@/studio/tracks/types';
 import { pinOf, tunedNotes, type NoteSpan } from '@/studio/tracks/voice';
 import type { PxWindow } from '../geometry';
-import { PITCH_HEIGHT, pitchTop } from '../roll/roll-geometry';
+import { middleOf, PITCH_HEIGHT, pitchTop, seeing } from '../roll/roll-geometry';
 
 /** The notes a voice may go to, 0 (C) to 11 (B). Null for all twelve. */
 export type Allowed = readonly number[] | null;
@@ -31,6 +31,18 @@ export interface VoiceBar {
   readonly goes: number;
   /** When it was put there by hand. */
   readonly pin: NotePin | null;
+}
+
+/** Rows to have free over the highest note, to drag it up into: as many as there is room for, and never fewer than the least. */
+const MOST_ABOVE = 4.5;
+const LEAST_ABOVE = 2;
+
+/** How far down the rows the panel opens, for the notes that are in it. */
+export function openingTop(pitches: readonly number[], room: number): number {
+  const highest = Math.max(...pitches);
+  const spare = room / PITCH_HEIGHT - (highest - Math.min(...pitches) + 1);
+  const above = clamp(spare, LEAST_ABOVE, MOST_ABOVE) * PITCH_HEIGHT;
+  return seeing(highest, middleOf(pitches, room), room, above);
 }
 
 const isAllowed = (midi: number, allowed: Allowed) =>

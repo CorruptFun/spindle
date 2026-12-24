@@ -17,6 +17,7 @@ vi.mock('./tracks', () => ({
 }));
 
 const { hearSound, stopHearing } = await import('./hear-sound');
+const { useStudio } = await import('./studio');
 
 const part = { ...PLAIN_PAD, takeId: 'a', name: 'Part 1', startSec: 0.25, lengthSec: 0.5 };
 
@@ -65,6 +66,13 @@ describe('hearing a part of a recording', () => {
     expect(over).not.toHaveBeenCalled();
     sources[0]!.onended!();
     expect(over).toHaveBeenCalledTimes(1);
+  });
+
+  it('has one that is to last so many beats last them at the tempo of the song', () => {
+    const { bpm } = useStudio.getState().project;
+    hearSound({ ...part, fitBeats: 1.5 });
+    expect(sources[0]!.buffer!.length).toBe(Math.round((1.5 * 60 * RATE) / bpm));
+    stopHearing();
   });
 
   it('stops the one before it', () => {

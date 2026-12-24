@@ -2,11 +2,18 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 
 import type { CSSProperties, PointerEvent } from 'react';
 import { INSTRUMENT_IDS } from '@/engine/keys/types';
 import { isBlackKey, noteName, spokenName } from '@/piano/notes';
+import { onOutsideKey } from '@/state/piano';
 import { useTracks } from '@/state/tracks';
 import { findClip, instrumentName } from '@/studio/tracks/edit';
 import { HIGHEST_NOTE, heardNotes, inScale, LOWEST_NOTE, toScale } from '@/studio/tracks/notes';
 import { isNoteClip } from '@/studio/tracks/time';
-import type { Note, NoteClip, NoteTrack, Scale } from '@/studio/tracks/types';
+import {
+  BEATS_PER_BAR,
+  type Note,
+  type NoteClip,
+  type NoteTrack,
+  type Scale,
+} from '@/studio/tracks/types';
 import { useIsDesktop } from '@/ui/layouts/use-desktop';
 import { Cap } from '../controls';
 import { spokenLength, spokenPosition, ZOOM_STEP } from '../geometry';
@@ -21,14 +28,18 @@ import {
   gridBeats,
   GRIDS,
   homeKey,
+  middleOf,
   pitchAt,
   PITCH_HEIGHT,
   pitchTop,
   ROLL_HEIGHT,
+  seeing,
   startAt,
+  upFrom,
   type GridName,
 } from './roll-geometry';
 import { RollKeyboard } from './RollKeyboard';
+import { bringIntoView, roomForRows } from './rows-in-view';
 import { useNoteDrag } from './use-note-drag';
 import { useRollKeys } from './use-roll-keys';
 import styles from './PianoRoll.module.css';
@@ -73,6 +84,8 @@ interface RollProps {
 let lastGrid: GridName = '1/16';
 let lastLength = 0.5;
 let lastVelocity = 0.8;
+/** The recording whose first note has been brought into view. */
+let lastRecorded: object | null = null;
 
 function Roll({ clip, track, row, size }: RollProps) {
   const desk = useIsDesktop();
@@ -137,37 +150,109 @@ function Roll({ clip, track, row, size }: RollProps) {
     cancelDrag.current = cancel;
   }, [cancel]);
 
-  // Open where the notes are, or where this sound is usually played.
+  // Open where the notes are, the first of them always in view, or where this sound is usually played.
   useLayoutEffect(() => {
     const panel = scroller.current;
     if (!panel) return;
-    const pitches = heardNotes(clip).map((note) => note.midi);
-    const middle =
-      pitches.length > 0 ? (Math.min(...pitches) + Math.max(...pitches)) / 2 : homeKey(track) + 8;
-    panel.scrollTop = pitchTop(middle) - panel.clientHeight / 2 + PITCH_HEIGHT;
+    const room = roomForRows(panel);
+    const notes = heardNotes(clip);
+    const pitches = notes.map((note) => note.midi);
+    if (notes[0]) panel.scrollTop = seeing(notes[0].midi, middleOf(pitches, room), room);
+    else if (keyboardOpen) panel.scrollTop = upFrom(homeKey(track), room);
+    else panel.scrollTop = middleOf([homeKey(track) + 8], room);
     // What was pressed to come here may be gone from the page, and the focus with it.
     if (document.activeElement === document.body) panel.focus({ preventScroll: true });
     // Only when it opens: after that it stays where the person put it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /* ---- The keys that are played ---- */
+
+  /** The first key of the keyboard, once it is there. */
+  const firstKey = useRef<number | null>(keyboardOpen ? homeKey(track) : null);
+  const showFirst = useCallback(
+    (midi: number) => {
+      const panel = scroller.current;
+      const was = firstKey.current;
+      firstKey.current = midi;
+      if (!panel || midi === was) return;
+      // It has just been brought out beside notes: those stay in view as far as they can.
+      if (was === null && heardNotes(clip).length > 0) bringIntoView(panel, midi);
+      else panel.scrollTop = upFrom(midi, roomForRows(panel));
+    },
+    [clip],
+  );
+  useEffect(() => {
+    if (!keyboardOpen) firstKey.current = null;
+  }, [keyboardOpen]);
+
+  const keysDown = useRef(new Set<number>());
+  const follow = useCallback((midi: number, down: boolean) => {
+    const keys = keysDown.current;
+    if (!down) {
+      keys.delete(midi);
+      return;
+    }
+    keys.add(midi);
+    const panel = scroller.current;
+    if (!panel) return;
+    const room = roomForRows(panel);
+    const top = seeing(midi, panel.scrollTop, room);
+    // Of a chord that is too wide for the panel, what was struck first stays in view.
+    if ([...keys].every((key) => seeing(key, top, room) === top)) panel.scrollTop = top;
+  }, []);
+  useEffect(() => onOutsideKey(follow), [follow]);
+
+  // After a recording, where it begins.
+  const recorded = useTracks((state) => state.recorded);
+  useLayoutEffect(() => {
+    const panel = scroller.current;
+    if (!panel || !recorded || recorded === lastRecorded || recorded.trackId !== track.id) return;
+    const at = recorded.start - clip.start;
+    if (at < 0 || at >= clip.length) return;
+    lastRecorded = recorded;
+    bringIntoView(panel, recorded.midi);
+    const across = at * pxPerBeat - panel.scrollLeft;
+    if (across < 0 || across > panel.clientWidth - KEYS_WIDTH - PITCH_HEIGHT) {
+      panel.scrollLeft = Math.max(0, at * pxPerBeat - PITCH_HEIGHT);
+    }
+  }, [clip.length, clip.start, pxPerBeat, recorded, track.id]);
+
+  /**
+   * As far as the clip goes, or while it is recorded into, as far as it will: what
+   * is played past its end is added to it.
+   */
+  const grows = useTracks(
+    (state) =>
+      state.recordingTrackId === track.id && state.recordingStart <= clip.start + clip.length,
+  );
+  const [reached, setReached] = useState(0);
+  const length = grows ? Math.max(clip.length, reached - clip.start) : clip.length;
+
   /** The playhead was in view when last drawn: when it leaves by itself, the page turns. */
   const inView = useRef(false);
+  useEffect(() => {
+    // A recording is followed wherever it begins.
+    if (grows) inView.current = true;
+  }, [grows]);
   const drawPlayhead = useCallback(
     (beat: number) => {
       const panel = scroller.current;
       if (!line.current || !panel) return;
+      // The bar after this one is there before it is needed.
+      if (grows) setReached(Math.ceil((beat + 1) / BEATS_PER_BAR) * BEATS_PER_BAR);
       const at = beat - clip.start;
-      const inside = at >= 0 && at <= clip.length;
+      const inside = at >= 0 && at <= length;
       line.current.style.visibility = inside ? 'visible' : 'hidden';
       line.current.style.transform = `translateX(${(at * pxPerBeat).toFixed(2)}px)`;
       const across = at * pxPerBeat - panel.scrollLeft;
       const seen = inside && across >= 0 && across <= panel.clientWidth - KEYS_WIDTH;
       const turns = inside && inView.current && !seen && useTracks.getState().playing;
       if (turns) panel.scrollLeft = Math.max(0, at * pxPerBeat - PITCH_HEIGHT);
-      inView.current = seen || turns;
+      // Counting in before the clip begins, it is still to come.
+      inView.current = seen || turns || (inView.current && grows && at < 0);
     },
-    [clip.length, clip.start, pxPerBeat],
+    [clip.start, grows, length, pxPerBeat],
   );
   usePlayhead(drawPlayhead);
 
@@ -219,7 +304,7 @@ function Roll({ clip, track, row, size }: RollProps) {
     write((event.clientX - box.left) / pxPerBeat, pitchAt(event.clientY - box.top));
   };
 
-  const width = clip.length * pxPerBeat;
+  const width = length * pxPerBeat;
   const startPx = clip.start * pxPerBeat;
   // The ruler and the lines are the timeline's own, moved so that the clip's start is at the left.
   const songView = {
@@ -322,11 +407,11 @@ function Roll({ clip, track, row, size }: RollProps) {
         aria-label="Piano roll. Enter adds a note at the playhead"
       >
         <div className={styles.content} style={{ width: KEYS_WIDTH + width }}>
-          <div className={styles.rulerRow}>
+          <div className={styles.rulerRow} data-ruler="">
             <div className={styles.corner} />
             <div className={styles.rulerWindow} style={{ width }}>
               <div className={styles.shifted} style={{ left: -startPx }}>
-                <Ruler pxPerBeat={pxPerBeat} beats={clip.start + clip.length} window={songView} />
+                <Ruler pxPerBeat={pxPerBeat} beats={clip.start + length} window={songView} />
               </div>
             </div>
           </div>
@@ -364,14 +449,54 @@ function Roll({ clip, track, row, size }: RollProps) {
                   />
                 ) : null;
               })}
+              <NewNotes trackId={track.id} from={clip.start} pxPerBeat={pxPerBeat} />
               <div ref={line} className={styles.playhead} aria-hidden="true" />
             </div>
           </div>
         </div>
       </div>
 
-      {keyboardOpen && <RollKeyboard home={homeKey(track)} letters={desk} />}
+      {keyboardOpen && (
+        <RollKeyboard home={homeKey(track)} letters={desk} onFirst={showFirst} onKey={follow} />
+      )}
     </section>
+  );
+}
+
+interface NewNotesProps {
+  trackId: string;
+  /** Where the clip begins, in beats from the start of the song. */
+  from: number;
+  pxPerBeat: number;
+}
+
+/** The notes of a recording that is going on, drawn straight to the page. When it ends they are in the clip. */
+function NewNotes({ trackId, from, pxPerBeat }: NewNotesProps) {
+  const layer = useRef<HTMLDivElement>(null);
+  const draw = useCallback(() => {
+    const into = layer.current;
+    if (!into) return;
+    const notes = useTracks.getState().readNewNotes(trackId);
+    while (into.childElementCount > notes.length) into.lastElementChild?.remove();
+    notes.forEach((note, n) => {
+      const bar = into.children[n] ?? into.appendChild(document.createElement('span'));
+      if (!(bar instanceof HTMLElement)) return;
+      const left = `${((note.start - from) * pxPerBeat).toFixed(1)}px`;
+      const top = `${pitchTop(note.midi)}px`;
+      const width = `${Math.max(6, note.length * pxPerBeat - 1).toFixed(1)}px`;
+      if (bar.style.left !== left) bar.style.left = left;
+      if (bar.style.top !== top) bar.style.top = top;
+      if (bar.style.width !== width) bar.style.width = width;
+    });
+  }, [from, pxPerBeat, trackId]);
+  usePlayhead(draw);
+  return (
+    <div
+      ref={layer}
+      className={styles.new}
+      style={{ '--row': `${PITCH_HEIGHT - 1}px` } as CSSProperties}
+      aria-hidden="true"
+    />
   );
 }
 

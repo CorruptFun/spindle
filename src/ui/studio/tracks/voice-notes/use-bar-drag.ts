@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { useTracks } from '@/state/tracks';
-import { PITCH_HEIGHT } from '../roll/roll-geometry';
+import { edgeStep, PITCH_HEIGHT } from '../roll/roll-geometry';
+import { bringIntoView, rowsOnScreen } from '../roll/rows-in-view';
 import { snapPitch, type Allowed, type VoiceBar } from './voice-geometry';
 
 const SLOP_PX = 4;
-const EDGE_PX = 24;
-/** Slow enough to stop on the note that is meant: about ten rows a second at most. */
-const EDGE_SPEED = 0.1;
-const EDGE_MAX_PX = 4;
+/** The page may have been busy for longer than this, but the rows do not jump for it. */
+const LONGEST_FRAME_MS = 50;
 
 interface Gesture {
   readonly pointerId: number;
@@ -21,6 +20,9 @@ interface Gesture {
   dragging: boolean;
   to: number;
   frame: number;
+  drawnAt: number;
+  /** How far the panel is scrolled. */
+  top: number;
 }
 
 interface BarDragOptions {
@@ -32,13 +34,6 @@ interface BarDragOptions {
   choose: (bar: VoiceBar) => void;
   /** The bar has been let go on another pitch. */
   put: (bar: VoiceBar, midi: number) => void;
-}
-
-/** Between which heights on the screen the middle of a row can be seen. The ruler stands over the top of the sheet. */
-function rowsInSight(panel: HTMLElement): { top: number; bottom: number } {
-  const box = panel.getBoundingClientRect();
-  const ruler = panel.querySelector('[data-ruler]')?.getBoundingClientRect().height ?? 0;
-  return { top: box.top + ruler + PITCH_HEIGHT / 2, bottom: box.bottom - PITCH_HEIGHT / 2 };
 }
 
 /**
@@ -61,10 +56,11 @@ export function useBarDrag(options: BarDragOptions) {
   const update = useCallback(() => {
     const now = gesture.current;
     const box = sheet.current?.getBoundingClientRect();
-    const rows = scroller.current && rowsInSight(scroller.current);
+    const rows = scroller.current && rowsOnScreen(scroller.current);
     if (!now?.dragging || !box || !rows) return;
     // A pointer that has gone on past the edge leaves the note there, in sight.
-    const y = Math.min(rows.bottom, Math.max(rows.top, now.y));
+    const half = PITCH_HEIGHT / 2;
+    const y = Math.min(rows.bottom - half, Math.max(rows.top + half, now.y));
     const moved = (now.grabbedY - (y - box.top)) / PITCH_HEIGHT;
     // Off the scale with Alt held, but always on a note.
     const to = snapPitch(now.bar.goes + moved, now.free ? null : latest.current.allowed);
@@ -74,28 +70,36 @@ export function useBarDrag(options: BarDragOptions) {
     setHeld({ key: now.bar.key, midi: to });
   }, [scroller, sheet]);
 
-  const finish = useCallback((keep: boolean) => {
-    const now = gesture.current;
-    if (!now) return;
-    gesture.current = null;
-    cancelAnimationFrame(now.frame);
-    if (!now.dragging) return;
-    // In the same breath, so that it is not seen going back in between.
-    if (keep && !Number.isNaN(now.to) && now.to !== now.bar.goes)
-      latest.current.put(now.bar, now.to);
-    setHeld(null);
-  }, []);
+  const finish = useCallback(
+    (keep: boolean) => {
+      const now = gesture.current;
+      if (!now) return;
+      gesture.current = null;
+      cancelAnimationFrame(now.frame);
+      if (!now.dragging) return;
+      const isMoved = keep && !Number.isNaN(now.to) && now.to !== now.bar.goes;
+      // In the same breath, so that it is not seen going back in between.
+      if (isMoved) latest.current.put(now.bar, now.to);
+      setHeld(null);
+      if (scroller.current) bringIntoView(scroller.current, isMoved ? now.to : now.bar.goes);
+    },
+    [scroller],
+  );
 
   useEffect(() => {
-    const tick = () => {
+    const tick = (ms: number) => {
       const now = gesture.current;
       const panel = scroller.current;
       if (!now || !panel) return;
-      const rows = rowsInSight(panel);
-      const speed = (past: number) =>
-        past > 0 ? Math.min(EDGE_MAX_PX, Math.ceil(past * EDGE_SPEED)) : 0;
-      if (now.y > now.startY) panel.scrollTop += speed(now.y - (rows.bottom - EDGE_PX));
-      else panel.scrollTop -= speed(rows.top + EDGE_PX - now.y);
+      const { top, bottom } = rowsOnScreen(panel);
+      const step = edgeStep(now.y, top, bottom, Math.min(LONGEST_FRAME_MS, ms - now.drawnAt));
+      now.drawnAt = ms;
+      // Kept here as well, because some browsers only scroll by whole pixels.
+      if (step === 0) now.top = panel.scrollTop;
+      else {
+        now.top = Math.min(panel.scrollHeight - panel.clientHeight, Math.max(0, now.top + step));
+        panel.scrollTop = now.top;
+      }
       update();
       now.frame = requestAnimationFrame(tick);
     };
@@ -106,6 +110,7 @@ export function useBarDrag(options: BarDragOptions) {
       now.free = event.altKey;
       if (now.dragging || Math.abs(now.y - now.startY) < SLOP_PX) return;
       now.dragging = true;
+      now.drawnAt = performance.now();
       dragged.current = true;
       now.frame = requestAnimationFrame(tick);
     };
@@ -174,6 +179,8 @@ export function useBarDrag(options: BarDragOptions) {
         dragging: false,
         to: NaN,
         frame: 0,
+        drawnAt: 0,
+        top: 0,
       };
     },
     [sheet],

@@ -97,10 +97,16 @@
   }
 }
 
-/* A phone on its side: what the sheet holds needs the height more than its name does. */
+/* A phone on its side: what the sheet holds needs the height more than the app behind it does, */
 @media (min-width: 640px) and (max-height: 480px) {
-  .sheet[data-side='true'] .header {
-    padding-block: var(--space-3) var(--space-2);
+  .sheet:not([data-side='true']) {
+    --sheet-height: calc(100vh - 2 * var(--space-2));
+  }
+
+  @supports (height: 1dvh) {
+    .sheet:not([data-side='true']) {
+      --sheet-height: calc(100dvh - 2 * var(--space-2));
+    }
   }
 }
 
@@ -190,4 +196,15 @@
 .closeMark {
   width: var(--space-5);
   height: var(--space-5);
+}
+
+/* and more than its name and the way out. */
+@media (min-width: 640px) and (max-height: 480px) {
+  .header {
+    padding-block: var(--space-3) var(--space-1);
+  }
+
+  .footer {
+    padding-block: var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom));
+  }
 }

@@ -25,8 +25,9 @@
   gap: var(--space-3);
 }
 
-/* What can be done to the whole loop: undo, clear, reset. */
-.tools {
+/* What can be done to the beat: undo, redo, clear. And what is wanted least often: reset. */
+.tools,
+.last {
   display: flex;
   align-items: flex-end;
   gap: var(--space-3);
@@ -289,6 +290,73 @@
     min-width: calc(var(--space-7) + var(--space-2));
     padding: var(--space-1) var(--space-2);
   }
+
+  .bar[data-tools='true'] .readout {
+    align-items: center;
+  }
+}
+
+/*
+ * A phone with little height, as most have it in a browser, or any on its side:
+ * all of it on one line that is pushed along. What is wanted at every moment
+ * comes first and is always there; the tempo looks in at the edge.
+ */
+@media (max-width: 480px) and (max-height: 727px), (max-width: 899px) and (max-height: 480px) {
+  .bar[data-tools='true'] {
+    /* A focus ring is not cut off by the edge that things are pushed out of sight at. */
+    --ring-room: var(--space-1);
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: var(--space-2);
+    margin: calc(-1 * var(--ring-room));
+    padding: var(--ring-room);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .bar[data-tools='true']::-webkit-scrollbar {
+    display: none;
+  }
+
+  .bar[data-tools='true'] > * {
+    flex: none;
+    order: 2;
+  }
+
+  .bar[data-tools='true'] > .buttons {
+    gap: var(--space-2);
+    order: 0;
+  }
+
+  .bar[data-tools='true'] .caps {
+    display: contents;
+  }
+
+  .bar[data-tools='true'] .tools {
+    flex: none;
+    gap: var(--space-2);
+    order: 1;
+  }
+
+  .bar[data-tools='true'] .last {
+    flex: none;
+    order: 3;
+  }
+
+  .bar[data-tools='true'] .play {
+    width: var(--touch-min);
+    height: var(--touch-min);
+  }
+
+  .bar[data-tools='true'] .label {
+    display: none;
+  }
+
+  /* A finger that comes down on a key can push the line along. */
+  .bar[data-tools='true'] :is(.play, .record, .tool, .nudge) {
+    touch-action: pan-x;
+  }
 }
 
 /*
@@ -298,6 +366,14 @@
 @media (min-width: 481px) and (max-width: 899px) {
   .bar {
     column-gap: var(--space-4);
+  }
+
+  .bar[data-tools='true'] {
+    column-gap: var(--space-3);
+  }
+
+  .bar[data-tools='true'] .swing {
+    width: calc(var(--touch-min) * 2);
   }
 
   .caps,
@@ -314,5 +390,16 @@
 @media (min-width: 1280px) and (min-height: 720px) {
   .bar {
     flex-wrap: nowrap;
+  }
+}
+
+/* The smallest of those: the pads beside it have to be wide enough for their names. */
+@media (min-width: 1280px) and (max-width: 1439px) and (min-height: 720px) {
+  .bar[data-tools='true'] {
+    column-gap: var(--space-4);
+  }
+
+  .bar[data-tools='true'] .swing {
+    width: calc(var(--touch-min) * 2);
   }
 }

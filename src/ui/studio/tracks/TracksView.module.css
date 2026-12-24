@@ -47,7 +47,7 @@
   }
 
   .bars[data-one='true'] {
-    --song-line: calc(var(--touch-min) * 6);
+    --song-line: calc(var(--touch-min) * 6 + var(--space-4));
     flex-wrap: nowrap;
     /* Room for the focus ring, which would be cut off at the edge. */
     margin-block: calc(-1 * var(--space-1));

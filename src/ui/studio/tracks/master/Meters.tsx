@@ -5,9 +5,9 @@ import mixer from '../Mixer.module.css';
 import { Section } from '../sheet-parts';
 import { SlideRow } from '../Slide';
 import { sayDb } from '../tapers';
-import { useRemembered } from './choice';
+import { useChoices } from './choice';
 import styles from './Master.module.css';
-import { chosenTarget, sayLufs } from './words';
+import { chosenTarget, matchAgain, sayLufs } from './words';
 
 /** The two ends of the loudness meter, in LUFS. */
 const QUIETEST = -36;
@@ -25,12 +25,13 @@ const shareOf = (lufs: number) =>
 /** How loud the song is just now, and how much the limiter takes off. Drawn straight to the page. */
 export function Meters() {
   const master = useTracks((state) => state.song.master);
-  const songId = useTracks((state) => state.song.id);
   const loudness = useTracks((state) => state.loudness);
-  const choice = useRemembered((state) => state.choices[songId]) ?? null;
+  const choices = useChoices();
   if (!master.on) return null;
-  const chosen = chosenTarget(master, loudness, choice);
-  const target = LOUDNESS_TARGETS.find(({ id }) => id === chosen);
+  const chosen = chosenTarget(master, loudness, choices);
+  // The line stays where the song was meant to be, also when it may be there no more.
+  const target =
+    matchAgain(master, loudness, choices) ?? LOUDNESS_TARGETS.find(({ id }) => id === chosen);
   return <Running target={target?.lufs ?? null} />;
 }
 

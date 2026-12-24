@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AudioEngine } from '@/engine/AudioEngine';
-import type { MicrophoneControl } from '@/engine/recorder/types';
+import type { CaptureChunk, MicrophoneControl } from '@/engine/recorder/types';
 import { MemoryStore } from '@/library/memory-store';
 import { defaultProject, serializeProject } from '@/studio';
 import type { SongDoc, Take } from '@/studio/tracks';
@@ -137,12 +137,13 @@ async function visit(device: Device) {
     } as Record<string | symbol, unknown>,
     { get: (target, key) => target[key] ?? nothing, set: () => true },
   );
+  let onChunk: ((chunk: CaptureChunk) => void) | null = null;
   const microphone = {
     isOpen: true,
     deviceId: 'mic',
     open: async () => {},
     close() {},
-    startCapture() {},
+    startCapture: (handler: (chunk: CaptureChunk) => void) => void (onChunk = handler),
     stopCapture: () => new Promise<void>((resolve) => setTimeout(resolve, LAST_BIT_MS)),
     level: () => 0,
     setMonitor() {},
@@ -176,6 +177,7 @@ async function visit(device: Device) {
         .sort(),
     buffers,
     restSongs,
+    hear: (samples: Float32Array) => onChunk?.({ startFrame: 0, samples } as CaptureChunk),
     /** A recording in the song, on no track, saved with it. */
     async record(id: string, seconds?: number) {
       const samples = tone(seconds);
@@ -537,6 +539,110 @@ describe('recordings that nothing plays', () => {
     app.tracks().auditionTake('b');
     await app.settle();
     expect([...app.buffers.keys()].sort()).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('a recording that Undo in Beat could bring back', () => {
+  it('is not deleted, in memory or on the device', async () => {
+    const { device, app } = await withSong();
+    const { project } = app.studio();
+    app.pads().clearPad(3);
+    app.tracks().deleteTake('a');
+    await app.settle();
+    expect(app.notice()).toMatch(/Undo in Beat/);
+    expect(await device.has('a')).toBe(true);
+    app.studio().undoLoop();
+    expect(app.studio().project).toEqual(project);
+    // Nor when Redo is what plays it.
+    app.studio().undoLoop();
+    expect(app.studio().project.pads).toBeUndefined();
+    app.hush();
+    app.tracks().deleteTake('a');
+    expect(app.notice()).toMatch(/Undo in Beat/);
+    expect(app.tracks().song.takes.map(({ id }) => id)).toContain('a');
+  });
+
+  it('stays in memory when another one is listened to, to be there at once', async () => {
+    const device = new Device();
+    const first = await visit(device);
+    for (const id of ['a', 'b', 'c']) await first.record(id);
+    await first.settle();
+    const app = await visit(device);
+    await app.settle();
+    const hear = async (id: string) => {
+      app.tracks().auditionTake(id);
+      await app.settle();
+    };
+    await hear('a');
+    app.putPad(4, 'a');
+    app.pads().clearPad(4);
+    await hear('b');
+    expect([...app.buffers.keys()].sort()).toEqual(['a', 'b']);
+    // The one that nothing could bring back is let go of.
+    await hear('c');
+    expect([...app.buffers.keys()].sort()).toEqual(['a', 'c']);
+  });
+
+  it('can be deleted once the song has been put away: its history is gone', async () => {
+    const { device, app, original } = await withSong();
+    app.pads().clearPad(3);
+    await finished(app.tracks().newSong());
+    await finished(app.tracks().openSong(original));
+    expect(app.studio()).toMatchObject({ undo: null, canRedo: false });
+    app.tracks().deleteTake('a');
+    await app.settle();
+    expect(app.tracks().song.takes).toEqual([]);
+    expect(await device.has('a')).toBe(false);
+  });
+});
+
+describe('a sound recorded for a pad on a full device', () => {
+  /** Recorded with no room left, onto pad 5. */
+  async function refused() {
+    const { device, app, original } = await withSong();
+    await finished(app.tracks().newSong());
+    const { appendTake } = device;
+    device.appendTake = async () => {
+      throw new (await import('@/library/song-store-types')).StoreFullError();
+    };
+    await app.pads().recordPad(5);
+    app.hear(tone());
+    await finished(app.pads().stopRecordingPad());
+    await app.settle();
+    const takeId = app.studio().project.pads![5]!.takeId;
+    return { device, app, original, takeId, makeRoom: () => (device.appendTake = appendTake) };
+  }
+
+  it('is not let go of while the app is open, and the song is not left without a word', async () => {
+    const { device, app, takeId } = await refused();
+    expect(app.buffers.has(takeId)).toBe(true);
+    expect(await device.has(takeId)).toBe(false);
+    app.pads().clearPad(5);
+    for (const id of [takeId, 'x']) {
+      app.tracks().auditionTake(id);
+      await app.settle();
+    }
+    expect(app.buffers.has(takeId)).toBe(true);
+    app.hush();
+    const { id } = app.tracks().song;
+    await finished(app.tracks().newSong());
+    expect(app.tracks().song.id).toBe(id);
+    expect(app.notice()).toMatch(/not all saved/);
+  });
+
+  it('is kept as soon as a song is deleted that makes room for it', async () => {
+    const { device, app, original, takeId, makeRoom } = await refused();
+    app.hush();
+    makeRoom();
+    await finished(app.tracks().deleteSong(original));
+    await app.settle();
+    expect(app.notice()).toMatch(/room again.*is saved/);
+    expect(await device.has(takeId)).toBe(true);
+    const again = await visit(device);
+    expect(again.studio().project.pads![5]!.takeId).toBe(takeId);
+    expect(again.buffers.has(takeId)).toBe(true);
+    // It is the song's now, and not something left over from a recording that was cut short.
+    expect(again.tracks().unfinished).toEqual([]);
   });
 });
 

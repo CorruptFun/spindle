@@ -40,6 +40,15 @@
   justify-content: flex-end;
 }
 
+/* What is at the end keeps its width: the song's name gives way, and nothing runs under its neighbour. */
+.group[data-place='end'] {
+  flex: none;
+}
+
+.bar[data-size='wide'] .group[data-place='end'] {
+  min-width: max-content;
+}
+
 .bar[data-size='tablet'] .line:last-child {
   justify-content: center;
 }
@@ -216,6 +225,11 @@
     width: 0;
   }
 
+  /* All that is to spare goes to the song's name. */
+  .bar .line:nth-child(2) {
+    flex-grow: 0;
+  }
+
   .bar[data-size='phone'] .position {
     min-width: calc(var(--space-7) + var(--space-1));
   }
@@ -228,13 +242,30 @@
     padding-inline: var(--space-2);
   }
 
-  .bar .song {
-    gap: 0;
-    padding-inline: 0;
+  /* As a cap with a name on it, without the arrow: that would take a third of the room. */
+  .bar[data-size='phone'] .song {
+    padding-inline: var(--space-1);
+    border-color: var(--hairline);
+    font-size: var(--text-s);
   }
 
   .bar .more {
-    width: var(--space-4);
+    display: none;
+  }
+}
+
+/* The narrowest screens that have it all on one line. */
+@media (max-width: 1279px) {
+  .bar[data-size='wide'] .group[data-place='middle'] {
+    gap: var(--space-2);
+  }
+
+  .bar[data-size='wide'] .unit {
+    display: none;
+  }
+
+  .bar[data-size='wide'] .bpm {
+    min-width: calc(var(--space-6) + var(--space-1));
   }
 }
 

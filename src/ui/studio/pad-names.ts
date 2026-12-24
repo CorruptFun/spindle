@@ -46,6 +46,12 @@ export function spokenPad({ name, own, empty, bare }: NamedPad): string {
   return own ? `${name}, your own sound` : name;
 }
 
+/** "Break 12" as its word and its number, which is what tells the parts of one sound apart. */
+export function numberApart(name: string): readonly [word: string, number: string | null] {
+  const [, word, number] = /^(.*\D)\s+(\d{1,3})$/.exec(name) ?? [];
+  return word !== undefined && number !== undefined ? [word, number] : [name, null];
+}
+
 export function bankOf(pad: number): number {
   return Math.floor(pad / BANK_SIZE);
 }

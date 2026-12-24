@@ -28,6 +28,17 @@ export const useSamplerView = create<SamplerView>()((set) => ({
   hide: () => set({ sheet: null }),
 }));
 
+/**
+ * A pad without a sound was pressed, or one of its steps: it asks for a sound,
+ * unless one is being recorded. The chosen pad if none is given.
+ */
+export function askForSound(pad = useStudio.getState().selectedPad): void {
+  if (usePads.getState().recordingPad !== null) return;
+  // A finger that missed while a beat is being played in should not be answered with a sheet.
+  if (useStudio.getState().recording) useStudio.getState().selectPad(pad);
+  else useSamplerView.getState().show('pad', pad);
+}
+
 /** Sample onto the next free pad, its bank on screen from the start, so that it is seen where the sound goes. */
 export async function sample(): Promise<void> {
   const { project, selectedPad } = useStudio.getState();

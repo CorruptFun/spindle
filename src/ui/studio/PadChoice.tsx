@@ -5,6 +5,7 @@ import { familyStyle } from '@/ui/theme/family-colors';
 import { BankPicker } from './BankPicker';
 import { bankOf, spokenPad } from './pad-names';
 import styles from './PadChoice.module.css';
+import { PadName } from './PadName';
 import { useNamedPads } from './use-named-pads';
 
 interface PadChoiceProps {
@@ -48,7 +49,9 @@ export function PadChoice({ label, chosen, count = 1, enabled = true, onChoose }
                 onChoose(index);
               }}
             >
-              <span className={styles.name}>{pad.name}</span>
+              <span className={styles.name}>
+                <PadName name={pad.name} />
+              </span>
               {pad.own && <span className={styles.own} data-own={pad.own} />}
             </button>
           );

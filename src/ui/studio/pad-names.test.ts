@@ -3,7 +3,15 @@ import { defaultProject, KITS } from '@/studio';
 import { changePad } from '@/studio/pads';
 import { PLAIN_PAD } from '@/studio/types';
 import { BANK_SIZE, PAD_COUNT } from '@/engine/sampler/types';
-import { bankLabel, bankOf, padsOn, placeName, soundsIn, spokenPad } from './pad-names';
+import {
+  bankLabel,
+  bankOf,
+  numberApart,
+  padsOn,
+  placeName,
+  soundsIn,
+  spokenPad,
+} from './pad-names';
 
 const kit = KITS[0]!;
 const none: ReadonlySet<number> = new Set();
@@ -42,6 +50,15 @@ describe('what stands on the pads', () => {
     expect(spokenPad(padsOn(kit, pads, new Set([9]))[9]!)).toBe(
       'Pot, not there: the pad is silent',
     );
+  });
+
+  it('keeps its number when there is no room for the word', () => {
+    expect(numberApart('Something 12')).toEqual(['Something', '12']);
+    expect(numberApart('My kick 2')).toEqual(['My kick', '2']);
+    // A name that is a number, or has one in it, is one word.
+    for (const name of ['808', 'Kick', 'Take2', '7 up', '12 34567']) {
+      expect(numberApart(name)).toEqual([name, null]);
+    }
   });
 
   it('is said with its bank where the pads of all banks are meant', () => {

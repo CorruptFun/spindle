@@ -247,6 +247,16 @@
   }
 }
 
+/* What is being recorded, until it is a note like the others. */
+.new > span {
+  position: absolute;
+  height: var(--row);
+  border: 1px solid var(--ink);
+  border-radius: 4px;
+  background: var(--track);
+  pointer-events: none;
+}
+
 .playhead {
   position: absolute;
   z-index: 1;

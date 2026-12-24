@@ -1,19 +1,28 @@
-import type { CSSProperties, KeyboardEvent } from 'react';
+import type { CSSProperties } from 'react';
 import type { ModeDefinition } from '@/config/modes';
 import { NO_MASTER } from '@/engine/master/types';
 import { useTracks } from '@/state/tracks';
 import { MASTER_STYLES, LOUDNESS_TARGETS, styleOf, withStyle } from '@/studio/tracks/master';
 import { Sheet } from '@/ui/components/Sheet';
 import { Busy } from '../Busy';
-import { Cap, WordButton } from '../controls';
+import { WordButton } from '../controls';
 import { Choices, Section } from '../sheet-parts';
 import { SheetNotice } from '../SheetNotice';
+import { SideActions } from '../SideActions';
 import sheet from '../sheets.module.css';
-import { chooseLoudness, useRemembered } from './choice';
+import { chooseLoudness, useChoices, useRemembered } from './choice';
 import { MasterKnobs } from './MasterKnobs';
 import { Meters } from './Meters';
 import styles from './Master.module.css';
-import { chosenTarget, MIXED, peakWords, readingWords } from './words';
+import {
+  chosenTarget,
+  heldMatch,
+  matchAgain,
+  MIXED,
+  peakWords,
+  readingWords,
+  sinceWords,
+} from './words';
 
 interface MasterSheetProps {
   mode: ModeDefinition;
@@ -24,12 +33,8 @@ interface MasterSheetProps {
 /** What is done to the whole song at the very end: how it sounds and how loud it is. */
 export function MasterSheet({ mode, open, onClose }: MasterSheetProps) {
   return (
-    <Sheet open={open} onClose={onClose} heading="Master" side actions={<Listen />}>
-      <div
-        className={sheet.stack}
-        style={{ '--track': 'var(--ink)' } as CSSProperties}
-        onKeyDown={playOnSpace}
-      >
+    <Sheet open={open} onClose={onClose} heading="Master" side actions={<SideActions />}>
+      <div className={sheet.stack} style={{ '--track': 'var(--ink)' } as CSSProperties}>
         <SheetNotice />
         <Switch />
         <Styles />
@@ -39,34 +44,6 @@ export function MasterSheet({ mode, open, onClose }: MasterSheetProps) {
       </div>
     </Sheet>
   );
-}
-
-/** The song goes on behind the sheet, and what a knob does is heard while it moves. */
-function Listen() {
-  const going = useTracks((state) => state.playing || state.recording !== 'off');
-  const togglePlay = useTracks((state) => state.togglePlay);
-  const canUndo = useTracks((state) => state.canUndo && state.recording === 'off');
-  const undo = useTracks((state) => state.undo);
-  return (
-    <>
-      <Cap
-        icon={going ? 'stop' : 'play'}
-        label="Play the song"
-        look="main"
-        pressed={going}
-        onPress={togglePlay}
-      />
-      <Cap icon="undo" label="Undo" enabled={canUndo} onPress={undo} />
-    </>
-  );
-}
-
-/** Space plays and stops, as it does behind the sheet, unless it presses something here. */
-function playOnSpace(event: KeyboardEvent): void {
-  const { target } = event;
-  if (event.key !== ' ' || !(target instanceof HTMLInputElement) || target.type !== 'range') return;
-  event.preventDefault();
-  if (!event.repeat) useTracks.getState().togglePlay();
 }
 
 function Switch() {
@@ -129,7 +106,7 @@ function LoudnessPart() {
   const recording = useTracks((state) => state.recording !== 'off');
   const empty = useTracks((state) => state.song.tracks.every((track) => track.clips.length === 0));
   const measure = useTracks((state) => state.measureLoudness);
-  const choice = useRemembered((state) => state.choices[songId]) ?? null;
+  const choices = useChoices();
   const before = useRemembered((state) => state.measured[songId] === true);
   const why = recording
     ? 'Stop recording to set or measure the loudness.'
@@ -138,17 +115,17 @@ function LoudnessPart() {
       : exporting && exporting !== 'loudness'
         ? 'Wait until the file is made.'
         : null;
+  const again = matchAgain(master, loudness, choices);
 
   return (
     <Section heading="Loudness">
-      <fieldset className={styles.plain} disabled={why !== null || exporting !== false}>
-        <Choices
-          label="Loudness"
-          options={TARGETS}
-          value={chosenTarget(master, loudness, choice)}
-          onChoose={(id) => void chooseLoudness(id)}
-        />
-      </fieldset>
+      <Choices
+        label="Loudness"
+        options={TARGETS}
+        value={chosenTarget(master, loudness, choices)}
+        enabled={why === null && exporting === false}
+        onChoose={(id) => void chooseLoudness(id)}
+      />
       {exporting === 'loudness' ? (
         <Busy label="Measuring how loud the song is" />
       ) : why !== null ? (
@@ -158,16 +135,22 @@ function LoudnessPart() {
           <div role="status">
             {loudness ? (
               <>
-                <p className={styles.figure}>{readingWords(loudness, choice)}</p>
+                <p className={styles.figure}>
+                  {readingWords(loudness, heldMatch(loudness, choices))}
+                </p>
                 <p className={sheet.note}>{peakWords(loudness, master)}</p>
               </>
             ) : (
-              <p className={sheet.note}>
-                {before ? 'The song has changed since it was measured.' : 'Not measured yet.'}
-              </p>
+              <p className={sheet.note}>{sinceWords(again, before)}</p>
             )}
           </div>
-          {!loudness && <WordButton onClick={() => void measure()}>Measure</WordButton>}
+          {again ? (
+            <WordButton strong onClick={() => void chooseLoudness(again.id)}>
+              Match again
+            </WordButton>
+          ) : (
+            !loudness && <WordButton onClick={() => void measure()}>Measure</WordButton>
+          )}
         </div>
       )}
     </Section>

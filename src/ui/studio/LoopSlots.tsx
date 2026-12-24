@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { DrumPattern } from '@/studio/types';
 import { loopSlotLabel } from './loop-picture';
 import { LoopPicture } from './LoopPicture';
@@ -27,8 +28,21 @@ interface LoopSlotsProps {
  * one waiting for the next bar line has a ring that breathes until it comes in.
  */
 export function LoopSlots({ slots, active, queued, playing, showNames, onSelect }: LoopSlotsProps) {
+  const row = useRef<HTMLDivElement>(null);
+
+  // Where they are one line that is pushed along, the chosen one is in sight, with a bit of the one beside it.
+  useEffect(() => {
+    const line = row.current;
+    const tile = line?.children[active];
+    if (!line || !tile) return;
+    const [all, own] = [line.getBoundingClientRect(), tile.getBoundingClientRect()];
+    const beside = own.width / 2;
+    if (own.left < all.left) line.scrollLeft -= all.left - own.left + beside;
+    else if (own.right > all.right) line.scrollLeft += own.right - all.right + beside;
+  }, [active]);
+
   return (
-    <div className={styles.slots} role="group" aria-label="Loops" data-names={showNames}>
+    <div ref={row} className={styles.slots} role="group" aria-label="Loops" data-names={showNames}>
       {slots.map((slot, index) => {
         const isActive = index === active;
         const isQueued = !isActive && index === queued;

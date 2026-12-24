@@ -49,6 +49,40 @@
   }
 }
 
+/*
+ * A phone with little height, or on its side, where the pads and the way to play
+ * them come first: one line that is pushed along, with the next one looking in.
+ */
+@media (max-width: 480px) and (max-height: 791px), (max-width: 899px) and (max-height: 480px) {
+  .slots[data-names='true'] {
+    /* The ring of a chosen loop, or of the focus, is not cut off at the edge. */
+    --ring-room: var(--space-1);
+    grid-auto-columns: calc((100% - 4 * var(--space-2)) / 4.4);
+    grid-auto-flow: column;
+    grid-template-columns: none;
+    gap: var(--space-2);
+    width: auto;
+    margin: calc(-1 * var(--ring-room));
+    padding: var(--ring-room);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .slots[data-names='true']::-webkit-scrollbar {
+    display: none;
+  }
+
+  .slots[data-names='true'] .tile {
+    padding-inline: var(--space-1);
+  }
+
+  .slots[data-names='true'] .name {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+}
+
 /* Without names (Play mode) a tile is a Play-mode touch target. */
 .slots[data-names='false'] .tile {
   min-height: var(--touch-play);

@@ -230,7 +230,7 @@ const TIPS: Readonly<Record<Workspace, readonly Tip[]>> = {
     },
     {
       mark: CLEAR,
-      text: 'Clear empties a loop so you can build your own. Undo takes the last change back.',
+      text: 'Clear empties a loop so you can build your own. Undo goes back one change at a time, on the pads as well as in the beat, and Redo puts it back.',
       beyondPlay: true,
     },
     {
@@ -245,7 +245,7 @@ const TIPS: Readonly<Record<Workspace, readonly Tip[]>> = {
     },
     {
       mark: WAVE,
-      text: 'The key beside Sample opens the pad you tapped last. Drag the two ends to trim its sound, let it loop, or Chop it into parts for more pads. Keep has it ready in all your songs, and Play as notes puts it on the keys.',
+      text: 'The key beside Sample opens the pad you tapped last. Drag the two ends to trim its sound, let it loop, or Chop it into parts for more pads: they play at the same pitch as the whole. Keep has it ready in all your songs, and Play as notes puts it on the keys.',
       beyondPlay: true,
     },
     {
@@ -260,7 +260,7 @@ const TIPS: Readonly<Record<Workspace, readonly Tip[]>> = {
     },
     {
       mark: KEY,
-      text: 'R records. 1 to 4 choose a layer. Ctrl and Z takes the last change back.',
+      text: 'R records. 1 to 4 choose a layer. Ctrl or Cmd with Z undoes, and with Shift as well it puts it back.',
       beyondPlay: true,
       desk: 'only',
     },
@@ -350,7 +350,7 @@ const TIMELINE_TIPS: readonly Tip[] = [
   },
   {
     mark: DOT,
-    text: 'A voice sounds best sung close to the microphone, in a room with soft things in it, with headphones on. Input says whether you are too soft or too loud.',
+    text: 'Clean, on a voice’s track, takes out hiss and hum. No app can take the sound of a room out of a recording: singing close to the microphone, soft furnishings around you and headphones do far more. Input says whether you are too soft or too loud.',
   },
   {
     mark: LEVELS,

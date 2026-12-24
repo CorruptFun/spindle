@@ -73,6 +73,16 @@ describe('stepLabel', () => {
     expect(stepLabel(15, STEP_ACCENT)).toBe('Step 16, accent');
   });
 
+  it('says what a press does where there is no sound to be heard', () => {
+    expect(stepLabel(4, 0, 0, true)).toBe('Step 5, no sound on this pad. Put one on it');
+    expect(stepLabel(4, 0, STEP_ON, true)).toBe('Step 5, no sound on this pad. Put one on it');
+    // One that was lit when there was a sound can still be put out.
+    expect(stepLabel(4, STEP_ON, 0, true)).toBe('Step 5, on, no sound on this pad');
+    expect(gridStepLabel(20, 2, 0, 0, true)).toBe(
+      'Bar 2, step 5, no sound on this pad. Put one on it',
+    );
+  });
+
   it('says when a step that is off here is played by another layer', () => {
     expect(stepLabel(4, 0, STEP_ON)).toBe('Step 5, played by another layer');
     expect(stepLabel(4, 0, 0)).toBe('Step 5, off');

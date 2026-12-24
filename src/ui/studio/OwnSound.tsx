@@ -6,15 +6,15 @@ import { useSounds } from '@/state/sounds';
 import { useStudio } from '@/state/studio';
 import { useTracks } from '@/state/tracks';
 import { MAX_PAD_NAME } from '@/studio/pads';
-import { FIT_BEATS, PAD_GROUPS, type OwnPad, type PadMode } from '@/studio/types';
-import { fitNote } from './fit-note';
+import { PAD_GROUPS, type OwnPad, type PadMode } from '@/studio/types';
+import { fitChoices, fitNote, NO_FIT } from './fit-note';
 import { Opened } from './Opened';
 import { placeName } from './pad-names';
 import { PadChoice } from './PadChoice';
 import { PadTrimmer } from './PadTrimmer';
 import styles from './OwnSound.module.css';
 import { showInstrument, useSamplerView } from './sampler-view';
-import { Segments, WordButton } from './tracks/controls';
+import { Segments } from './tracks/controls';
 import { Icon, type IconName } from './tracks/icons';
 import { NameField } from './tracks/NameField';
 import sheet from './tracks/sheets.module.css';
@@ -24,11 +24,6 @@ const MODES: readonly { value: PadMode; name: string; does: string }[] = [
   { value: 'once', name: 'Once', does: 'A tap plays it to its end.' },
   { value: 'hold', name: 'Hold', does: 'It sounds for as long as the pad is held.' },
   { value: 'loop', name: 'Loop', does: 'A tap starts it going round, another stops it.' },
-];
-const NO_FIT = 0;
-const FITS = [
-  { value: NO_FIT, name: 'Off' },
-  ...FIT_BEATS.map((beats) => ({ value: beats as number, name: String(beats) })),
 ];
 const GROUPS = Array.from({ length: PAD_GROUPS + 1 }, (_, group) => ({
   value: group,
@@ -106,7 +101,7 @@ export function OwnSound({ pad, own }: { pad: number; own: OwnPad }) {
         <Part label="Lasts how many beats" note={fitNote(own, bpm)}>
           <Segments
             label="Beats it lasts"
-            options={FITS}
+            options={fitChoices(own.fitBeats)}
             value={own.fitBeats ?? NO_FIT}
             onChange={(beats) => change({ fitBeats: beats === NO_FIT ? null : beats })}
           />
@@ -133,10 +128,11 @@ export function OwnSound({ pad, own }: { pad: number; own: OwnPad }) {
           id={nameId}
           name={own.name}
           maxLength={MAX_PAD_NAME}
+          saysFull
           onRename={(name) => change({ name })}
         />
       </div>
-      <Uses pad={pad} ready={!missing} />
+      <Uses pad={pad} own={own} ready={!missing} />
     </>
   );
 }
@@ -155,12 +151,16 @@ function Part({ label, note, children }: { label: string; note?: string; childre
 }
 
 /** What else can be made of the sound: parts for more pads, a sound for every song, an instrument, another pad. */
-function Uses({ pad, ready }: { pad: number; ready: boolean }) {
+function Uses({ pad, own, ready }: { pad: number; own: OwnPad; ready: boolean }) {
   const show = useSamplerView((state) => state.show);
   const keepPad = useSounds((state) => state.keepPad);
   const busy = useSounds((state) => state.busy);
   const padToInstrument = useTracks((state) => state.padToInstrument);
+  const pads = useStudio((state) => state.project.pads);
   const [moving, setMoving] = useState(false);
+  const [copy, setCopy] = useState<Copy | null>(null);
+  // Undone, or replaced since, it is not there any more.
+  const isThere = copy !== null && pads?.[copy.to]?.takeId === own.takeId;
   const free = ready && !busy;
 
   return (
@@ -176,17 +176,30 @@ function Uses({ pad, ready }: { pad: number; ready: boolean }) {
         />
         <Use
           icon="duplicate"
-          word="Another pad"
+          word="Copy or move"
           expanded={moving}
           enabled
-          onPress={() => setMoving(!moving)}
+          onPress={() => {
+            setCopy(null);
+            setMoving(!moving);
+          }}
         />
       </div>
       {moving && (
         <Opened>
-          <ToAnotherPad pad={pad} onDone={() => setMoving(false)} />
+          <ToAnotherPad
+            pad={pad}
+            onDone={(done) => {
+              setMoving(false);
+              setCopy(done);
+            }}
+          />
         </Opened>
       )}
+      <p className={isThere ? sheet.under : undefined} role="status">
+        {isThere &&
+          `Copied to ${placeName(copy.to)}${copy.over === null ? '.' : `, in place of “${copy.over}”. Undo brings that back.`}`}
+      </p>
     </div>
   );
 }
@@ -227,53 +240,34 @@ const WAYS = [
   { value: 'swap', name: 'Change places' },
 ] as const;
 
+/** Where a copy went, and the name of what it took the place of. */
+interface Copy {
+  readonly to: number;
+  readonly over: string | null;
+}
+
 /** The same sound on a second pad, or the two of them the other way round. */
-function ToAnotherPad({ pad, onDone }: { pad: number; onDone: () => void }) {
+function ToAnotherPad({ pad, onDone }: { pad: number; onDone: (copy: Copy | null) => void }) {
   const movePad = usePads((state) => state.movePad);
   const copyPad = usePads((state) => state.copyPad);
   const pads = useStudio((state) => state.project.pads);
   const [way, setWay] = useState<(typeof WAYS)[number]['value']>('copy');
-  const [asking, setAsking] = useState<number | null>(null);
-  const inTheWay = asking === null ? null : (pads?.[asking]?.name ?? null);
 
   const put = (to: number) => {
     if (to === pad) return;
-    if (way === 'swap') movePad(pad, to);
-    else if (pads?.[to] && asking !== to) {
-      setAsking(to);
+    if (way === 'swap') {
+      movePad(pad, to);
+      onDone(null);
       return;
-    } else copyPad(pad, to);
-    onDone();
+    }
+    copyPad(pad, to);
+    onDone({ to, over: pads?.[to]?.name ?? null });
   };
 
   return (
     <div className={styles.moving}>
-      <Segments
-        label="How"
-        options={WAYS}
-        value={way}
-        onChange={(next) => {
-          setWay(next);
-          setAsking(null);
-        }}
-      />
-      {asking !== null && inTheWay !== null ? (
-        <div className={sheet.ask} role="alertdialog" aria-label={`Replace ${inTheWay}?`}>
-          <p>
-            “{inTheWay}” is on {placeName(asking)}. Its trim and settings cannot be brought back.
-          </p>
-          <div className={sheet.line}>
-            <WordButton autoFocus onClick={() => setAsking(null)}>
-              Leave it
-            </WordButton>
-            <WordButton strong onClick={() => put(asking)}>
-              Replace it
-            </WordButton>
-          </div>
-        </div>
-      ) : (
-        <PadChoice label="Which pad" onChoose={put} />
-      )}
+      <Segments label="How" options={WAYS} value={way} onChange={setWay} />
+      <PadChoice label="Which pad" onChoose={put} />
     </div>
   );
 }

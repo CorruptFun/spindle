@@ -3,6 +3,7 @@ import { STEPS_PER_BAR } from '@/engine/sequencer/types';
 import { familyStyle } from '@/ui/theme/family-colors';
 import type { NamedPad } from './pad-names';
 import { SampleRow } from './SampleRow';
+import { askForSound } from './sampler-view';
 import { playheadInBar, stepLabel, stepState } from './steps';
 import styles from './StepRow.module.css';
 
@@ -143,8 +144,11 @@ export function StepRow({
                     className={styles.key}
                     data-state={state}
                     data-other={state === 'off' && other > 0 ? 'true' : undefined}
-                    aria-label={stepLabel(step, value, other)}
-                    onClick={() => onToggle(step)}
+                    aria-label={stepLabel(step, value, other, pad.empty)}
+                    onClick={() => {
+                      if (pad.empty && state === 'off') askForSound();
+                      else onToggle(step);
+                    }}
                   >
                     <span className={styles.lamp} aria-hidden="true" />
                   </button>

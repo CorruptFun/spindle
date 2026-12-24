@@ -80,11 +80,14 @@ export function Choices({
   label,
   options,
   value,
+  enabled = true,
   onChoose,
 }: {
   label: string;
   options: readonly { readonly id: string; readonly name: string }[];
   value: string | null;
+  /** Not `disabled`, which would take the focus from the one that was just pressed. */
+  enabled?: boolean;
   onChoose: (id: string) => void;
 }) {
   return (
@@ -95,7 +98,10 @@ export function Choices({
           type="button"
           className={styles.choice}
           aria-pressed={id === value}
-          onClick={() => onChoose(id)}
+          aria-disabled={!enabled}
+          onClick={() => {
+            if (enabled) onChoose(id);
+          }}
         >
           {name}
         </button>

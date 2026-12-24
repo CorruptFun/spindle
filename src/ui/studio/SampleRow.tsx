@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { usePads } from '@/state/pads';
 import { useStudio } from '@/state/studio';
 import { BankPicker } from './BankPicker';
@@ -23,11 +24,12 @@ export function SampleRow() {
   const show = useSamplerView((state) => state.show);
   const name = useNamedPads()[pad]?.name ?? '';
   const recording = recordingPad !== null;
+  const button = useRef<HTMLButtonElement>(null);
 
   return (
     <div className={styles.row}>
       <div className={styles.rest}>
-        {recording && <Listening />}
+        {recording && <Listening onCancel={() => button.current?.focus()} />}
         <div className={styles.keys} data-away={recording}>
           <span className={styles.label} aria-hidden="true">
             Bank
@@ -45,7 +47,7 @@ export function SampleRow() {
           </span>
         </div>
       </div>
-      <SampleButton />
+      <SampleButton ref={button} />
       <span className={styles.said} role="status">
         {recording && `Recording for ${placeName(recordingPad)}`}
         {fresh && `${name} is on ${placeName(pad)}`}

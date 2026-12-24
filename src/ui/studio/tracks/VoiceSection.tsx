@@ -10,7 +10,7 @@ import { Working } from './Working';
 const PLAIN = 'clean';
 /** What nearly everybody who has recorded a voice wants from it. */
 const LEADS = [
-  { id: 'clean-vocal', words: 'Room and hiss out, words clear' },
+  { id: 'clean-vocal', words: 'Hiss and hum out, words clear' },
   { id: 'finished-vocal', words: 'Close and strong, like a record' },
 ] as const;
 const OTHERS = EFFECT_PRESETS.filter(({ id }) => LEADS.every((lead) => lead.id !== id));
@@ -47,7 +47,7 @@ export function VoiceSection({ track }: { track: AudioTrack }) {
       <Folds>
         <Fold
           heading="More sounds"
-          words={other ? other.name : 'Plain, warm, radio, echo and others'}
+          words={other ? other.name : 'Plain, bright, warm, echo and others'}
           on={other !== undefined && other.id !== PLAIN}
         >
           <Choices

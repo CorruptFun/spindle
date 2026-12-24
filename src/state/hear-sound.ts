@@ -1,5 +1,6 @@
 import { cutPad } from '@/studio/pads';
 import type { OwnPad } from '@/studio/types';
+import { useStudio } from './studio';
 import { padDesk, soundDesk } from './tracks';
 
 let going: { readonly source: AudioBufferSourceNode; readonly onOver?: () => void } | null = null;
@@ -32,7 +33,9 @@ export function hearSound(sound: OwnPad, onOver?: () => void): boolean {
   if (!engine || !recording) return false;
   void engine.resume();
   const { context, mixer } = engine;
-  const { channels, sampleRate } = cutPad(sound, recording, context.sampleRate).audio;
+  // One that is to last so many beats does so here as well.
+  const { bpm } = useStudio.getState().project;
+  const { channels, sampleRate } = cutPad(sound, recording, context.sampleRate, bpm).audio;
   const buffer = new AudioBuffer({
     length: channels[0]!.length,
     numberOfChannels: channels.length,

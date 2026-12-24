@@ -71,6 +71,16 @@ export function TracksView({ mode }: { mode: ModeDefinition }) {
     wasInside.current = inside;
   }, [inside]);
 
+  // Back from a sheet whose track or clip has gone, and what opened it as well.
+  const inSheet = sheet !== null || openTrack !== null;
+  const wasInSheet = useRef(false);
+  useEffect(() => {
+    if (wasInSheet.current && !inSheet && document.activeElement === document.body) {
+      document.querySelector<HTMLElement>('[data-timeline]')?.focus({ preventScroll: true });
+    }
+    wasInSheet.current = inSheet;
+  }, [inSheet]);
+
   return (
     <section className={styles.view} data-size={size} aria-label="Tracks" aria-busy={!ready}>
       <div className={styles.bars} data-one={insideAlone}>

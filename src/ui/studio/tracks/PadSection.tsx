@@ -60,7 +60,7 @@ export function PadSection({ clip, onClose }: { clip: AudioClip; onClose: () => 
       {asking !== null && inTheWay !== undefined ? (
         <div className={styles.ask} role="alertdialog" aria-label={`Replace ${inTheWay}?`}>
           <p>
-            “{inTheWay}” is on {placeName(asking)}. Its trim and settings cannot be brought back.
+            “{inTheWay}” is on {placeName(asking)}. Undo, in Beat, brings it back.
           </p>
           <div className={styles.line}>
             <WordButton autoFocus onClick={() => setAsking(null)}>

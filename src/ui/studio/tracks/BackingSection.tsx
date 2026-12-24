@@ -27,7 +27,10 @@ export function BackingSection({ track, full }: { track: AudioTrack; full: boole
   const offered = BACKING_PRESETS.filter((preset) => full || SIMPLE.includes(preset.id));
 
   return (
-    <Section heading="Backing voices" state={<Working trackId={id} quiet />}>
+    <Section
+      heading="Backing voices"
+      state={<Working trackId={id} part={backing.length > 0} quiet />}
+    >
       <div
         className={styles.choices}
         style={{ '--across': full ? 3 : 4 } as CSSProperties}

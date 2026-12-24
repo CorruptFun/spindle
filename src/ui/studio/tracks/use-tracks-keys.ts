@@ -5,7 +5,7 @@ import { findClip } from '@/studio/tracks/edit';
 import { isDrumClip } from '@/studio/tracks/time';
 import { toggleAutomation } from './automation-switch';
 import { nudgeBeats } from './geometry';
-import { keepsKey, tracksKey, type TracksKey } from './tracks-keys';
+import { keepsKey, tracksKey, worksBeside, type TracksKey } from './tracks-keys';
 
 /** An arrow key on a clip that has the focus: along by the snap unit, or to the next track of its kind. */
 function nudgeClip(clipId: string, key: TracksKey): void {
@@ -47,10 +47,15 @@ export function useTracksKeys(): void {
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
-      if (document.querySelector('dialog[open]')) return;
       const key = tracksKey(event);
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (!key || keepsKey(target, key)) return;
+      const sheets = [...document.querySelectorAll<HTMLElement>('dialog[open]')];
+      if (sheets.length > 0) {
+        // One in the middle of the screen has the keyboard to itself.
+        const beside = sheets.every((sheet) => sheet.dataset.side === 'true');
+        if (!beside || !worksBeside(target, key)) return;
+      }
 
       const { openClipId, takesClipId, voiceClipId } = useTracks.getState();
       const { keyboardOpen: letters } = useTracks.getState();

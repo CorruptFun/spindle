@@ -177,7 +177,7 @@ const WARM_SQUEEZE = { thresholdDb: -22, ratio: 2.5, attackMs: 15, releaseMs: 18
 export const EFFECT_PRESETS: readonly EffectPreset[] = [
   { id: 'clean', name: 'Plain', effects: OFF, clean: { on: false } },
   {
-    // What a recording made at home needs, and no more than can be heard: the room and the mud
+    // What a recording made at home needs, and no more than can be heard: the hiss and the mud
     // out, sharp sounds softer, held gently, and a little air and plate around it.
     id: 'clean-vocal',
     name: 'Clean vocal',
@@ -226,7 +226,7 @@ export const EFFECT_PRESETS: readonly EffectPreset[] = [
     // Rumble and boxiness out, words clearer, quiet and loud lines closer together. The last
     // two bring an "s" forward by 2 to 7 dB, and the de-esser takes it back again.
     id: 'voice',
-    name: 'Voice',
+    name: 'Bright voice',
     effects: {
       ...OFF,
       eq: VOICE_EQ,
@@ -265,7 +265,7 @@ export const EFFECT_PRESETS: readonly EffectPreset[] = [
   {
     // A small speaker: no bass, no sparkle, all of it at one level.
     id: 'radio',
-    name: 'Radio',
+    name: 'Old radio',
     effects: {
       ...OFF,
       eq: eq({ lowCutHz: 400, lowDb: -6, midDb: 5, midHz: 1800, highDb: -12 }),

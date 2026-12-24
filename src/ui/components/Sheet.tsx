@@ -2,6 +2,7 @@ import { useEffect, useId, useRef } from 'react';
 import type { CSSProperties, MouseEvent, PointerEvent, ReactNode } from 'react';
 import styles from './Sheet.module.css';
 import { Mark } from './TrackGlyph';
+import { useFocusKept } from './use-focus-kept';
 
 interface SheetProps {
   open: boolean;
@@ -65,6 +66,7 @@ export function Sheet({
       else dialog.removeAttribute('open');
     }
   }, [open]);
+  useFocusKept(dialogRef, open);
 
   // Escape asks the parent to close rather than closing by itself; if the browser closes the
   // dialog anyway (it may on a second Escape), tell the parent.

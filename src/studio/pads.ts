@@ -312,6 +312,10 @@ export function guessBeats(lengthSec: number, bpm: number): number {
   );
 }
 
+/** Not only those that can be chosen: a part of a loop lasts its share of the loop's. */
+const isBeats = (value: unknown): value is number =>
+  typeof value === 'number' && value > 0 && value <= FIT_BEATS[FIT_BEATS.length - 1]!;
+
 /** An own sound as it was saved or asked for, with its values where they can go. Null when it makes no sense. */
 export function normalizePad(value: unknown): OwnPad | null {
   if (typeof value !== 'object' || value === null) return null;
@@ -334,7 +338,7 @@ export function normalizePad(value: unknown): OwnPad | null {
     level: clamp(number(level, DEFAULT_PAD_LEVEL), 0, 1),
     mode: PAD_MODES.find((known) => known === mode) ?? 'once',
     reverse: reverse === true,
-    fitBeats: FIT_BEATS.find((beats) => beats === fitBeats) ?? null,
+    fitBeats: isBeats(fitBeats) ? fitBeats : null,
     group: PAD_GROUP_NUMBERS.find((known) => known === group) ?? 0,
   };
 }

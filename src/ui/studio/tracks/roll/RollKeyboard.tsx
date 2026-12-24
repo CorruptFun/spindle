@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { midiSupported } from '@/controllers';
 import { octaveRange } from '@/piano/layout';
 import { noteName } from '@/piano/notes';
@@ -17,8 +17,17 @@ const LOWEST_C = 24;
 const HIGHEST_KEY = 108;
 const NONE: readonly never[] = [];
 
+interface RollKeyboardProps {
+  home: number;
+  letters: boolean;
+  /** The key at its left, whenever that is another one. */
+  onFirst: (midi: number) => void;
+  /** A key of it goes down or comes up. */
+  onKey: (midi: number, down: boolean) => void;
+}
+
 /** The keyboard that plays the track: with fingers, the computer's letter keys, or a MIDI keyboard. */
-export function RollKeyboard({ home, letters }: { home: number; letters: boolean }) {
+export function RollKeyboard({ home, letters, onFirst, onKey }: RollKeyboardProps) {
   const frame = useRef<HTMLDivElement>(null);
   const keys = useRef<KeyboardHandle>(null);
   const [octaves, setOctaves] = useState(2);
@@ -45,6 +54,23 @@ export function RollKeyboard({ home, letters }: { home: number; letters: boolean
     [home, low, top],
   );
 
+  useLayoutEffect(() => onFirst(low), [low, onFirst]);
+
+  const press = useCallback(
+    (note: number) => {
+      playNote(note);
+      onKey(note, true);
+    },
+    [onKey, playNote],
+  );
+  const letGo = useCallback(
+    (note: number) => {
+      releaseNote(note);
+      onKey(note, false);
+    },
+    [onKey, releaseNote],
+  );
+
   const caps = useMemo(
     () => (letters ? keyCapsFrom(low, range.low, range.high) : undefined),
     [letters, low, range],
@@ -53,11 +79,11 @@ export function RollKeyboard({ home, letters }: { home: number; letters: boolean
     features: { listen: false, octaveShift: true },
     base: low,
     onNoteDown: (note) => {
-      playNote(note);
+      press(note);
       keys.current?.setDown(note, true);
     },
     onNoteUp: (note) => {
-      releaseNote(note);
+      letGo(note);
       keys.current?.setDown(note, false);
     },
     onListen: () => undefined,
@@ -93,8 +119,8 @@ export function RollKeyboard({ home, letters }: { home: number; letters: boolean
           upcoming={NONE}
           showNames
           keyCaps={caps}
-          onDown={playNote}
-          onUp={releaseNote}
+          onDown={press}
+          onUp={letGo}
         />
       </div>
     </div>
