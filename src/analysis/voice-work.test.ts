@@ -6,7 +6,7 @@ import { doVoiceJob } from './voice-job';
 import type { VoiceReply, VoiceRequest } from './voice-work';
 
 const RATE = 16_000;
-const SETTINGS: TuneSettings = { strength: 1, speedMs: 20, scale: null };
+const SETTINGS: TuneSettings = { strength: 1, speedMs: 20, notes: null };
 const voice = sing({ sampleRate: RATE, seconds: 0.4, midi: () => 57.4 });
 const pitch = detectPitch(voice, RATE);
 

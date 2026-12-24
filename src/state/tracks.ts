@@ -650,8 +650,8 @@ export const useTracks = create<TracksState>()((set, get, self) => {
   };
 
   const stepNow = (): Step => {
-    const { tracks, scale, space } = get().song;
-    return { tracks, scale, space };
+    const { tracks, scale, space, master } = get().song;
+    return { tracks, scale, space, master };
   };
 
   /** Edits in quick succession with the same `run` are one step to undo. */

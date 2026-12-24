@@ -84,6 +84,19 @@ export const DEFAULT_PAD_LEVEL = 0.75;
 /** Two octaves up or down. */
 export const MAX_PAD_SEMITONES = 24;
 
+/**
+ * What a pad does under a finger. 'once' plays the sound through, 'hold' only
+ * while it is held, and 'loop' goes round until it is tapped again. In a loop
+ * of the beat, steps in a row on a 'hold' or 'loop' pad are one long touch.
+ */
+export const PAD_MODES = ['once', 'hold', 'loop'] as const;
+export type PadMode = (typeof PAD_MODES)[number];
+
+/** Beats a sound can be made to last. */
+export const FIT_BEATS = [1, 2, 4, 8, 16] as const;
+/** Groups of pads that cut each other off: 1..PAD_GROUPS. 0 is none. */
+export const PAD_GROUPS = 4;
+
 /** A sound of the person's own on a pad: a stretch of one of the song's recordings. */
 export interface OwnPad {
   readonly takeId: string;
@@ -95,7 +108,27 @@ export interface OwnPad {
   readonly semitones: number;
   /** Fader travel, 0..1. */
   readonly level: number;
+  readonly mode: PadMode;
+  /** Played from its end to its beginning. */
+  readonly reverse: boolean;
+  /** Made to last this many beats at the beat's tempo, at the same pitch. Null leaves its length alone. */
+  readonly fitBeats: number | null;
+  /** Only one pad of a group sounds at a time: 1..PAD_GROUPS, or 0 for none. */
+  readonly group: number;
 }
+
+/** What a sound newly put on a pad is set to. */
+export const PLAIN_PAD: Pick<
+  OwnPad,
+  'semitones' | 'level' | 'mode' | 'reverse' | 'fitBeats' | 'group'
+> = {
+  semitones: 0,
+  level: DEFAULT_PAD_LEVEL,
+  mode: 'once',
+  reverse: false,
+  fitBeats: null,
+  group: 0,
+};
 
 /** Everything about a beat that is worth keeping between visits. Plain data. */
 export interface StudioProject {

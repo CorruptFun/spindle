@@ -7,12 +7,13 @@ import {
   setCompressor,
   type CompressorState,
 } from './compressor';
-import type { Compressor } from './types';
+import { NO_EFFECTS, type Compressor } from './types';
 
 const RATE = 48000;
 const BLOCK = 128;
 
 const settings = (change: Partial<Compressor> = {}): Compressor => ({
+  ...NO_EFFECTS.compressor,
   on: true,
   thresholdDb: -20,
   ratio: 4,

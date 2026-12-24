@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PadReply, PadRequest } from './pad-work';
 import { cutPad } from './pads';
-import type { OwnPad } from './types';
+import { PLAIN_PAD, type OwnPad } from './types';
 
 const RATE = 8000;
 const PAD: OwnPad = {
+  ...PLAIN_PAD,
   takeId: 'take',
   name: 'Mine',
   startSec: 0.0501,

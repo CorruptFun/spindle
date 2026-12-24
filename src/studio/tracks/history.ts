@@ -5,7 +5,7 @@ import type { SongDoc } from './types';
 export const HISTORY_STEPS = 50;
 
 /** What a step takes back. The beat has an Undo of its own. */
-export type Step = Pick<SongDoc, 'tracks' | 'scale' | 'space'>;
+export type Step = Pick<SongDoc, 'tracks' | 'scale' | 'space' | 'master'>;
 
 export interface History {
   readonly past: readonly Step[];

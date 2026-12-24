@@ -7,6 +7,7 @@ import {
   BEATS_PER_BAR,
   MAX_CLIP_NOTES,
   MIN_NOTE_BEATS,
+  SCALE_STEPS,
   type Note,
   type NoteClip,
   type Scale,
@@ -32,12 +33,17 @@ export function heardNotes(clip: NoteClip): readonly Note[] {
   );
 }
 
-const STEPS_IN = { major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10] } as const;
-
 export function inScale(midi: number, scale: Scale | null): boolean {
   if (!scale) return true;
   const step = (((midi - scale.root) % 12) + 12) % 12;
-  return (STEPS_IN[scale.mode] as readonly number[]).includes(step);
+  return (SCALE_STEPS[scale.mode] as readonly number[]).includes(step);
+}
+
+/** The notes of a scale within the octave, 0 (C) to 11 (B), in order. Null for all twelve. */
+export function scaleNotes(scale: Scale | null): readonly number[] | null {
+  return (
+    scale && SCALE_STEPS[scale.mode].map((step) => (scale.root + step) % 12).sort((a, b) => a - b)
+  );
 }
 
 /** The nearest note of the scale, the lower of two as near. With a `way` to go, the first one that way. */

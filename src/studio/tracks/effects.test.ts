@@ -37,7 +37,7 @@ describe('changing effects', () => {
       delay: 9,
     });
     expect(high.eq).toEqual({
-      on: false,
+      ...NO_EFFECTS.eq,
       lowCutHz: EQ_LOW_CUT_HZ.max,
       lowDb: EQ_DB,
       midDb: EQ_DB,
@@ -87,7 +87,7 @@ describe('tuning', () => {
   it('is set on audio tracks only, within reason', () => {
     const tracks = song();
     const tuned = setTuning(tracks, 'voice', { on: true, strength: 4, speedMs: -5 });
-    expect(voice(tuned).tuning).toEqual({ on: true, strength: 1, speedMs: 0 });
+    expect(voice(tuned).tuning).toEqual({ ...NO_TUNING, on: true, strength: 1, speedMs: 0 });
     expect(setTuning(tracks, tracks[0]!.id, { on: true })).toBe(tracks);
     expect(setTuning(tracks, 'voice', { ...NO_TUNING })).toBe(tracks);
     expect(setTuning(tracks, 'voice', { strength: NaN })).toBe(tracks);

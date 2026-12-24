@@ -232,7 +232,7 @@ describe('the first visit', () => {
   it('does not overwrite a song it cannot read', async () => {
     const store = new MemoryStore();
     const app = await start(store);
-    const future = { ...app.tracks().song, id: 'future', version: 4 } as unknown as SongDoc;
+    const future = { ...app.tracks().song, id: 'future', version: 99 } as unknown as SongDoc;
     await store.saveSong(future);
     localStorage.setItem('spindle.studio.song', 'future');
     const again = await start(store);
@@ -1166,7 +1166,7 @@ describe('tuning', () => {
     await app.settle();
     app.held.finish();
     await app.settle();
-    expect(app.played()).toEqual([expect.stringContaining('0-major')]);
+    expect(app.played()).toEqual([expect.stringContaining('~0-2-4-5-7-9-11')]);
     expect(app.song.setBuffer).toHaveBeenCalledWith(tuned, null);
 
     // The scale, and then the tuning.

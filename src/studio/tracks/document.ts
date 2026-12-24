@@ -1,25 +1,35 @@
 /** Making songs, and reading them back from the device. */
 import { clamp } from '@/lib/audio-math';
-import { changePad } from '../pads';
+import { changePad, normalizePad } from '../pads';
 import { defaultProject, parseProject } from '../project';
 import { SLOT_COUNT, type StudioProject } from '../types';
 import { repairLayers } from './comp';
 import { tidyName } from './edit';
+import { changeEq, changeGroup, tidyPitches, turned } from './effects';
 import {
   COMPRESSOR_RANGE,
+  DE_ESSER_RANGE,
   DEFAULT_SPACE,
-  EQ_DB,
-  EQ_LOW_CUT_HZ,
-  EQ_MID_HZ,
+  DRIVE_RANGE,
+  GATE_RANGE,
   MAX_REPEATS,
   NO_EFFECTS,
   REVERBS,
   RIDE_PARAMS,
+  type Equaliser,
   type RideParam,
   type SongSpace,
   type TrackEffects,
 } from '@/engine/fx/types';
 import { DEFAULT_VELOCITY, INSTRUMENT_IDS } from '@/engine/keys/types';
+import {
+  BAND_RANGE,
+  BANDS_RANGE,
+  MASTER_RANGE,
+  NO_MASTER,
+  type Master,
+  type MasterBand,
+} from '@/engine/master/types';
 import { MAX_BPM } from '@/engine/sequencer/types';
 import { newId } from './ids';
 import { HIGHEST_NOTE, LOWEST_NOTE, sortNotes } from './notes';
@@ -28,14 +38,24 @@ import {
   BEATS_PER_BAR,
   DEFAULT_VOLUME,
   MAX_ADDED_TRACKS,
+  MAX_BACKING,
+  MAX_BACKING_STEPS,
   MAX_CLIP_NOTES,
   MAX_LINE_POINTS,
+  MAX_PINS,
+  MAX_SHIFT,
   MAX_TUNING_MS,
   MIN_NOTE_BEATS,
+  NO_CLEAN,
   NO_TUNING,
+  SCALE_MODES,
   type Automation,
   type AutomationPoint,
+  type BackingVoice,
+  type Clean,
   type ClipLayer,
+  type NotePin,
+  type TrackSample,
   type Tuning,
   type Note,
   type NoteClip,
@@ -81,7 +101,7 @@ function withPadsFrom(beat: StudioProject, takes: readonly Take[]): StudioProjec
 function songWith(name: string, beat: StudioProject, clips: readonly DrumClip[]): SongDoc {
   const now = Date.now();
   return {
-    version: 3,
+    version: 4,
     id: newId(),
     name,
     createdAt: now,
@@ -91,6 +111,7 @@ function songWith(name: string, beat: StudioProject, clips: readonly DrumClip[])
     cycle: DEFAULT_CYCLE,
     scale: null,
     space: DEFAULT_SPACE,
+    master: NO_MASTER,
     takes: [],
   };
 }
@@ -261,36 +282,35 @@ function readScale(value: unknown): Scale | null {
   const scale = fields(value);
   const root = scale?.['root'];
   if (typeof root !== 'number' || !Number.isInteger(root) || root < 0 || root > 11) return null;
-  return { root, mode: scale?.['mode'] === 'minor' ? 'minor' : 'major' };
+  return { root, mode: SCALE_MODES.find((mode) => mode === scale?.['mode']) ?? 'major' };
+}
+
+const real = (value: unknown): number | undefined =>
+  typeof value === 'number' ? value : undefined;
+
+/** A group of knobs as it was saved, for changeGroup: only what can be one of them. */
+function switched(value: unknown): Record<string, never> {
+  const saved = Object.entries(fields(value) ?? {}).filter(([key, entry]) =>
+    key === 'on' ? typeof entry === 'boolean' : typeof entry === 'number',
+  );
+  return Object.fromEntries(saved) as Record<string, never>;
+}
+
+function readEq(value: unknown): Equaliser {
+  return changeEq(NO_EFFECTS.eq, switched(value));
 }
 
 function readEffects(value: unknown): TrackEffects {
-  const saved = fields(value);
-  const eq = fields(saved?.['eq']) ?? {};
-  const squeeze = fields(saved?.['compressor']) ?? {};
+  const saved = fields(value) ?? {};
   const was = NO_EFFECTS;
-  const inRange = (key: keyof typeof COMPRESSOR_RANGE) =>
-    number(squeeze[key], was.compressor[key], COMPRESSOR_RANGE[key].min, COMPRESSOR_RANGE[key].max);
-  const lowCutHz = number(eq['lowCutHz'], 0, 0, EQ_LOW_CUT_HZ.max);
   return {
-    eq: {
-      on: eq['on'] === true,
-      lowCutHz: lowCutHz < EQ_LOW_CUT_HZ.min ? 0 : lowCutHz,
-      lowDb: number(eq['lowDb'], 0, -EQ_DB, EQ_DB),
-      midDb: number(eq['midDb'], 0, -EQ_DB, EQ_DB),
-      midHz: number(eq['midHz'], was.eq.midHz, EQ_MID_HZ.min, EQ_MID_HZ.max),
-      highDb: number(eq['highDb'], 0, -EQ_DB, EQ_DB),
-    },
-    compressor: {
-      on: squeeze['on'] === true,
-      thresholdDb: inRange('thresholdDb'),
-      ratio: inRange('ratio'),
-      attackMs: inRange('attackMs'),
-      releaseMs: inRange('releaseMs'),
-      makeupDb: inRange('makeupDb'),
-    },
-    reverb: number(saved?.['reverb'], 0, 0, 1),
-    delay: number(saved?.['delay'], 0, 0, 1),
+    gate: changeGroup(was.gate, switched(saved['gate']), GATE_RANGE),
+    eq: readEq(saved['eq']),
+    deEsser: changeGroup(was.deEsser, switched(saved['deEsser']), DE_ESSER_RANGE),
+    compressor: changeGroup(was.compressor, switched(saved['compressor']), COMPRESSOR_RANGE),
+    drive: changeGroup(was.drive, switched(saved['drive']), DRIVE_RANGE),
+    reverb: number(saved['reverb'], 0, 0, 1),
+    delay: number(saved['delay'], 0, 0, 1),
   };
 }
 
@@ -318,6 +338,88 @@ function readTuning(value: unknown): Tuning {
     on: saved?.['on'] === true,
     strength: number(saved?.['strength'], NO_TUNING.strength, 0, 1),
     speedMs: number(saved?.['speedMs'], NO_TUNING.speedMs, 0, MAX_TUNING_MS),
+    notes: Array.isArray(saved?.['notes']) ? tidyPitches(saved['notes']) : null,
+    vibrato: number(saved?.['vibrato'], NO_TUNING.vibrato, 0, 1),
+    shift: number(saved?.['shift'], 0, -MAX_SHIFT, MAX_SHIFT),
+    formant: number(saved?.['formant'], 0, -MAX_SHIFT, MAX_SHIFT),
+  };
+}
+
+function readClean(value: unknown): Clean {
+  return changeGroup(NO_CLEAN, switched(value), { amount: { min: 0, max: 1 } });
+}
+
+function readBacking(value: unknown): BackingVoice[] {
+  return list(value)
+    .slice(0, MAX_BACKING)
+    .map((voice) => ({
+      id: text(voice['id']) ?? newId(),
+      steps: Math.round(number(voice['steps'], 0, -MAX_BACKING_STEPS, MAX_BACKING_STEPS)),
+      level: number(voice['level'], 0.6, 0, 1),
+      pan: number(voice['pan'], 0, -1, 1),
+    }));
+}
+
+function readPins(value: unknown, takes: ReadonlyMap<string, Take>): AudioTrack['pins'] {
+  const pins: Record<string, NotePin[]> = {};
+  for (const [takeId, saved] of Object.entries(fields(value) ?? {})) {
+    const take = takes.get(takeId);
+    if (!take) continue;
+    const whole = take.frames / take.sampleRate;
+    const kept = list(saved)
+      .flatMap((pin): NotePin[] => {
+        const startSec = number(pin['startSec'], -1, -1, whole);
+        const lengthSec = number(pin['lengthSec'], 0, 0, whole - Math.max(0, startSec));
+        const midi = number(pin['midi'], -1, -1, HIGHEST_NOTE);
+        if (startSec < 0 || lengthSec <= 0 || midi < LOWEST_NOTE) return [];
+        return [{ id: text(pin['id']) ?? newId(), startSec, lengthSec, midi }];
+      })
+      .sort((a, b) => a.startSec - b.startSec)
+      .slice(0, MAX_PINS);
+    if (kept.length > 0) pins[takeId] = kept;
+  }
+  return pins;
+}
+
+function readSample(value: unknown, takes: ReadonlyMap<string, Take>): TrackSample | null {
+  const saved = fields(value);
+  const sound = normalizePad(saved?.['sound']);
+  if (!sound || !takes.has(sound.takeId)) return null;
+  return { sound, rootMidi: number(saved?.['rootMidi'], 60, LOWEST_NOTE, HIGHEST_NOTE) };
+}
+
+function readMaster(value: unknown): Master {
+  const saved = fields(value) ?? {};
+  const bands = fields(saved['bands']) ?? {};
+  const was = NO_MASTER;
+  const knob = (key: keyof typeof MASTER_RANGE) =>
+    turned(was[key], real(saved[key]), MASTER_RANGE[key]);
+  const split = (key: keyof typeof BANDS_RANGE) =>
+    turned(was.bands[key], real(bands[key]), BANDS_RANGE[key]);
+  const band = (key: 'low' | 'mid' | 'high'): MasterBand => {
+    const each = fields(bands[key]) ?? {};
+    const at = (what: keyof MasterBand) =>
+      turned(was.bands[key][what], real(each[what]), BAND_RANGE[what]);
+    return { thresholdDb: at('thresholdDb'), ratio: at('ratio'), gainDb: at('gainDb') };
+  };
+  return {
+    on: saved['on'] === true,
+    eq: readEq(saved['eq']),
+    bands: {
+      on: bands['on'] === true,
+      lowHz: split('lowHz'),
+      highHz: split('highHz'),
+      attackMs: split('attackMs'),
+      releaseMs: split('releaseMs'),
+      low: band('low'),
+      mid: band('mid'),
+      high: band('high'),
+    },
+    compressor: changeGroup(was.compressor, switched(saved['compressor']), COMPRESSOR_RANGE),
+    drive: knob('drive'),
+    width: knob('width'),
+    gainDb: knob('gainDb'),
+    ceilingDb: knob('ceilingDb'),
   };
 }
 
@@ -367,7 +469,7 @@ function oneAtATime<C extends DrumClip | NoteClip>(clips: C[]): C[] {
 export function parseSong(value: unknown): SongDoc | null {
   const record = fields(value);
   const id = text(record?.['id']);
-  if (!record || ![1, 2, 3].includes(record['version'] as number) || id === null) return null;
+  if (!record || ![1, 2, 3, 4].includes(record['version'] as number) || id === null) return null;
 
   const beat = parseProject(JSON.stringify(record['beat'] ?? null)) ?? defaultProject();
   const takes = list(record['takes']).flatMap((entry) => readTake(entry) ?? []);
@@ -391,11 +493,15 @@ export function parseSong(value: unknown): SongDoc | null {
             kind: 'notes',
             ...readSettings(track, `Instrument ${index + 1}`),
             voice: INSTRUMENT_IDS.find((voice) => voice === track['voice']) ?? 'piano',
+            sample: readSample(track['sample'], known),
             clips: oneAtATime(list(track['clips']).flatMap((clip) => readNoteClip(clip) ?? [])),
           }
         : {
             kind: 'audio',
+            clean: readClean(track['clean']),
             tuning: readTuning(track['tuning']),
+            backing: readBacking(track['backing']),
+            pins: readPins(track['pins'], known),
             ...readSettings(track, `Audio ${index + 1}`),
             clips: list(track['clips'])
               .flatMap((clip) => readAudioClip(clip, known) ?? [])
@@ -408,7 +514,7 @@ export function parseSong(value: unknown): SongDoc | null {
   const end = number(cycle?.['end'], DEFAULT_CYCLE.end, 0, LAST_BEAT);
   const createdAt = number(record['createdAt'], 0, 0, Number.MAX_SAFE_INTEGER);
   return {
-    version: 3,
+    version: 4,
     id,
     name: tidyName(String(record['name'] ?? '')) ?? 'My song',
     createdAt,
@@ -417,6 +523,7 @@ export function parseSong(value: unknown): SongDoc | null {
     tracks: [drums, ...added],
     scale: readScale(record['scale']),
     space: readSpace(record['space']),
+    master: readMaster(record['master']),
     cycle: end > start ? { on: cycle?.['on'] === true, start, end } : DEFAULT_CYCLE,
     takes,
   };
