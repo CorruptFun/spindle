@@ -83,7 +83,7 @@ the same abilities are reachable at three skill levels. This is the checklist th
 | Record your hits into a loop                  |  –   |  ●  |  ●  |   S1   | Snapped to the nearest step; a click keeps the beat |
 | Four layers per loop, recorded one by one     |  –   |  ●  |  ●  |   S1   | Each can be switched off or emptied on its own      |
 | Clear a loop to build your own                |  –   |  ●  |  ●  |   S1   | Reset brings the ready-made loop back               |
-| Undo a recording, clear or reset              |  –   |  ●  |  ●  |   S1   | A second Undo puts it back                          |
+| Undo and redo in a beat                       |  –   |  ●  |  ●  |   S6   | Fifty steps: hits, loops, pads and chops            |
 | Step editor                                   |  –   |  ●  |  ●  |   S1   | One pad at a time, sixteen steps                    |
 | Tempo                                         |  –   |  ●  |  ●  |   S1   |                                                     |
 | Swing                                         |  –   |  –  |  ●  |   S1   |                                                     |

@@ -70,12 +70,11 @@ The app runs entirely on your device.
   A content security policy tells the browser to block everything else, and a lint rule fails
   the build if network code is added.
 - **It stores five things, on your device only:** the room, the side of the Studio and the skill
-  level you last chose, the
-  songs you make in the Studio with their recordings and the files you add to them, the sounds you
-  keep in your own library there, how your
-  microphone's timing is corrected, and in the Piano room your settings and the stars you have
-  earned. Clearing the browser's data for the site erases them, so export songs you
-  want to keep, or save them as project files.
+  level you last chose; the songs you make in the Studio with their recordings and the files you
+  add to them; the sounds you keep in your own library there; how your microphone's timing is
+  corrected; and in the Piano room your settings and the stars you have earned. Clearing the
+  browser's data for the site erases them, so export songs you want to keep, or save them as
+  project files.
 - **It asks for nothing unless you ask it to.** No camera, location or notifications. Two
   things make the browser ask you something:
   - **Recording in the Studio** (Mix and Pro) asks for the microphone, the first time you arm a

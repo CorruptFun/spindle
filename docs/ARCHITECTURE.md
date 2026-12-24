@@ -253,7 +253,9 @@ An export starts a quarter of a second early and drops that part, because a new 
 slowly and the first beat would be too quiet. Songs are saved as version 4; versions 1 to 3 are
 still read. A project file is a zip of the song as JSON and its takes as WAV files.
 
-The open song's beat belongs to `state/studio` and is put into the song whenever it is saved.
+The open song's beat belongs to `state/studio` and is put into the song whenever it is saved. It has
+an undo history of its own, kept in memory; a recording that either history can still reach is not
+erased.
 
 ## Decisions made so far
 
