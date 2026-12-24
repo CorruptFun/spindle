@@ -76,16 +76,19 @@ class CaptureProcessor extends AudioWorkletProcessor {
     const input = inputs[0]?.[0];
     // An input that has gone quiet can arrive as no samples at all. The time still passed.
     const length = input?.length ?? outputs[0]?.[0]?.length ?? 128;
+    // Chrome can say the same time for two blocks in a row and put it right with the third. The
+    // blocks themselves are whole, so this one begins no earlier than where the last one ended.
+    const frame = Math.max(currentFrame, this.nextFrame);
     // A browser can leave blocks out, Chrome for one just after a node is made.
-    const missed = this.nextFrame < 0 ? 0 : Math.max(0, currentFrame - this.nextFrame);
-    this.nextFrame = currentFrame + length;
+    const missed = this.nextFrame < 0 ? 0 : frame - this.nextFrame;
+    this.nextFrame = frame + length;
     if (!this.ready) this.settle(missed, length);
     if (this.capturing) {
       // Silence in place of what was missed, or everything after it would be early. Not before
       // the first sample: a capture begins when it begins.
-      if (this.started) for (let i = missed; i > 0; i--) this.add(0, currentFrame - i);
+      if (this.started) for (let i = missed; i > 0; i--) this.add(0, frame - i);
       this.started = true;
-      for (let i = 0; i < length; i++) this.add(input?.[i] ?? 0, currentFrame + i);
+      for (let i = 0; i < length; i++) this.add(input?.[i] ?? 0, frame + i);
     }
     return true;
   }

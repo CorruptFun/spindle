@@ -104,6 +104,8 @@ interface BoothState {
   pickTrack: (deck: DeckId, track: TrackMeta) => Promise<void>;
   /** Choose files from this device, add them to My music, and put the first on the deck. */
   addMusic: (deck: DeckId) => Promise<void>;
+  /** Put a track that is ready made on a deck, such as a song from the Studio. The deck stops. */
+  putOnDeck: (deck: DeckId, track: LoadedTrack) => Promise<void>;
   /** Files were dropped on a deck. */
   dropOnDeck: (deck: DeckId, data: DataTransfer) => Promise<void>;
 }
@@ -309,6 +311,15 @@ export const useBooth = create<BoothState>()((set, get) => {
     async addMusic(deck) {
       const [first] = addFiles(await pickAudioFiles());
       if (first) await get().pickTrack(deck, first);
+    },
+
+    async putOnDeck(deck, track) {
+      const { engine, playing } = get();
+      if (engine && playing[deck]) {
+        engine.deck(deck).setMotor(false);
+        setDeck('playing', deck, false);
+      }
+      await loadOnto(deck, track.meta.ref, async () => track);
     },
 
     async dropOnDeck(deck, data) {

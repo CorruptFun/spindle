@@ -23,10 +23,12 @@ import { KitPicker } from '@/ui/studio/KitPicker';
 import { LayerStrip } from '@/ui/studio/LayerStrip';
 import { LoopSlots } from '@/ui/studio/LoopSlots';
 import { PadGrid, type PadGridHandle } from '@/ui/studio/PadGrid';
+import { PadSoundSheet } from '@/ui/studio/PadSoundSheet';
 import { StepRow } from '@/ui/studio/StepRow';
 import { TransportBar } from '@/ui/studio/TransportBar';
 import { TracksView } from '@/ui/studio/tracks/TracksView';
 import { ViewSwitch } from '@/ui/studio/tracks/ViewSwitch';
+import { useNamedPads } from '@/ui/studio/use-named-pads';
 import { useStudioKeys } from '@/ui/studio/use-studio-keys';
 import { Workstation } from '@/ui/studio/Workstation';
 import styles from './Studio.module.css';
@@ -138,6 +140,8 @@ function DrumMachine({ mode }: { mode: ModeDefinition }) {
 
   const kit = KITS.find((known) => known.id === project.kitId) ?? KITS[0];
   const loop = project.slots[project.activeSlot];
+  const namedPads = useNamedPads();
+  const [soundsOpen, setSoundsOpen] = useState(false);
 
   // Each tile pictures what its loop plays: the mix of its layers that are on.
   const slots = useMemo(
@@ -222,6 +226,7 @@ function DrumMachine({ mode }: { mode: ModeDefinition }) {
         busy={!kitReady}
         showNames={features.names}
         onPick={pickKit}
+        onSounds={features.stepEditor ? () => setSoundsOpen(true) : undefined}
       />
       <LoopSlots
         slots={slots}
@@ -232,6 +237,10 @@ function DrumMachine({ mode }: { mode: ModeDefinition }) {
         onSelect={selectSlot}
       />
     </div>
+  );
+
+  const sounds = features.stepEditor && (
+    <PadSoundSheet open={soundsOpen} onClose={() => setSoundsOpen(false)} />
   );
 
   const layerKeys = features.layers ? (
@@ -283,7 +292,7 @@ function DrumMachine({ mode }: { mode: ModeDefinition }) {
           song={songRow}
           beat={
             <BeatGrid
-              pads={kit.pads}
+              pads={namedPads}
               lanes={loop.layers[selectedLayer]?.pattern.lanes ?? []}
               otherLanes={otherLanes}
               bars={loop.bars}
@@ -300,7 +309,7 @@ function DrumMachine({ mode }: { mode: ModeDefinition }) {
           pads={
             <PadGrid
               ref={pads}
-              pads={kit.pads}
+              pads={namedPads}
               readGlow={readGlow}
               onHit={hitPad}
               running={playing}
@@ -313,13 +322,14 @@ function DrumMachine({ mode }: { mode: ModeDefinition }) {
           transport={transport}
           meter={<LevelMeter read={readLevel} label="Drums level" />}
         />
+        {sounds}
       </section>
     );
   }
 
   // A one-bar loop has no second bar to show.
   const shownBar = Math.min(bar, loop.bars - 1);
-  const editedPad = kit.pads[selectedPad];
+  const editedPad = namedPads[selectedPad];
   const from = shownBar * STEPS_PER_BAR;
   // The keys show the chosen layer; what the other layers play on this pad is outlined.
   const steps = (loop.layers[selectedLayer]?.pattern.lanes[selectedPad] ?? []).slice(
@@ -339,7 +349,7 @@ function DrumMachine({ mode }: { mode: ModeDefinition }) {
       <div className={styles.pads}>
         <PadGrid
           ref={pads}
-          pads={kit.pads}
+          pads={namedPads}
           readGlow={readGlow}
           onHit={hitPad}
           running={playing}
@@ -373,6 +383,7 @@ function DrumMachine({ mode }: { mode: ModeDefinition }) {
           <LevelMeter read={readLevel} label="Drums level" orientation="horizontal" />
         </div>
       </div>
+      {sounds}
     </section>
   );
 }

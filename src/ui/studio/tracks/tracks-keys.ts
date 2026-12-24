@@ -9,6 +9,7 @@ export type TracksKey =
   | 'undo'
   | 'redo'
   | 'duplicate'
+  | 'automation'
   | 'home'
   | 'left'
   | 'right'
@@ -46,6 +47,7 @@ export function tracksKey(press: KeyPress): TracksKey | null {
   if (key === 'Home') return 'home';
   if (letter === 'r') return 'record';
   if (letter === 's') return 'split';
+  if (letter === 'a') return 'automation';
   return ARROWS[key] ?? null;
 }
 

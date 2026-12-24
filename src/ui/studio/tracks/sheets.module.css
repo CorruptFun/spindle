@@ -26,7 +26,19 @@
   justify-content: space-between;
 }
 
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+}
+
 .note {
+  color: var(--ink-dim);
+  font-size: var(--text-s);
+}
+
+.under {
+  margin-top: var(--space-2);
   color: var(--ink-dim);
   font-size: var(--text-s);
 }
@@ -237,31 +249,6 @@ select.field {
   background: var(--ink);
   transform: scaleX(0);
   transform-origin: left;
-}
-
-.slide {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.slide > span {
-  flex: none;
-  width: calc(var(--space-7) + var(--space-3));
-  color: var(--ink-dim);
-  font-size: var(--text-s);
-}
-
-/* The controls of a track's head, with the whole sheet to stretch out in. */
-.slide > input[type='range'] {
-  flex: 1 1 0;
-  margin-left: 0;
-}
-
-.slide > [role='meter'] {
-  flex: 1 1 0;
-  width: auto;
-  min-width: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

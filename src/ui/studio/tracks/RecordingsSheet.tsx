@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { formatClock } from '@/lib/format-time';
+import { useStudio } from '@/state/studio';
 import { useTracks } from '@/state/tracks';
 import { usedTakes } from '@/studio/tracks/time';
 import { takeSeconds, type Take } from '@/studio/tracks/types';
@@ -31,6 +32,8 @@ function Recordings({ onClose }: { onClose: () => void }) {
   const deleteTake = useTracks((state) => state.deleteTake);
   const [asking, setAsking] = useState<string | null>(null);
   const used = useMemo(() => usedTakes(tracks), [tracks]);
+  const pads = useStudio((state) => state.project.pads);
+  const padOf = (take: Take) => pads?.find((own) => own?.takeId === take.id) ?? null;
 
   // A take left playing would have nothing on screen to stop it.
   useEffect(
@@ -45,6 +48,8 @@ function Recordings({ onClose }: { onClose: () => void }) {
     const parts = [formatClock(takeSeconds(take))];
     if (take.kind === 'import') parts.push('Imported');
     if (used.has(take.id)) parts.push('In the song');
+    const pad = padOf(take);
+    if (pad) parts.push(`On the pad “${pad.name}”`);
     return parts.join(' · ');
   };
 
@@ -100,9 +105,11 @@ function Recordings({ onClose }: { onClose: () => void }) {
                     label={
                       used.has(take.id)
                         ? `${take.name} is in the song and cannot be deleted`
-                        : `Delete ${take.name}`
+                        : padOf(take)
+                          ? `${take.name} is on a pad and cannot be deleted`
+                          : `Delete ${take.name}`
                     }
-                    enabled={!used.has(take.id)}
+                    enabled={!used.has(take.id) && !padOf(take)}
                     onPress={() => setAsking(take.id)}
                   />
                 </>

@@ -49,73 +49,88 @@ function dosTime(date: Date): { time: number; day: number } {
   };
 }
 
-export function zipStored(
-  entries: readonly { name: string; bytes: Uint8Array | readonly Uint8Array[] }[],
-): Blob {
-  if (entries.length >= MANY) throw new RangeError('Too many files for a zip');
+/**
+ * A zip made a file at a time, so that only one of them has to be in memory:
+ * what is added goes into a Blob at once, and `finish` puts the Blobs together.
+ */
+export function zipWriter(): {
+  add(name: string, bytes: Uint8Array | readonly Uint8Array[]): void;
+  finish(): Blob;
+} {
   const { time, day } = dosTime(new Date());
-  const body: Uint8Array[] = [];
+  const body: Blob[] = [];
   const directory: Uint8Array[] = [];
   const names = new Set<string>();
   let offset = 0;
   let directoryBytes = 0;
 
-  for (const entry of entries) {
-    const name = new TextEncoder().encode(entry.name);
-    if (name.length === 0 || name.length >= MANY || names.has(entry.name)) {
-      throw new RangeError(`Not a name for a file in a zip: "${entry.name}"`);
-    }
-    names.add(entry.name);
-    const parts = entry.bytes instanceof Uint8Array ? [entry.bytes] : entry.bytes;
-    const size = parts.reduce((sum, part) => sum + part.length, 0);
-    const end = offset + LOCAL_BYTES + name.length + size;
-    if (end >= HUGE) throw new RangeError('Too big for a zip');
+  return {
+    add(entryName, bytes) {
+      const name = new TextEncoder().encode(entryName);
+      if (name.length === 0 || name.length >= MANY || names.has(entryName)) {
+        throw new RangeError(`Not a name for a file in a zip: "${entryName}"`);
+      }
+      if (names.size + 1 >= MANY) throw new RangeError('Too many files for a zip');
+      names.add(entryName);
+      const parts = bytes instanceof Uint8Array ? [bytes] : bytes;
+      const size = parts.reduce((sum, part) => sum + part.length, 0);
+      const end = offset + LOCAL_BYTES + name.length + size;
+      if (end >= HUGE) throw new RangeError('Too big for a zip');
 
-    // Version, flags, method, time, date, sum, the two sizes and the name's length: both headers have them.
-    const shared = (view: DataView, at: number) => {
-      view.setUint16(at, VERSION, true);
-      view.setUint16(at + 2, UTF8_NAMES, true);
-      view.setUint16(at + 6, time, true);
-      view.setUint16(at + 8, day, true);
-      view.setUint32(at + 10, crc, true);
-      view.setUint32(at + 14, size, true);
-      view.setUint32(at + 18, size, true);
-      view.setUint16(at + 22, name.length, true);
-    };
-    const crc = crc32(parts);
+      // Version, flags, method, time, date, sum, the two sizes and the name's length: both headers have them.
+      const shared = (view: DataView, at: number) => {
+        view.setUint16(at, VERSION, true);
+        view.setUint16(at + 2, UTF8_NAMES, true);
+        view.setUint16(at + 6, time, true);
+        view.setUint16(at + 8, day, true);
+        view.setUint32(at + 10, crc, true);
+        view.setUint32(at + 14, size, true);
+        view.setUint32(at + 18, size, true);
+        view.setUint16(at + 22, name.length, true);
+      };
+      const crc = crc32(parts);
 
-    const local = new Uint8Array(LOCAL_BYTES + name.length);
-    const localView = new DataView(local.buffer);
-    localView.setUint32(0, LOCAL, true);
-    shared(localView, 4);
-    local.set(name, LOCAL_BYTES);
-    body.push(local, ...parts);
+      const local = new Uint8Array(LOCAL_BYTES + name.length);
+      const localView = new DataView(local.buffer);
+      localView.setUint32(0, LOCAL, true);
+      shared(localView, 4);
+      local.set(name, LOCAL_BYTES);
+      body.push(new Blob([local, ...parts] as Uint8Array<ArrayBuffer>[]));
 
-    const central = new Uint8Array(CENTRAL_BYTES + name.length);
-    const centralView = new DataView(central.buffer);
-    centralView.setUint32(0, CENTRAL, true);
-    centralView.setUint16(4, VERSION, true);
-    shared(centralView, 6);
-    centralView.setUint32(42, offset, true);
-    central.set(name, CENTRAL_BYTES);
-    directory.push(central);
+      const central = new Uint8Array(CENTRAL_BYTES + name.length);
+      const centralView = new DataView(central.buffer);
+      centralView.setUint32(0, CENTRAL, true);
+      centralView.setUint16(4, VERSION, true);
+      shared(centralView, 6);
+      centralView.setUint32(42, offset, true);
+      central.set(name, CENTRAL_BYTES);
+      directory.push(central);
 
-    directoryBytes += central.length;
-    offset = end;
-  }
+      directoryBytes += central.length;
+      offset = end;
+    },
 
-  const tail = new Uint8Array(END_BYTES);
-  const view = new DataView(tail.buffer);
-  view.setUint32(0, END, true);
-  view.setUint16(8, entries.length, true);
-  view.setUint16(10, entries.length, true);
-  view.setUint32(12, directoryBytes, true);
-  view.setUint32(16, offset, true);
+    finish() {
+      const tail = new Uint8Array(END_BYTES);
+      const view = new DataView(tail.buffer);
+      view.setUint32(0, END, true);
+      view.setUint16(8, names.size, true);
+      view.setUint16(10, names.size, true);
+      view.setUint32(12, directoryBytes, true);
+      view.setUint32(16, offset, true);
+      return new Blob([...body, ...(directory as Uint8Array<ArrayBuffer>[]), tail], {
+        type: 'application/zip',
+      });
+    },
+  };
+}
 
-  // The Blob takes its own copy, so the sound is only copied this once.
-  return new Blob([...body, ...directory, tail] as Uint8Array<ArrayBuffer>[], {
-    type: 'application/zip',
-  });
+export function zipStored(
+  entries: readonly { name: string; bytes: Uint8Array | readonly Uint8Array[] }[],
+): Blob {
+  const zip = zipWriter();
+  for (const entry of entries) zip.add(entry.name, entry.bytes);
+  return zip.finish();
 }
 
 /** Where the record that closes the file starts; only its comment may come after it. */

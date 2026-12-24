@@ -3,6 +3,7 @@ import { useStudio } from '@/state/studio';
 import { useTracks } from '@/state/tracks';
 import { findClip } from '@/studio/tracks/edit';
 import { isDrumClip } from '@/studio/tracks/time';
+import { toggleAutomation } from './automation-switch';
 import { nudgeBeats } from './geometry';
 import { keepsKey, tracksKey, type TracksKey } from './tracks-keys';
 
@@ -51,10 +52,11 @@ export function useTracksKeys(): void {
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (!key || keepsKey(target, key)) return;
 
-      const { openClipId, keyboardOpen } = useTracks.getState();
-      if (openClipId !== null) {
-        // S is a note while the letters are a piano, and only the timeline deletes clips.
-        if (key === 'split' && keyboardOpen) return;
+      const { openClipId, takesClipId, keyboardOpen: letters } = useTracks.getState();
+      const keyboardOpen = letters && openClipId !== null;
+      if (openClipId !== null || takesClipId !== null) {
+        // S and A are notes while the letters are a piano, and only the timeline deletes clips.
+        if ((key === 'split' || key === 'automation') && keyboardOpen) return;
         if (
           (key === 'split' || key === 'duplicate') &&
           document.querySelector('[data-timeline][data-away="true"]')
@@ -78,6 +80,17 @@ export function useTracksKeys(): void {
         return;
       }
       if (event.repeat && key !== 'undo' && key !== 'redo') return;
+      if (state.automation !== null) {
+        // The clips are only there to see, whichever is chosen.
+        if (key === 'split' || key === 'duplicate') return;
+        if (key === 'delete') {
+          const lane = target?.closest<HTMLElement>('[data-line-track]');
+          state.removePoint();
+          // Its focus would go with it: leave the keyboard on the line.
+          lane?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+          return;
+        }
+      }
 
       switch (key) {
         case 'play':
@@ -85,6 +98,10 @@ export function useTracksKeys(): void {
           break;
         case 'record':
           state.toggleRecord();
+          break;
+        case 'automation':
+          // Not while the timeline is out of sight behind the notes or the takes.
+          if (!document.querySelector('[data-timeline][data-away="true"]')) toggleAutomation();
           break;
         case 'split':
           if (state.selectedClipId) state.splitSelected();

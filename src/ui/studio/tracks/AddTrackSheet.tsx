@@ -26,6 +26,7 @@ export function AddTrackSheet({ open, onClose }: { open: boolean; onClose: () =>
             </span>
             Audio
           </button>
+          <p className={styles.under}>Hum a tune on it, and it can be turned into notes.</p>
         </div>
         <div>
           <span className={styles.label}>To play and write notes</span>

@@ -1,7 +1,10 @@
 import { create } from 'zustand';
+import { melodyNotes } from '@/analysis/melody';
 import { computeDetailPeaks, type DetailPeaks } from '@/analysis/peaks';
+import { listenForPitch } from '@/analysis/voice-work';
 import { BRAND } from '@/config/brand';
 import type { AudioEngine } from '@/engine/AudioEngine';
+import type { PcmAudio } from '@/engine/core/types';
 import { DEFAULT_VELOCITY } from '@/engine/keys/types';
 import { LIMITER_DELAY_SEC } from '@/engine/mixer/mix-law';
 import {
@@ -10,7 +13,9 @@ import {
   type MicrophoneControl,
   type MicrophoneProblem,
 } from '@/engine/recorder/types';
-import { renderSong, type RenderingSong } from '@/engine/tracks/render';
+import type { PadSound } from '@/engine/sampler/types';
+import { renderSong } from '@/engine/tracks/render';
+import type { SongScore } from '@/engine/tracks/types';
 import { clamp } from '@/lib/audio-math';
 import { encodeWav } from '@/lib/wav';
 import { MemoryStore } from '@/library/memory-store';
@@ -23,7 +28,6 @@ import {
 } from '@/library/song-store-types';
 import { decodeAudioFile, isAudioFile, pickAudioFiles } from '@/sources/local';
 import { TrackLoadError } from '@/sources/types';
-import { renderKit } from '@/studio';
 import {
   addPoint,
   changeEffects,
@@ -36,10 +40,14 @@ import {
   addNoteClip,
   addNoteTrack,
   changeNotes,
+  chooseLayer,
   clipEnd,
+  isAudioClip,
   isNoteClip,
+  keepChosen,
   layNotes,
   MIN_NOTE_BEATS,
+  MAX_LAYERS,
   NEW_CLIP_BARS,
   removeNotes,
   setVoice,
@@ -68,6 +76,7 @@ import {
   moveClip,
   newId,
   newSong,
+  padTakes,
   parseSong,
   placeClip,
   redo,
@@ -92,9 +101,41 @@ import {
   type Take,
   type Tracks,
 } from '@/studio/tracks';
+import type { OwnPad } from '@/studio/types';
 import { useBooth } from './booth';
+import {
+  onPadSounds,
+  padAudioChanged,
+  padSounds,
+  readPadAudioFrom,
+  renderPadsAt,
+} from './pad-sounds';
+import type { PadDesk } from './pads';
+import {
+  download,
+  fileName,
+  renderStems,
+  songFiles,
+  stemTracks,
+  type Job,
+  type SoundForRender,
+} from './song-files';
 import { beatOwner, setBeatOwner, stopKeepingBeat, useStudio } from './studio';
+import {
+  followTakes,
+  hasTakes,
+  isTaken,
+  roundOf,
+  takesOfTune,
+  takesThere,
+  tuneOf,
+  withoutTake,
+  withRecording,
+  withTune,
+  type Place,
+} from './takes';
 import type { ClipEdit, TracksState } from './tracks-types';
+import { createTuner } from './tuning';
 
 export type { ClipEdit, RecordingPhase, TracksState } from './tracks-types';
 
@@ -113,6 +154,8 @@ const LOCK_WAIT_MS = 2000;
 /** A note this much before the first beat was meant for it: hands run a little ahead. */
 const EARLY_BEATS = 0.5;
 const COUNT_IN_BEATS = BEATS_PER_BAR;
+/** Struck this close before the end of a round and held on, it was meant for the beginning of the next. */
+const EARLY_TURN_BEATS = 1 / 8;
 /** The furthest a timing correction can reasonably be. */
 const MAX_TIMING_MS = 1000;
 
@@ -130,7 +173,17 @@ const MICROPHONE_PROBLEMS: Record<MicrophoneProblem, string> = {
 };
 
 const FULL = 'There is no room left on this device.';
-const TOO_MUCH_AUDIO = `A song can hold ${MAX_SONG_AUDIO_SEC / 60} minutes of recordings (stereo files count double). Remove a clip to make room.`;
+export const TOO_MUCH_AUDIO = `A song can hold ${MAX_SONG_AUDIO_SEC / 60} minutes of recordings (stereo files count double). Remove a clip to make room.`;
+
+const LONG_ENOUGH = 'That is as long as this recording can be. It has been kept.';
+const SONG_FULL = 'The song is full: there is no time left here to record in.';
+const ALL_TAKES = `That is ${MAX_LAYERS} takes, the most one part can hold. They are all kept.`;
+const TAKES_FULL = `There are ${MAX_LAYERS} takes here already, the most one part can hold. Remove some, or keep only what is chosen, then record again.`;
+const TAKES_CROWDED = `One part can hold ${MAX_LAYERS} takes, so the oldest ones here are now only in Recordings.`;
+const NO_TUNE =
+  'No tune was heard in that recording. Hum or sing one note at a time, close to the microphone, and try again.';
+const NO_ROOM_FOR_NOTES =
+  'The notes need a track of their own, and this song has as many as it can hold. Remove one, then try again.';
 
 const NO_TRACK = 'This song has no room for another track. The sound is in Recordings.';
 const NOT_CONNECTED =
@@ -149,6 +202,8 @@ interface Session {
   readonly startBeat: number;
   /** When the song's `startBeat` sounded, plus the way to the ear and back: on the audio clock. */
   startsAtSec: number;
+  /** How long once round takes, when it goes round the cycle. */
+  readonly loopSec: number | undefined;
   readonly sampleRate: number;
   /** Where in the audio the song's start is. Known once the first chunk is here. */
   offsetSec: number | null;
@@ -160,6 +215,8 @@ interface Session {
   /** The device refused a write: what is recorded from here on lives in memory only. */
   failed: unknown;
   readonly maxSec: number;
+  /** What to say when it has to stop there. */
+  readonly whyMax: string;
   /** How long sound takes to go out and come back in: what the start was corrected by. */
   readonly roundTripSec: number;
 }
@@ -168,6 +225,7 @@ interface Wiring {
   attach: (engine: AudioEngine, microphone: MicrophoneControl) => void;
   load: (store: SongStore) => Promise<void>;
   rest: () => Promise<boolean>;
+  padDesk: PadDesk;
 }
 
 /** The things only the app itself does, kept out of what the screens can see. */
@@ -187,22 +245,33 @@ let session: Session | null = null;
 interface NoteSession {
   readonly trackId: string;
   readonly from: number;
-  readonly held: Map<number, { start: number; velocity: number }>;
+  /** The stretch it goes round, in beats. */
+  readonly round: { start: number; end: number } | null;
+  /** `since` is when the start of the note was heard, on the audio clock. */
+  readonly held: Map<number, { start: number; velocity: number; since: number }>;
   readonly played: Omit<Note, 'id'>[];
   readonly limit: ReturnType<typeof setTimeout>;
 }
 let noteSession: NoteSession | null = null;
+/** A recording goes round: when the first round began on the audio clock, and how long each takes. */
+let turns: { readonly fromSec: number; readonly sec: number } | null = null;
+/** Counts up when what is being listened to for its tune is not wanted any more. */
+let listenToken = 0;
+/** Counts up whenever the timeline is left. */
+let visit = 0;
 /** Keys that are down, and the track each one sounds on. */
 const keysDown = new Map<number, string>();
+/** Ends the recording of a sound for a pad, and keeps it. Null when there is none: see state/pads. */
+let finishPad: (() => Promise<void>) | null = null;
 let finishing: Promise<void> | null = null;
 /** Counts up whenever a recording that is still starting should be given up. */
 let startToken = 0;
 let audition: AudioBufferSourceNode | null = null;
-let rendering: RenderingSong | null = null;
+let rendering: Job<unknown> | null = null;
 let renderToken = 0;
 /** Seconds per beat of the score the player has, which trails the tempo while it is being dragged. */
 let playerBeatSec = secPerBeat(120);
-let kitInPlayer: string | null = null;
+let kitInPlayer: readonly PadSound[] | null = null;
 const toldAboutTempo = new Set<string>();
 let toldAboutSaving = false;
 let remindedNotKept = false;
@@ -290,53 +359,6 @@ function join(chunks: readonly Float32Array[], frames: number): Float32Array {
   return whole;
 }
 
-/**
- * A song with a take in its list, and a clip of it where it was recorded. A
- * track that has gone is made again. A take with nothing after the count-in is
- * listed but gets no clip.
- */
-function withRecording(
-  song: SongDoc,
-  made: Take,
-  place: Omit<TakePlace, 'songId'>,
-  bpm: number,
-): { takes: readonly Take[]; tracks: Tracks; clipId: string; noTrack: boolean } {
-  const take: Take = place.offsetSec > 0 ? { ...made, startSec: place.offsetSec } : made;
-  const takes = [...song.takes.filter((known) => known.id !== take.id), take];
-  const clipId = newId();
-  const lengthSec = takeSeconds(take) - place.offsetSec;
-  if (lengthSec < MIN_AUDIO_CLIP_SEC) return { takes, tracks: song.tracks, clipId, noTrack: false };
-  const known = song.tracks.some((track) => track.id === place.trackId && track.kind === 'audio');
-  const tracks = known ? song.tracks : addAudioTrack(song.tracks);
-  // Full of tracks: what is on the last one is not this take's to replace.
-  if (!known && tracks === song.tracks) return { takes, tracks, clipId, noTrack: true };
-  const clip = {
-    id: clipId,
-    start: place.startBeat,
-    takeId: take.id,
-    offsetSec: place.offsetSec,
-    lengthSec,
-    fadeInSec: 0,
-    fadeOutSec: 0,
-  };
-  const trackId = known ? place.trackId : tracks.at(-1)!.id;
-  return {
-    takes,
-    tracks: placeClip(tracks, trackId, clip, { bpm, takes }),
-    clipId,
-    noTrack: false,
-  };
-}
-
-/** Whether nothing is there yet where a recording would go. */
-function isFree(song: SongDoc, take: Take, place: TakePlace, bpm: number): boolean {
-  const from = place.startBeat;
-  const to = from + (takeSeconds(take) - place.offsetSec) / secPerBeat(bpm);
-  const track = song.tracks.find((each) => each.id === place.trackId);
-  // Sixteenths are the shortest clips there are: less than a thousandth is only rounding.
-  return !track?.clips.some((clip) => clip.start < to - 1e-3 && clipEnd(clip, bpm) > from + 1e-3);
-}
-
 /** Something the person played, sang or brought in: worth asking to keep for good. */
 function hasOwnMusic(song: SongDoc): boolean {
   return (
@@ -347,7 +369,7 @@ function hasOwnMusic(song: SongDoc): boolean {
   );
 }
 
-function importProblem(error: unknown): string {
+export function importProblem(error: unknown): string {
   if (error instanceof StoreFullError) return `${FULL} That file was not added.`;
   switch (error instanceof TrackLoadError ? error.reason : 'failed') {
     case 'unsupported':
@@ -359,19 +381,6 @@ function importProblem(error: unknown): string {
     default:
       return 'Something went wrong reading that file.';
   }
-}
-
-/** Hand a file to the browser to save. */
-function save(file: Blob, name: string): void {
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(file);
-  // Characters that some systems do not allow in a file name.
-  link.download = `${name.replace(/[\\/:*?"<>|]/g, '-')}.wav`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  // Long enough for the slowest browser to have taken it.
-  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
 
 /**
@@ -386,28 +395,89 @@ export const useTracks = create<TracksState>()((set, get, self) => {
   const context = (): EditContext => ({ bpm: beat().bpm, takes: get().song.takes });
   const recordingNow = () => get().recording !== 'off';
 
+  /** Resolves once something in this store is so. */
+  const until = async (so: () => boolean): Promise<void> => {
+    while (!so()) {
+      await new Promise<void>((resolve) => {
+        const stop = self.subscribe(() => {
+          stop();
+          resolve();
+        });
+      });
+    }
+  };
+
   // ---- Playing -------------------------------------------------------------
 
   let tempoTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const tuner = createTuner({
+    audioOf: (takeId) => audio.get(takeId),
+    give: (id, buffer) => engine?.song.setBuffer(id, buffer),
+    onChange: () => sync(),
+    onWorking: (tuningTracks) => set({ tuningTracks }),
+    onFailed: (takeId) =>
+      notify(
+        `${nameOfTake(takeId)} could not be tuned, so it plays as it was recorded. Switch tuning off and on to try again.`,
+      ),
+  });
+
+  const nameOfTake = (takeId: string): string => {
+    const take = get().song.takes.find((each) => each.id === takeId);
+    return take ? `“${take.name}”` : 'A recording';
+  };
+
+  /** The song as things that happen at times, its voices tuned as far as that has been done. */
+  const scoreOfSong = ({ tracks, takes, scale }: SongDoc) =>
+    buildScore(tracks, beat(), { takes, scale, ready: tuner.ready });
+
+  /** The song's pads sound like the ones in the Beat view. */
+  const syncKit = (): void => {
+    if (!engine) return;
+    const sounds = padSounds(beat(), engine.context.sampleRate);
+    if (sounds === kitInPlayer) return;
+    kitInPlayer = sounds;
+    engine.song.setKit(sounds);
+  };
+
+  /**
+   * What is heard while recording. The clips on the track that is sung on are
+   * silent: the new one takes their place. And notes played in one round are
+   * there in the next, before they are a clip.
+   */
+  const whileRecording = (score: SongScore): SongScore => {
+    if (session) {
+      const { trackId } = session;
+      return { ...score, events: score.events.filter(({ stripId }) => stripId !== trackId) };
+    }
+    if (!noteSession?.round) return score;
+    const { trackId, played } = noteSession;
+    const fresh = played.map(({ midi, velocity, start, length }) => ({
+      stripId: trackId,
+      midi,
+      velocity,
+      atSec: start * score.secPerBeat,
+      durationSec: length * score.secPerBeat,
+    }));
+    return { ...score, notes: [...score.notes, ...fresh].sort((a, b) => a.atSec - b.atSec) };
+  };
 
   /** Hand the player the song as it is now. */
   const sync = (): void => {
     if (!engine) return;
     clearTimeout(tempoTimer);
     const { song } = get();
+    tuner.update(song);
     const project = beat();
     // The player counts in seconds. At another tempo the same beat is elsewhere, so it starts again from there.
     const moved = get().playing && !recordingNow() && secPerBeat(project.bpm) !== playerBeatSec;
     const at = get().readPosition();
     if (moved) engine.song.stop();
-    if (kitInPlayer !== project.kitId) {
-      kitInPlayer = project.kitId;
-      engine.song.setKit(renderKit(project.kitId, engine.context.sampleRate));
-    }
+    syncKit();
     playerBeatSec = secPerBeat(project.bpm);
     engine.song.setSpace(song.space);
     engine.song.setStrips(stripSettings(song.tracks));
-    engine.song.setScore(buildScore(song.tracks, project, { takes: song.takes }));
+    engine.song.setScore(whileRecording(tuner.standIn(scoreOfSong(song))));
     const { on, start, end } = song.cycle;
     engine.song.setCycle(
       on ? { startSec: start * playerBeatSec, endSec: end * playerBeatSec } : null,
@@ -551,12 +621,14 @@ export const useTracks = create<TracksState>()((set, get, self) => {
 
   const showTracks = (tracks: Tracks): void => {
     const { song, selectedClipId, selectedTrackId, armedTrackId, openClipId, noteIds } = get();
+    const { takesClipId } = get();
     const open = findClip(tracks, openClipId)?.clip;
     const notes = open && isNoteClip(open) ? open.notes : [];
     set({
       song: { ...song, tracks },
       selectedClipId: findClip(tracks, selectedClipId) ? selectedClipId : null,
       openClipId: open ? openClipId : null,
+      takesClipId: followTakes(song.tracks, tracks, takesClipId, beat().bpm),
       noteIds: new Set(notes.filter((note) => noteIds.has(note.id)).map((note) => note.id)),
       selectedTrackId: tracks.some((track) => track.id === selectedTrackId)
         ? selectedTrackId
@@ -636,10 +708,20 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     audio.set(id, buffer);
     engine?.song.setBuffer(id, buffer);
     set({ peaks: new Map(get().peaks).set(id, peaks) });
+    tuner.update(get().song);
   };
 
   const holdAudio = (id: string, channels: Audio, sampleRate: number): void => {
     keepAudio(id, toBuffer(channels, sampleRate), computeDetailPeaks({ sampleRate, channels }));
+  };
+
+  const takeInMemory = (id: string): PcmAudio | null => {
+    const buffer = audio.get(id);
+    if (!buffer) return null;
+    const channels = Array.from({ length: buffer.numberOfChannels }, (_, channel) =>
+      buffer.getChannelData(channel),
+    );
+    return { sampleRate: buffer.sampleRate, channels };
   };
 
   /** Drawn as having no sound, so that a clip does not say it is loading for ever. */
@@ -674,11 +756,15 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     return loading;
   };
 
+  /** The takes that are held in memory: on the pads, which are played first, and on the timeline. */
+  const takesInUse = (): Set<string> =>
+    new Set([...padTakes(beat()), ...usedTakes(get().song.tracks)]);
+
   const loadUsedAudio = async (): Promise<void> => {
     const songId = get().song.id;
     let missing = false;
     // One at a time: a long song's worth of reading at once is more than a tablet likes.
-    for (const id of usedTakes(get().song.tracks)) {
+    for (const id of takesInUse()) {
       const there = await loadAudio(id);
       if (get().song.id !== songId) return;
       if (!there) missing = true;
@@ -687,10 +773,30 @@ export const useTracks = create<TracksState>()((set, get, self) => {
   };
 
   const forgetAudio = (): void => {
+    tuner.clear();
     for (const id of audio.keys()) engine?.song.setBuffer(id, null);
     audio.clear();
     loadingAudio.clear();
     set({ peaks: new Map() });
+  };
+
+  /** A sound file as a take of its own, not kept anywhere yet. */
+  const readFile = async (file: File): Promise<{ take: Take; channels: Audio }> => {
+    if (!engine || !isAudioFile(file)) throw new TrackLoadError('unsupported', file.name);
+    const { audio: pcm, meta } = await decodeAudioFile(engine.context, file);
+    const channels = pcm.channels.slice(0, 2);
+    const frames = channels[0]?.length ?? 0;
+    if (frames === 0) throw new TrackLoadError('unsupported', file.name);
+    const take: Take = {
+      id: newId(),
+      name: tidyName(meta.title) ?? 'Imported',
+      kind: 'import',
+      sampleRate: pcm.sampleRate,
+      frames,
+      channels: channels.length === 2 ? 2 : 1,
+      createdAt: Date.now(),
+    };
+    return { take, channels };
   };
 
   /** Write a take that is already whole. */
@@ -719,10 +825,12 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     notify(NOT_KEPT);
   };
 
-  const roomFor = (monoSeconds: number): boolean => {
+  /** How much more audio the song can hold, in seconds of mono. */
+  const roomSec = (): number => {
     const { tracks, takes } = get().song;
-    return audioSeconds(tracks, takes) + monoSeconds <= MAX_SONG_AUDIO_SEC;
+    return MAX_SONG_AUDIO_SEC - audioSeconds(tracks, takes, beat());
   };
+  const roomFor = (monoSeconds: number): boolean => monoSeconds <= roomSec();
 
   // ---- Recording -----------------------------------------------------------
 
@@ -824,6 +932,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
         trackId: current.trackId,
         startBeat: current.startBeat,
         offsetSec,
+        ...(current.loopSec !== undefined && { loopSec: current.loopSec }),
       };
       const take = describeTake(current, takeName(current.trackId), 0);
       current.writing = (store?.beginTake(take, place) ?? Promise.resolve()).catch(
@@ -847,7 +956,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     });
     const length = current.frames / current.sampleRate - current.offsetSec;
     if (length >= current.maxSec) {
-      notify('That is as long as this recording can be. It has been kept.');
+      notify(current.whyMax);
       void finishRecording();
     }
   };
@@ -865,34 +974,46 @@ export const useTracks = create<TracksState>()((set, get, self) => {
   /** Record what is played on an instrument track. */
   const startNotes = (trackId: string): void => {
     if (!engine) return;
-    const { cursor } = get();
-    const beatSec = secPerBeat(beat().bpm);
-    const roomSec = MAX_SONG_SEC - cursor * beatSec;
-    if (roomSec < 1) {
-      notify('The song is full: there is no time left here to record in.');
+    const { bpm } = beat();
+    const round = roundOf(get().song.cycle, bpm);
+    const from = round?.start ?? get().cursor;
+    const songRoomSec = MAX_SONG_SEC - (round?.end ?? from) * secPerBeat(bpm);
+    if (songRoomSec < (round ? 0 : 1)) {
+      notify(SONG_FULL);
       return;
     }
+    // Round and round it could go on for ever.
+    const roomSec = round ? MAX_TAKE_SEC : songRoomSec;
     closeMicrophone();
     void engine.resume();
     sync();
     const soundsAt = engine.song.play({
-      fromSec: cursor * playerBeatSec,
+      fromSec: from * playerBeatSec,
       countInBeats: COUNT_IN_BEATS,
       recording: true,
+      round: round !== null,
     });
     const waitSec = Math.max(0, soundsAt - engine.context.currentTime);
+    const stopAtLimit = () => {
+      if (round) notify(LONG_ENOUGH);
+      finishNotes();
+    };
     const current: NoteSession = {
       trackId,
-      from: cursor,
+      from,
+      round,
       held: new Map(),
       played: [],
-      limit: setTimeout(() => finishNotes(), (waitSec + roomSec) * 1000),
+      limit: setTimeout(stopAtLimit, (waitSec + roomSec) * 1000),
     };
     noteSession = current;
+    turns = round && { fromSec: soundsAt, sec: (round.end - round.start) * playerBeatSec };
     set({
       recording: 'count-in',
       recordingTrackId: trackId,
-      recordingStart: cursor,
+      recordingStart: from,
+      recordingRound: round && { ...round, before: 0 },
+      cursor: from,
       armedTrackId: trackId,
       selectedTrackId: trackId,
       playing: true,
@@ -905,14 +1026,22 @@ export const useTracks = create<TracksState>()((set, get, self) => {
   /** A key that was down in a recording has come up. */
   const endHeld = (current: NoteSession, midi: number, at: number): void => {
     const held = current.held.get(midi);
-    if (!held) return;
+    if (!held || !engine) return;
     current.held.delete(midi);
-    current.played.push({
-      midi,
-      start: held.start,
-      length: Math.max(MIN_NOTE_BEATS, at - held.start),
-      velocity: held.velocity,
-    });
+    const { round } = current;
+    let { start } = held;
+    let end = at;
+    if (round) {
+      end = start + (engine.context.currentTime - held.since) / playerBeatSec;
+      if (end > round.end && round.end - start < EARLY_TURN_BEATS) {
+        start = round.start;
+        end -= round.end - round.start;
+      }
+      // It ends at the turn, however long the key was held.
+      end = Math.min(end, round.end);
+    }
+    const length = Math.max(MIN_NOTE_BEATS, end - start);
+    current.played.push({ midi, start, length, velocity: held.velocity });
   };
 
   const finishNotes = (): void => {
@@ -921,9 +1050,10 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     const at = get().readPosition();
     for (const midi of [...current.held.keys()]) endHeld(current, midi, at);
     noteSession = null;
+    turns = null;
     clearTimeout(current.limit);
     engine?.song.stop();
-    set({ recording: 'off', recordingTrackId: null, playing: false });
+    set({ recording: 'off', recordingTrackId: null, recordingRound: null, playing: false });
     const { openClipId } = get();
     const laid = layNotes(
       get().song.tracks,
@@ -972,19 +1102,35 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     await engine.resume();
     if (token !== startToken) return;
 
-    const { song, cursor } = get();
-    const beatSec = secPerBeat(beat().bpm);
-    const room = MAX_SONG_AUDIO_SEC - audioSeconds(song.tracks, song.takes);
-    const maxSec = Math.min(MAX_TAKE_SEC, room, MAX_SONG_SEC - cursor * beatSec);
-    if (maxSec < 1) {
-      notify(
-        room < 1 ? TOO_MUCH_AUDIO : 'The song is full: there is no time left here to record in.',
-      );
+    const { song } = get();
+    const { bpm } = beat();
+    const beatSec = secPerBeat(bpm);
+    const round = roundOf(song.cycle, bpm);
+    const startBeat = round?.start ?? get().cursor;
+    const room = roomSec();
+    const songRoom = MAX_SONG_SEC - (round?.end ?? startBeat) * beatSec;
+    if (room < 1 || songRoom < (round ? 0 : 1)) {
+      notify(room < 1 ? TOO_MUCH_AUDIO : SONG_FULL);
       return giveUp();
     }
+    let maxSec = Math.min(MAX_TAKE_SEC, room, round ? Infinity : songRoom);
+    let whyMax = LONG_ENOUGH;
 
     // The one that was meant when Record was pressed, unless it has gone since.
     let trackId = trackOf(target?.id ?? null)?.id;
+    const loopSec = round ? (round.end - round.start) * beatSec : undefined;
+    let before = 0;
+    if (trackId && loopSec !== undefined) {
+      before = takesThere(song.tracks, trackId, startBeat, loopSec, context());
+      if (before >= MAX_LAYERS) {
+        notify(TAKES_FULL);
+        return giveUp();
+      }
+    }
+    if (loopSec !== undefined && (MAX_LAYERS - before) * loopSec < maxSec) {
+      maxSec = (MAX_LAYERS - before) * loopSec;
+      whyMax = ALL_TAKES;
+    }
     if (!trackId) {
       const added = addAudioTrack(song.tracks);
       if (added === song.tracks) {
@@ -1001,8 +1147,9 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     const current: Session = {
       id: newId(),
       trackId,
-      startBeat: cursor,
+      startBeat,
       startsAtSec: Infinity,
+      loopSec,
       sampleRate: engine.context.sampleRate,
       offsetSec: null,
       chunks: [],
@@ -1011,22 +1158,27 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       writing: Promise.resolve(),
       failed: null,
       maxSec,
+      whyMax,
       roundTripSec: roundTrip,
     };
     session = current;
     sync();
     const soundsAt = engine.song.play({
-      fromSec: cursor * playerBeatSec,
+      fromSec: startBeat * playerBeatSec,
       countInBeats: COUNT_IN_BEATS,
       recording: true,
+      round: round !== null,
     });
+    turns = loopSec === undefined ? null : { fromSec: soundsAt, sec: loopSec };
     // What is sung with the first beat arrives this much after the player let it go.
     current.startsAtSec = soundsAt + LIMITER_DELAY_SEC + roundTrip;
     microphone.startCapture((chunk) => receive(current, chunk));
     set({
       recording: 'count-in',
       recordingTrackId: trackId,
-      recordingStart: cursor,
+      recordingStart: startBeat,
+      recordingRound: round && { ...round, before },
+      cursor: startBeat,
       armedTrackId: trackId,
       selectedTrackId: trackId,
       playing: true,
@@ -1040,12 +1192,13 @@ export const useTracks = create<TracksState>()((set, get, self) => {
   };
 
   /** Put a finished take in the open song. */
-  const addRecording = (take: Take, place: Omit<TakePlace, 'songId'>): void => {
+  const addRecording = (take: Take, place: Place): void => {
     const { song } = get();
     const next = withRecording(song, take, place, beat().bpm);
     set({ song: { ...song, takes: next.takes } });
     if (change(next.tracks)) get().selectClip(next.clipId);
     if (next.noTrack) notify(NO_TRACK);
+    else if (next.crowded) notify(TAKES_CROWDED);
   };
 
   /** A recording cut short by the app closing goes where it was being made, or else into the open song. */
@@ -1059,7 +1212,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     const whole: Take = { ...take, sampleRate: found.sampleRate, frames };
     // Perhaps it was sung again since: then this one goes on a track of its own.
     const room = (song: SongDoc, bpm: number): TakePlace =>
-      isFree(song, whole, place, bpm) ? place : { ...place, trackId: '' };
+      isTaken(song, whole, place, bpm) ? { ...place, trackId: '' } : place;
     const other =
       place.songId === get().song.id ? null : parseSong(await store.loadSong(place.songId));
     if (other) {
@@ -1078,6 +1231,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
   /** Stop recording and turn what there is into a clip. Safe to call at any moment. */
   function finishRecording(): Promise<void> {
     if (finishing) return finishing;
+    if (finishPad) return finishPad();
     if (noteSession) {
       finishNotes();
       return Promise.resolve();
@@ -1123,6 +1277,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
         trackId: current.trackId,
         startBeat: current.startBeat,
         offsetSec,
+        ...(current.loopSec !== undefined && { loopSec: current.loopSec }),
       });
       if (current.failed === null || kept) unlisted.add(take.id);
       else unstored.add(take.id);
@@ -1142,7 +1297,10 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       .finally(() => {
         session = null;
         finishing = null;
-        set({ recording: 'off', recordingTrackId: null });
+        turns = null;
+        set({ recording: 'off', recordingTrackId: null, recordingRound: null });
+        // The clips that were silent for it are heard again, whatever came of it.
+        sync();
       });
     return finishing;
   }
@@ -1166,13 +1324,17 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     clearTimeout(saveTimer);
     saveTimer = undefined;
     history = EMPTY_HISTORY;
+    listenToken += 1;
     closeMicrophone();
     set({
       song,
       ready: true,
       cursor: 0,
+      takesClipId: null,
+      listening: false,
       openClipId: null,
       noteIds: new Set(),
+      automation: null,
       selectedPoint: null,
       selectedClipId: null,
       selectedTrackId: null,
@@ -1205,6 +1367,172 @@ export const useTracks = create<TracksState>()((set, get, self) => {
 
   const songNames = () => get().songs.map((song) => song.name);
 
+  // ---- Making files ----------------------------------------------------------
+
+  /** Show what is being made. The result says whether it is still wanted: Cancel says no. */
+  const begin = (what: Exclude<TracksState['exporting'], false>): (() => boolean) => {
+    const token = (renderToken += 1);
+    set({ exporting: what });
+    return () => token === renderToken;
+  };
+
+  const end = (wanted: () => boolean): void => {
+    if (wanted()) set({ exporting: false });
+  };
+
+  /** The one whose progress is shown, and which Cancel calls off. */
+  const follow = <T>(job: Job<T>): Promise<T> => {
+    rendering = job;
+    return job.done.finally(() => {
+      if (rendering === job) rendering = null;
+    });
+  };
+
+  /** The person's own sounds among those the drums of the song play. */
+  const ownPadsHeard = (song: SongDoc, heard: ReadonlySet<string>): OwnPad[] => {
+    const { hits, drumStripId } = scoreOfSong(song);
+    if (!heard.has(drumStripId)) return [];
+    const struck = new Set(hits.map((hit) => hit.pad));
+    return (beat().pads ?? []).flatMap((own, pad) => (own && struck.has(pad) ? [own] : []));
+  };
+
+  /**
+   * Everything a render of the song needs. Null when it cannot be had, which the
+   * person has been told, or when it is not wanted any more.
+   */
+  const soundForRender = async (wanted: () => boolean): Promise<SoundForRender | null> => {
+    const { song } = get();
+    // A render that was cancelled cannot be stopped, only ignored. Two at once would need twice the memory.
+    await rendering?.done.catch(() => undefined);
+    // A track that is not heard holds nothing up.
+    const heard = audibleTracks(song.tracks);
+    const used = usedTakes(song.tracks.filter((track) => heard.has(track.id)));
+    for (const id of used) {
+      if (await loadAudio(id)) continue;
+      if (!wanted()) return null;
+      const name = song.takes.find((take) => take.id === id)?.name ?? 'A recording';
+      notify(
+        `“${name}” could not be read from this device. Mute its track or delete its clip to export without it.`,
+      );
+      return null;
+    }
+    for (const pad of ownPadsHeard(song, heard)) {
+      if (await loadAudio(pad.takeId)) continue;
+      if (!wanted()) return null;
+      notify(
+        `The sound of the pad “${pad.name}” could not be read from this device. Give it the kit’s sound back to export without it: Sounds, in Beat.`,
+      );
+      return null;
+    }
+    if (!wanted()) return null;
+    const untuned = await tuner.settled(heard);
+    if (!wanted()) return null;
+    // Changed while its voices were being tuned: it is the song as it is now that is wanted.
+    if (get().song.tracks !== song.tracks || get().song.scale !== song.scale) {
+      return soundForRender(wanted);
+    }
+    if (untuned !== null) {
+      notify(
+        `${nameOfTake(untuned)} could not be tuned. Switch tuning off on its track, or mute it, to export without it.`,
+      );
+      return null;
+    }
+    const score = scoreOfSong(song);
+    const played = new Set(
+      score.events.filter(({ stripId }) => heard.has(stripId)).map(({ bufferId }) => bufferId),
+    );
+    return {
+      song,
+      project: beat(),
+      score,
+      strips: stripSettings(song.tracks),
+      buffers: new Map([...audio, ...tuner.buffers].filter(([id]) => played.has(id))),
+    };
+  };
+
+  const files = songFiles({
+    engine: () => engine,
+    store: () => store,
+    song: () => get().song,
+    songNames,
+    beat,
+    notify,
+    free: () => get().ready && !get().exporting && !recordingNow(),
+    stopPlaying,
+    begin,
+    end,
+    follow,
+    soundForRender,
+    takeInMemory,
+    storeTake,
+    finishWithSong,
+    settle,
+    saveAll,
+    addSong: async (song) => {
+      for (const { id } of song.takes) unlisted.add(id);
+      const saved = await saveDoc(song);
+      if (!saved) for (const { id } of song.takes) unlisted.delete(id);
+      return saved;
+    },
+    show: (song) => show(song),
+  });
+
+  // ---- Sounds for the pads ---------------------------------------------------
+
+  /** The microphone was on already, for a track that is armed: it stays on. */
+  let lineWasOpen = false;
+
+  const padDesk: PadDesk = {
+    audioOf: takeInMemory,
+    loadAudio,
+    roomSec,
+    readFile,
+
+    holds: (takeId) => takesInUse().has(takeId),
+
+    async addTake(take, channels) {
+      const songId = get().song.id;
+      await storeTake(take, channels);
+      if (get().song.id !== songId) {
+        await store?.discardTake(take.id);
+        return false;
+      }
+      holdAudio(take.id, channels, take.sampleRate);
+      set({ song: { ...get().song, takes: [...get().song.takes, take] } });
+      unlisted.add(take.id);
+      return true;
+    },
+
+    async save() {
+      if (await saveNow()) remindNotKept();
+    },
+
+    async openLine(finish) {
+      if (!engine || !microphone || recordingNow()) return null;
+      stopPlaying();
+      stopAudition();
+      finishPad = finish;
+      lineWasOpen = microphone.isOpen;
+      set({ recording: 'pad' });
+      void engine.resume();
+      if (!(await openMicrophone())) return null;
+      await engine.resume();
+      return finishPad === finish ? engine.context.sampleRate : null;
+    },
+
+    startCapture: (onChunk) => microphone?.startCapture(onChunk),
+
+    async closeLine() {
+      await microphone?.stopCapture();
+      if (!lineWasOpen) closeMicrophone();
+    },
+
+    release() {
+      finishPad = null;
+      if (get().recording === 'pad') set({ recording: 'off' });
+    },
+  };
+
   const state: TracksState = {
     ready: false,
     view: 'beat',
@@ -1216,6 +1544,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     recording: 'off',
     recordingTrackId: null,
     recordingStart: 0,
+    recordingRound: null,
     cursor: 0,
     click: false,
     selectedTrackId: null,
@@ -1223,6 +1552,8 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     snap: 'beat',
     canUndo: false,
     canRedo: false,
+    takesClipId: null,
+    listening: false,
     openClipId: null,
     noteIds: new Set(),
     keyboardOpen: false,
@@ -1272,9 +1603,16 @@ export const useTracks = create<TracksState>()((set, get, self) => {
 
     leave() {
       const over = settle();
-      // A closed roll does not come back by itself.
-      set({ openClipId: null, noteIds: new Set() });
-      if (session || finishing) void over.then(closeMicrophone);
+      visit += 1;
+      // A closed roll does not come back by itself, nor do the takes.
+      set({
+        openClipId: null,
+        takesClipId: null,
+        noteIds: new Set(),
+        automation: null,
+        selectedPoint: null,
+      });
+      if (session || finishing || finishPad) void over.then(closeMicrophone);
       else closeMicrophone();
       if (saveTimer !== undefined) void saveNow();
     },
@@ -1292,6 +1630,8 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     },
 
     setCycle(cycle) {
+      // A recording that goes round it keeps to the bars it began with.
+      if (get().recordingRound) return;
       const start = Math.max(0, cycle.start);
       const end = Math.min(maxBeat(beat().bpm), cycle.end);
       if (!(end > start)) return;
@@ -1332,6 +1672,9 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       if (found && get().openClipId !== null && id !== get().openClipId && isNoteClip(found.clip)) {
         set({ openClipId: id, noteIds: new Set() });
       }
+      // And with the takes open, one that has takes of its own.
+      const { takesClipId, song } = get();
+      if (takesClipId !== null && hasTakes(song.tracks, id, beat().bpm)) set({ takesClipId: id });
     },
 
     setSnap(snap) {
@@ -1404,7 +1747,11 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     },
 
     showAutomation(param) {
-      if (param !== null) get().selectClip(null);
+      if (param !== null) {
+        get().selectClip(null);
+        if (get().openClipId) get().closeNotes();
+        if (get().takesClipId) get().closeTakes();
+      }
       set({ automation: param, selectedPoint: null });
     },
 
@@ -1503,6 +1850,101 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       showHistory();
     },
 
+    openTakes(clipId) {
+      const { song, selectedClipId, openClipId } = get();
+      const id = clipId ?? selectedClipId;
+      if (!hasTakes(song.tracks, id, beat().bpm)) return;
+      if (openClipId !== null) get().closeNotes();
+      get().selectClip(id);
+      set({ takesClipId: id });
+    },
+
+    closeTakes() {
+      set({ takesClipId: null });
+    },
+
+    chooseLayer(layerId, from, to) {
+      const { song, takesClipId } = get();
+      if (!editable() || takesClipId === null) return;
+      if (!change(chooseLayer(song.tracks, takesClipId, layerId, from, to, context()))) return;
+      // The chosen clip may have become part of its neighbour.
+      if (get().selectedClipId === null) get().selectClip(get().takesClipId);
+    },
+
+    removeLayer(layerId) {
+      const { song, takesClipId } = get();
+      if (!editable() || takesClipId === null) return;
+      const without = withoutTake(song.tracks, takesClipId, layerId, context());
+      if (without) change(without);
+      else notify('That take is being heard. Choose another one in its place, then remove it.');
+    },
+
+    keepChosen() {
+      const { song, takesClipId } = get();
+      if (!editable() || takesClipId === null) return;
+      change(keepChosen(song.tracks, takesClipId, beat().bpm));
+      set({ takesClipId: null });
+    },
+
+    async clipToNotes(clipId, inScale = false) {
+      const id = clipId ?? get().selectedClipId;
+      const asked = findClip(get().song.tracks, id)?.clip;
+      if (!asked || !isAudioClip(asked) || get().listening || !editable()) return;
+      if (addNoteTrack(get().song.tracks) === get().song.tracks) {
+        notify(NO_ROOM_FOR_NOTES);
+        return;
+      }
+      const before = { openClipId: get().openClipId, takesClipId: get().takesClipId, visit };
+      const token = (listenToken += 1);
+      const wanted = () => token === listenToken;
+      set({ listening: true });
+      try {
+        for (const takeId of takesOfTune(get().song.tracks, asked.id, beat().bpm)) {
+          if ((await loadAudio(takeId)) || !wanted()) continue;
+          notify(`${nameOfTake(takeId)} could not be read from this device.`);
+          return;
+        }
+        const { tracks } = get().song;
+        const tune = wanted() && tuneOf(tracks, asked.id, (each) => audio.get(each), beat().bpm);
+        const heard = tune ? melodyNotes(await listenForPitch(tune.samples, tune.sampleRate)) : [];
+        // Clips stay as they are while recording. The notes can wait.
+        await until(() => !recordingNow() || !wanted());
+        if (!wanted()) {
+          notify('The notes were not made, because another song was opened in the meantime.');
+          return;
+        }
+        if (tune && heard.length === 0) {
+          notify(NO_TUNE);
+          return;
+        }
+        const { song } = get();
+        const made =
+          tune && withTune(song.tracks, tune, heard, inScale ? song.scale : null, context());
+        if (!made || !change(made.tracks)) {
+          const full = addNoteTrack(song.tracks) === song.tracks;
+          notify(
+            full
+              ? NO_ROOM_FOR_NOTES
+              : 'The notes were not made, because that recording has gone from the song.',
+          );
+          return;
+        }
+        const { openClipId, takesClipId } = get();
+        const undisturbed =
+          before.visit === visit &&
+          before.openClipId === openClipId &&
+          before.takesClipId === takesClipId;
+        if (undisturbed) get().openNotes(made.clipId);
+        else notify(`The notes are on a new track, “${trackOf(made.trackId)!.name}”.`);
+      } catch {
+        if (wanted()) {
+          notify('Something went wrong listening to that recording. Try a shorter piece of it.');
+        }
+      } finally {
+        if (wanted()) set({ listening: false });
+      }
+    },
+
     openNotes(clipId) {
       const { song, selectedClipId, selectedTrackId } = get();
       const chosen = findClip(song.tracks, clipId ?? selectedClipId);
@@ -1584,6 +2026,8 @@ export const useTracks = create<TracksState>()((set, get, self) => {
 
     setScale(scale) {
       set({ song: { ...get().song, scale } });
+      // Voices are tuned to it.
+      sync();
       saveSoon();
     },
 
@@ -1604,7 +2048,9 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       if (!noteSession) return true;
       const at = get().readPosition();
       if (at >= noteSession.from - EARLY_BEATS) {
-        noteSession.held.set(midi, { start: Math.max(noteSession.from, at), velocity });
+        const start = Math.max(noteSession.from, at);
+        const since = engine.context.currentTime + (start - at) * playerBeatSec;
+        noteSession.held.set(midi, { start, velocity, since });
       }
       return true;
     },
@@ -1614,7 +2060,10 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       if (trackId === undefined) return false;
       keysDown.delete(midi);
       engine?.song.noteOff(trackId, midi);
-      if (noteSession) endHeld(noteSession, midi, get().readPosition());
+      if (noteSession) {
+        endHeld(noteSession, midi, get().readPosition());
+        if (noteSession.round) sync();
+      }
       return true;
     },
 
@@ -1695,20 +2144,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       let target = trackId;
       for (const file of chosen) {
         try {
-          if (!isAudioFile(file)) throw new TrackLoadError('unsupported', file.name);
-          const { audio: pcm, meta } = await decodeAudioFile(engine.context, file);
-          const channels = pcm.channels.slice(0, 2);
-          const frames = channels[0]?.length ?? 0;
-          if (frames === 0) throw new TrackLoadError('unsupported', file.name);
-          const take: Take = {
-            id: newId(),
-            name: tidyName(meta.title) ?? 'Imported',
-            kind: 'import',
-            sampleRate: pcm.sampleRate,
-            frames,
-            channels: channels.length === 2 ? 2 : 1,
-            createdAt: Date.now(),
-          };
+          const { take, channels } = await readFile(file);
           if (!roomFor(takeSeconds(take) * take.channels)) {
             notify(TOO_MUCH_AUDIO);
             return;
@@ -1754,7 +2190,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       const { song, selectedTrackId, cursor } = get();
       const take = song.takes.find((each) => each.id === takeId);
       if (!take || !editable()) return;
-      if (!usedTakes(song.tracks).has(takeId) && !roomFor(takeSeconds(take) * take.channels)) {
+      if (!takesInUse().has(takeId) && !roomFor(takeSeconds(take) * take.channels)) {
         notify(TOO_MUCH_AUDIO);
         return;
       }
@@ -1782,11 +2218,29 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       get().selectClip(clip.id);
     },
 
+    renameTake(takeId, name) {
+      const { song } = get();
+      const tidy = tidyName(name);
+      if (tidy === null) return;
+      const takes = song.takes.map((take) => (take.id === takeId ? { ...take, name: tidy } : take));
+      set({ song: { ...song, takes } });
+      saveSoon();
+    },
+
     deleteTake(takeId) {
       const { song } = get();
       if (!editable()) return;
       if (usedTakes(song.tracks).has(takeId)) {
-        notify('A clip in this song uses that recording. Delete the clip first.');
+        notify(
+          'A clip in this song uses that recording, or keeps it among its takes. Delete the clip, or remove the take from it, first.',
+        );
+        return;
+      }
+      const pad = beat().pads?.find((own) => own?.takeId === takeId);
+      if (pad) {
+        notify(
+          `The pad “${pad.name}” plays that recording. Give it the kit’s sound back first: Sounds, in Beat.`,
+        );
         return;
       }
       if (historyUses(history, takeId)) {
@@ -1902,7 +2356,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       for (const { take } of found) await store?.discardTake(take.id).catch(() => undefined);
     },
 
-    async exportSong({ sampleRate, bits }) {
+    async exportSong({ sampleRate, bits, what = 'song' }) {
       const { song } = get();
       if (!engine || get().exporting || recordingNow()) return false;
       if (songEnd(song.tracks, beat().bpm) === 0) {
@@ -1910,51 +2364,53 @@ export const useTracks = create<TracksState>()((set, get, self) => {
         return false;
       }
       stopPlaying();
-      const token = (renderToken += 1);
-      set({ exporting: true });
+      const wanted = begin(what);
       try {
-        // A render that was cancelled cannot be stopped, only ignored. Two at once would need twice the memory.
-        await rendering?.done.catch(() => undefined);
-        // A track that is not heard holds nothing up.
-        const heard = audibleTracks(song.tracks);
-        const used = usedTakes(song.tracks.filter((track) => heard.has(track.id)));
-        for (const id of used) {
-          if (await loadAudio(id)) continue;
-          if (token !== renderToken) return false;
-          const name = song.takes.find((take) => take.id === id)?.name ?? 'A recording';
-          notify(
-            `“${name}” could not be read from this device. Mute its track or delete its clip to export without it.`,
-          );
-          return false;
-        }
-        if (token !== renderToken) return false;
-        const project = beat();
-        const job = renderSong({
-          score: buildScore(song.tracks, project),
-          strips: stripSettings(song.tracks),
-          space: song.space,
-          buffers: new Map([...audio].filter(([id]) => used.has(id))),
-          kit: renderKit(project.kitId, sampleRate),
+        const sound = await soundForRender(wanted);
+        if (!sound) return false;
+        const { project, score, strips, buffers } = sound;
+        const whole = {
+          score,
+          strips,
+          space: sound.song.space,
+          buffers,
+          kit: renderPadsAt(project, sampleRate),
           sampleRate,
-        });
-        rendering = job;
-        const channels = await job.done.finally(() => {
-          if (rendering === job) rendering = null;
-        });
-        if (token !== renderToken) return false;
-        save(new Blob([encodeWav(channels, sampleRate, bits)], { type: 'audio/wav' }), song.name);
+        };
+        const name = fileName(sound.song.name);
+        if (what === 'tracks') {
+          const tracks = stemTracks(sound.song.tracks, score);
+          if (tracks.length === 0) {
+            notify('No track that is heard has anything in it. Unmute one and try again.');
+            return false;
+          }
+          const zip = await follow(renderStems({ ...whole, tracks }));
+          if (!wanted()) return false;
+          download(zip, `${name}.zip`);
+          return true;
+        }
+        const channels = await follow(renderSong(whole));
+        if (!wanted()) return false;
+        download(
+          new Blob([encodeWav(channels, sampleRate, bits)], { type: 'audio/wav' }),
+          `${name}.wav`,
+        );
         return true;
       } catch {
-        if (token === renderToken) {
+        if (wanted()) {
           notify(
             'The song could not be exported. It may need more memory than this device has free.',
           );
         }
         return false;
       } finally {
-        if (token === renderToken) set({ exporting: false });
+        end(wanted);
       }
     },
+
+    saveProject: () => files.saveProject(),
+    openProject: (file) => files.openProject(file),
+    sendToDeck: (deck) => files.sendToDeck(deck),
 
     cancelExport() {
       renderToken += 1;
@@ -1964,6 +2420,13 @@ export const useTracks = create<TracksState>()((set, get, self) => {
 
     readPosition() {
       return engine && get().playing ? engine.song.positionSec() / playerBeatSec : get().cursor;
+    },
+    readRound() {
+      if (!engine || !turns) return 1;
+      const { currentTime, outputLatency = 0 } = engine.context;
+      // What is heard trails the clock, as it does for the playhead.
+      const heard = currentTime - (Number.isFinite(outputLatency) ? outputLatency : 0);
+      return Math.max(0, Math.floor((heard - turns.fromSec) / turns.sec)) + 1;
     },
     readTrackLevel: (id) => engine?.song.stripLevel(id) ?? 0,
     readTrackSqueeze: (id) => engine?.song.stripSqueeze(id) ?? 0,
@@ -1980,12 +2443,13 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     kitInPlayer = null;
     engine.song.onEnded = () => set({ playing: false });
     engine.song.setClick(get().click);
-    for (const [id, buffer] of audio) engine.song.setBuffer(id, buffer);
+    for (const [id, buffer] of [...audio, ...tuner.buffers]) engine.song.setBuffer(id, buffer);
     // A phone call or another app can take the sound away. Keep what was recorded up to then.
     let interrupted = false;
     engine.context.addEventListener('statechange', () => {
-      if (!(session || noteSession) || nextEngine.context.state === 'running') return;
-      interrupted = session !== null;
+      const busy = session || noteSession || finishPad;
+      if (!busy || nextEngine.context.state === 'running') return;
+      interrupted = session !== null || finishPad !== null;
       void finishRecording();
     });
     microphone.onOutputsChange = () => {
@@ -1995,7 +2459,8 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     };
     microphone.onLost = () => {
       // The browser can take a second to say so, and by then the take may be put away already.
-      const recordingThen = session !== null || finishing !== null || interrupted;
+      const recordingThen =
+        session !== null || finishing !== null || finishPad !== null || interrupted;
       interrupted = false;
       void finishRecording().then(() => {
         closeMicrophone();
@@ -2059,15 +2524,8 @@ export const useTracks = create<TracksState>()((set, get, self) => {
    * could not be saved.
    */
   async function rest(): Promise<boolean> {
-    const busy = () => recordingNow() || get().exporting;
-    while (busy()) {
-      await new Promise<void>((resolve) => {
-        const stop = self.subscribe(() => {
-          stop();
-          resolve();
-        });
-      });
-    }
+    const busy = () => recordingNow() || get().exporting || get().listening;
+    await until(() => !busy());
     if (!get().ready || !unsaved) return true;
     return (await saveAll()) && (!busy() || rest());
   }
@@ -2078,8 +2536,27 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     moveArm();
   });
 
+  // Either the lines or the inside of a clip: opening its notes or its takes puts the lines away.
+  self.subscribe((now, before) => {
+    if (now.automation === null) return;
+    const notes = now.openClipId && now.openClipId !== before.openClipId;
+    const takes = now.takesClipId && now.takesClipId !== before.takesClipId;
+    if (notes || takes) set({ automation: null, selectedPoint: null });
+  });
+
+  // The notes and the takes have the same place on the screen.
+  self.subscribe((now, before) => {
+    if (now.openClipId === null || now.openClipId === before.openClipId) return;
+    if (now.takesClipId !== null) set({ takesClipId: null });
+  });
+
   useStudio.subscribe((now, before) => {
     if (now.project === before.project) return;
+    const { song, takesClipId } = get();
+    // At another tempo the pieces of a part no longer touch.
+    if (takesClipId !== null && !hasTakes(song.tracks, takesClipId, now.project.bpm)) {
+      set({ takesClipId: null });
+    }
     saveSoon();
     if (get().view === 'tracks' || get().playing) beatChanged();
   });
@@ -2096,7 +2573,15 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     });
   }
 
-  wiring = { attach, load, rest };
+  readPadAudioFrom(takeInMemory);
+  onPadSounds(() => {
+    if (get().view === 'tracks' || get().playing) syncKit();
+  });
+  self.subscribe((now, before) => {
+    if (now.peaks !== before.peaks) padAudioChanged();
+  });
+
+  wiring = { attach, load, rest, padDesk };
   return state;
 });
 
@@ -2104,6 +2589,7 @@ export const attachTracks: Wiring['attach'] = (nextEngine, nextMicrophone) =>
   wiring.attach(nextEngine, nextMicrophone);
 export const loadSongs: Wiring['load'] = (nextStore) => wiring.load(nextStore);
 export const restSongs: Wiring['rest'] = () => wiring.rest();
+export const padDesk = (): PadDesk => wiring.padDesk;
 
 /** Resolves to whether this copy of the app is the only one open. It then stays so until it is closed. */
 function onlyCopy(): Promise<boolean> {

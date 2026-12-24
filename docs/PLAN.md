@@ -208,21 +208,31 @@ The second stage of the recording studio. The design is in
 Still to come: a keyboard for Play mode that is locked to a scale, so no note is wrong, and loops
 in the drum machine that hold notes as well as drums.
 
-### S3 · Songs
+### S3 · Mixing — built, waiting on ears and real devices
 
-The timeline, mute and solo are built (Tracks, above). Still to come: effects on each track (EQ,
-compressor, reverb, delay), vocal tuning, and volume that changes along the song.
+This and the next two are in
+[one spec](superpowers/specs/2026-12-24-studio-mixing-and-takes-design.md).
 
-### S4 · Record
+- Effects on each track: one-tap starting points, EQ, a compressor, and sends to a reverb and a delay
+  that the whole song shares.
+- Vocal tuning to the song's scale, from gentle to robotic. The recording itself is never changed.
+- Automation: volume, pan, reverb and delay that change along the song, drawn over the tracks.
 
-Recording is built (Tracks, above). Still to come: joining the best parts of several takes,
-recording round a loop, humming a melody to get its notes, and your own recorded sounds on the
-pads.
+### S4 · Takes — built, waiting on ears and real devices
 
-### S5 · Finish and share
+- Recording round and round a stretch, a take each time, and choosing the best parts of each.
+  Recording over something keeps what was there as a take.
+- Humming a melody to get its notes.
+- Your own sounds on the pads: recorded, from a file, or from a recording in the song.
 
-Saving the song as an audio file is built (Tracks, above). Still to come: each track as a file of
-its own, saving and opening projects as files, and sending a song from the Studio to a deck.
+### S5 · Finish and share — built
+
+- The song as a WAV file, or each track as a file of its own for another program.
+- A whole song, recordings included, as one file to open in Spindle on another device.
+- A song from the Studio onto a deck.
+
+**Not checked for any of the three:** real voices, microphones and instruments, how the presets sound to
+a person, Safari, Firefox, and the load on an older tablet with many effects on.
 
 ## Piano track
 

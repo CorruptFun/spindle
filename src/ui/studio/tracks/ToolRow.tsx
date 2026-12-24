@@ -1,8 +1,10 @@
 import { useTracks } from '@/state/tracks';
 import type { SnapUnit } from '@/studio/tracks/types';
+import { useChosenRecording } from './ClipSheet';
 import { Cap } from './controls';
+import { AutomationCap, LineTools } from './LineTools';
 import type { SheetName } from './TracksView';
-import type { ScreenSize } from './use-screen-size';
+import { useRoomy, type ScreenSize } from './use-screen-size';
 import styles from './ToolRow.module.css';
 
 interface ToolRowProps {
@@ -23,36 +25,58 @@ export function ToolRow({ size, onOpen, onZoom }: ToolRowProps) {
   const rollOpen = useTracks((state) => state.openClipId !== null);
   const openNotes = useTracks((state) => state.openNotes);
   const closeNotes = useTracks((state) => state.closeNotes);
+  const recording = useChosenRecording() !== null && !still;
   const words = size !== 'phone';
+  const roomy = useRoomy();
+  const automation = useTracks((state) => state.automation);
 
   return (
     <div className={styles.row} data-size={size}>
       <div className={styles.group} role="group" aria-label="Add">
-        <Cap
-          icon="loop"
-          label="Add a loop"
-          word={words ? 'Loop' : undefined}
-          enabled={!still}
-          opensSheet
-          onPress={() => onOpen('loops')}
-        />
-        <Cap
-          icon="import"
-          label="Import a file"
-          word={words ? 'Import' : undefined}
-          enabled={!still}
-          onPress={() => void importFiles()}
-        />
-        <Cap
-          icon="recordings"
-          label="Recordings"
-          word={size === 'wide' ? 'Recordings' : undefined}
-          enabled={!still}
-          opensSheet
-          onPress={() => onOpen('recordings')}
-        />
+        {size === 'phone' ? (
+          <Cap
+            icon="add"
+            label="Add to the song"
+            enabled={!still}
+            opensSheet
+            onPress={() => onOpen('add')}
+          />
+        ) : (
+          <>
+            <Cap
+              icon="loop"
+              label="Add a loop"
+              word={roomy ? 'Loop' : undefined}
+              enabled={!still}
+              opensSheet
+              onPress={() => onOpen('loops')}
+            />
+            <Cap
+              icon="import"
+              label="Import a file"
+              word={roomy ? 'Import' : undefined}
+              enabled={!still}
+              onPress={() => void importFiles()}
+            />
+            <Cap
+              icon="recordings"
+              label="Recordings"
+              word={size === 'wide' ? 'Recordings' : undefined}
+              enabled={!still}
+              opensSheet
+              onPress={() => onOpen('recordings')}
+            />
+          </>
+        )}
       </div>
-      <div className={styles.group} role="group" aria-label="Chosen clip">
+      <AutomationCap size={size} />
+      {automation !== null && <LineTools param={automation} size={size} />}
+      <div
+        className={styles.group}
+        role="group"
+        aria-label="Chosen clip"
+        hidden={automation !== null}
+      >
         <Cap
           icon="notes"
           label="Notes"
@@ -60,6 +84,14 @@ export function ToolRow({ size, onOpen, onZoom }: ToolRowProps) {
           pressed={rollOpen}
           enabled={rollOpen || !still}
           onPress={() => (rollOpen ? closeNotes() : openNotes())}
+        />
+        <Cap
+          icon="clip"
+          label="Clip"
+          word={size === 'wide' ? 'Clip' : undefined}
+          enabled={recording}
+          opensSheet
+          onPress={() => onOpen('clip')}
         />
         <Cap icon="split" label="Split at the playhead" enabled={chosen} onPress={splitSelected} />
         <Cap icon="duplicate" label="Duplicate" enabled={chosen} onPress={duplicateSelected} />

@@ -44,6 +44,10 @@ export interface SongSpace {
 export const MAX_REPEATS = 0.85;
 export const EQ_DB = 15;
 export const EQ_LOW_CUT_HZ = { min: 20, max: 500 } as const;
+/** Where the two shelves turn, and the middle band's width: wide enough to colour a voice, narrow enough to take out one thing. */
+export const EQ_LOW_HZ = 120;
+export const EQ_HIGH_HZ = 8000;
+export const EQ_MID_Q = 0.9;
 export const EQ_MID_HZ = { min: 200, max: 8000 } as const;
 export const COMPRESSOR_RANGE = {
   thresholdDb: { min: -60, max: 0 },

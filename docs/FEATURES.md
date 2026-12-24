@@ -97,10 +97,15 @@ the same abilities are reachable at three skill levels. This is the checklist th
 | Volume, pan, mute, solo, meter per track      |  –   |  ●  |  ●  | Tracks |                                                     |
 | Choose the microphone                         |  –   |  –  |  ●  | Tracks | Where the browser lists several                     |
 | Songs kept on the device, WAV export          |  –   |  ●  |  ●  | Tracks |                                                     |
-| Effects on each track, vocal tuning           |  –   |  ◐  |  ●  |   S3   |                                                     |
-| Join the best parts of takes                  |  –   |  ●  |  ●  |   S4   |                                                     |
-| Your own sounds on the pads                   |  –   |  ●  |  ●  |   S4   |                                                     |
-| Each track as a file, project files           |  –   |  ●  |  ●  |   S5   |                                                     |
+| One-tap effects, EQ, compressor on each track |  –   |  ◐  |  ●  |   S3   | Mix has fewer controls                              |
+| Reverb and delay shared by the song           |  –   |  ●  |  ●  |   S3   | A send on every track                               |
+| Vocal tuning to the song's scale              |  –   |  ●  |  ●  |   S3   | From gentle to robotic; the recording is kept       |
+| Automation: volume, pan, reverb, delay        |  –   |  ●  |  ●  |   S3   | Drawn over the tracks                               |
+| Record round and round, join the best parts   |  –   |  ●  |  ●  |   S4   | Up to sixteen takes of one part                     |
+| Hum a tune, get its notes                     |  –   |  ●  |  ●  |   S4   |                                                     |
+| Your own sounds on the pads                   |  –   |  ●  |  ●  |   S4   | Recorded, from a file or from the song              |
+| Each track as a file, project files           |  –   |  ●  |  ●  |   S5   | For another program, or another device              |
+| Send a song to a deck                         |  –   |  ●  |  ●  |   S5   |                                                     |
 
 ## Piano
 

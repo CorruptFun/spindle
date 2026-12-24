@@ -3,7 +3,7 @@
  * WAV for every take.
  */
 import { decodeWav, encodeWav } from '@/lib/wav';
-import { readZip, zipStored } from '@/lib/zip';
+import { readZip, zipWriter } from '@/lib/zip';
 import { parseSong } from './document';
 import { newId } from './ids';
 import type { Automation, SongDoc, Take, Track } from './types';
@@ -34,19 +34,18 @@ export async function packProject(
   song: SongDoc,
   audioOf: (takeId: string) => Promise<Sound | null>,
 ): Promise<Blob> {
-  const audio: { takeId: string; file: string }[] = [];
-  const files: { name: string; bytes: Uint8Array }[] = [];
-  for (const take of song.takes) {
+  // Files are numbered: a take's id is not to be trusted as a file name.
+  const audio = song.takes.map((take, i) => ({ takeId: take.id, file: `audio/${i + 1}.wav` }));
+  const json = JSON.stringify({ app: 'spindle', kind: 'song', song, audio });
+  // A take at a time goes into the zip, so that they are not all in memory twice.
+  const zip = zipWriter();
+  zip.add('song.json', new TextEncoder().encode(json));
+  for (const [i, take] of song.takes.entries()) {
     const sound = await audioOf(take.id);
     if (!sound?.channels[0]?.length) throw new MissingAudioError(take.name);
-    // Files are numbered: a take's id is not to be trusted as a file name.
-    const file = `audio/${files.length + 1}.wav`;
-    audio.push({ takeId: take.id, file });
-    const wav = encodeWav(sound.channels, sound.sampleRate, 32);
-    files.push({ name: file, bytes: new Uint8Array(wav) });
+    zip.add(audio[i]!.file, new Uint8Array(encodeWav(sound.channels, sound.sampleRate, 32)));
   }
-  const json = JSON.stringify({ app: 'spindle', kind: 'song', song, audio });
-  return zipStored([{ name: 'song.json', bytes: new TextEncoder().encode(json) }, ...files]);
+  return zip.finish();
 }
 
 type Fields = Record<string, unknown>;

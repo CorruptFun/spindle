@@ -4,12 +4,15 @@ import styles from './controls.module.css';
 /** The marks of the Tracks view. */
 export type IconName =
   | 'add'
+  | 'automation'
   | 'back'
   | 'bin'
   | 'click'
+  | 'clip'
   | 'cycle'
   | 'down'
   | 'duplicate'
+  | 'effects'
   | 'export'
   | 'import'
   | 'input'
@@ -40,6 +43,14 @@ export type IconName =
  */
 const ICONS: Record<IconName, ReactNode> = {
   add: <path d="M12 5v14M5 12h14" />,
+  // A line that changes along the way, and two of the points it goes through.
+  automation: (
+    <>
+      <path d="M3.5 18 9.5 8.5 15 13.5 20.5 5.5" />
+      <circle className={styles.solid} cx="9.5" cy="8.5" r="2.2" />
+      <circle className={styles.solid} cx="15" cy="13.5" r="2.2" />
+    </>
+  ),
   back: (
     <>
       <path d="M5.5 5.5v13" />
@@ -49,12 +60,18 @@ const ICONS: Record<IconName, ReactNode> = {
   bin: <path d="M4.5 7h15M9.5 4h5M6.5 7l.9 12.5h9.2L17.5 7M10.3 11v4.5M13.7 11v4.5" />,
   // A metronome: its case, and the arm swung to one side.
   click: <path d="M9 4h6l3.5 16h-13zM12 15.5 18.5 6M7 15.5h10" />,
+  // A clip with a sound in it.
+  clip: <path d="M4 5.5h16v13H4zM8 11v2M12 9v6M16 10.5v3" />,
   // Round and round between two ends.
   cycle: (
     <path d="M4 11.5V10a3 3 0 0 1 3-3h12M16 4l3 3-3 3M20 12.5V14a3 3 0 0 1-3 3H5M8 20l-3-3 3-3" />
   ),
   down: <path d="M12 5v14M6 13l6 6 6-6" />,
   duplicate: <path d="M4.5 8.5h11v11h-11zM8.5 4.5h11v11" />,
+  // Three knobs of a mixer, each set its own way.
+  effects: (
+    <path d="M4 7h3.5M12.5 7H20M4 12h9.5M18.5 12H20M4 17h1.5M10.5 17H20M10 4.8v4.4M16 9.8v4.4M8 14.8v4.4" />
+  ),
   export: <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M4.5 14.5v5h15v-5" />,
   import: <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M4.5 14.5v5h15v-5" />,
   input: (

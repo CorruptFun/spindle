@@ -35,6 +35,23 @@ function subscribeTall(onChange: () => void): () => void {
   return () => list.removeEventListener('change', onChange);
 }
 
+const ROOMY = '(min-width: 900px)';
+
+function subscribeRoomy(onChange: () => void): () => void {
+  const list = window.matchMedia(ROOMY);
+  list.addEventListener('change', onChange);
+  return () => list.removeEventListener('change', onChange);
+}
+
+/** A tablet on its side: the tools have room for their words. */
+export function useRoomy(): boolean {
+  return useSyncExternalStore(
+    subscribeRoomy,
+    () => window.matchMedia(ROOMY).matches,
+    () => false,
+  );
+}
+
 /** There is room for the timeline and the piano roll, one above the other. */
 export function useTall(): boolean {
   return useSyncExternalStore(

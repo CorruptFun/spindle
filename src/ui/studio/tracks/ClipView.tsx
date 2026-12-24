@@ -36,6 +36,9 @@ const PICTURE_HEIGHT = CLIP_HEIGHT - TITLE_HEIGHT - 2;
 const HANDLE_REACH = 24;
 /** On a clip that is not chosen only a mouse can take an edge, and it needs less. */
 const EDGE_REACH = 8;
+/** The mark that says how many takes there are, and the narrowest clip that has room for it: a bar as it first looks. */
+const TAKES_WIDTH = 64;
+const LEAST_TAKES_WIDTH = 88;
 /** An arrow key on a fade. */
 const FADE_KEY_SEC = 0.1;
 
@@ -56,8 +59,10 @@ interface ClipViewProps {
   audible: boolean;
   /** The recording it plays is not in the song any more. */
   lost: boolean;
+  /** How many takes there are of the part, on the one clip of it that says so. 0 on any other. */
+  takes: number;
   onChoose: (clipId: string) => void;
-  /** A double click on it. */
+  /** A double click on it, or Enter once it is chosen. */
   onOpen: (clipId: string) => void;
 }
 
@@ -75,6 +80,7 @@ export const ClipView = memo(function ClipView({
   dragging,
   audible,
   lost,
+  takes,
   onChoose,
   onOpen,
 }: ClipViewProps) {
@@ -107,7 +113,11 @@ export const ClipView = memo(function ClipView({
         className={styles.face}
         aria-pressed={selected}
         aria-label={`${name}, on ${trackName}, ${spokenPosition(clip.start)}, ${spokenLength(beats)}`}
-        onClick={() => onChoose(clip.id)}
+        onClick={(event) => {
+          // A click without a pointer is the Enter key.
+          if (event.detail === 0 && selected) onOpen(clip.id);
+          else onChoose(clip.id);
+        }}
         onDoubleClick={() => onOpen(clip.id)}
       >
         <span className={styles.title} style={{ height: TITLE_HEIGHT }}>
@@ -129,6 +139,22 @@ export const ClipView = memo(function ClipView({
           ))}
       </button>
       <Handles clip={clip} bpm={bpm} pxPerBeat={pxPerBeat} width={width} selected={selected} />
+      {takes > 1 && width >= LEAST_TAKES_WIDTH && (
+        <div
+          className={styles.takesPlace}
+          // Clear of the two handles where there is room for all three.
+          style={{ insetInline: Math.min(HANDLE_REACH, (width - TAKES_WIDTH) / 2) }}
+        >
+          <button
+            type="button"
+            className={styles.takes}
+            aria-label={`${takes} takes of ${name}. Choose between them`}
+            onClick={() => onOpen(clip.id)}
+          >
+            <span className={styles.takesMark}>{takes} takes</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 });

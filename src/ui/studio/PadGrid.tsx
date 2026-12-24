@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent, MouseEvent, PointerEvent, Ref } from 'react';
-import type { PadInfo } from '@/studio/types';
 import { familyStyle } from '@/ui/theme/family-colors';
 import { padLight } from './pad-light';
+import { spokenPad, type NamedPad } from './pad-names';
 import styles from './PadGrid.module.css';
 
 /** What the layout can do to the pads from outside them. */
@@ -17,7 +17,7 @@ export interface PadGridHandle {
 
 interface PadGridProps {
   /** Exactly 8, in order. */
-  pads: readonly PadInfo[];
+  pads: readonly NamedPad[];
   /** How lit a pad is right now, 0..1. Read every frame while anything is lit. */
   readGlow: (pad: number) => number;
   /** A pad was hit. Fires on pointer down, not on click, so there is no delay. */
@@ -205,7 +205,7 @@ export function PadGrid({
               className={styles.cell}
               style={familyStyle(pad.family)}
               data-selected={selected === index}
-              aria-label={pad.name}
+              aria-label={spokenPad(pad)}
               aria-current={selected === index ? 'true' : undefined}
               aria-keyshortcuts={keyCap}
               onPointerDown={(event) => onPointerDown(index, event)}
@@ -231,6 +231,7 @@ export function PadGrid({
                     {nameOnPad && <span className={styles.face}>{pad.name}</span>}
                   </span>
                 )}
+                {showNames && pad.own && <span className={styles.own} data-own={pad.own} />}
               </span>
               {showNames && !compact && (
                 <span className={styles.name} aria-hidden="true">

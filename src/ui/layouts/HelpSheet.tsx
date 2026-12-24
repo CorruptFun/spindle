@@ -116,6 +116,14 @@ const WAVE = (
     <path d="M12 4v16" {...stroke} strokeWidth={1.5} />
   </>
 );
+/** A line through two points. */
+const LINE = (
+  <>
+    <path d="M3.5 18 9.5 8.5 15 13.5 20.5 5.5" {...stroke} />
+    <circle cx="9.5" cy="8.5" r="2.5" fill="currentColor" />
+    <circle cx="15" cy="13.5" r="2.5" fill="currentColor" />
+  </>
+);
 const LEVELS = (
   <>
     <rect x="4" y="14" width="4" height="6" rx="1" fill="currentColor" />
@@ -226,6 +234,11 @@ const TIPS: Readonly<Record<Workspace, readonly Tip[]>> = {
       beyondPlay: true,
     },
     {
+      mark: DOT,
+      text: 'Sounds puts a sound of your own on a pad: record it, or take it from a file or a recording. Drag its two ends to trim it.',
+      beyondPlay: true,
+    },
+    {
       mark: SONG,
       text: 'Add to song puts this loop at the end of your song. Tracks is where the song is built, and where you record your voice.',
       beyondPlay: true,
@@ -310,8 +323,28 @@ const TIMELINE_TIPS: readonly Tip[] = [
     text: 'Keyboard, in the piano roll, brings out keys to play. Press record and what you play becomes notes; record again to add more on top. Tidy pulls them onto the grid.',
   },
   {
+    mark: LOOP,
+    text: 'Switch on the repeat key before you record and it goes round and round, a take each time. Press the takes mark on the clip, or double tap the clip, and drag along the takes to choose the best part of each.',
+  },
+  {
+    mark: SONG,
+    text: 'Hum a tune, choose its clip, press Clip and then Turn into notes: any instrument can play it.',
+  },
+  {
     mark: STEPS,
     text: 'M silences a track. S plays only the tracks that have it on.',
+  },
+  {
+    mark: LAYERS,
+    text: 'Press a track’s name for its effects. The buttons are quick starts: Voice for singing, Drums for drums. Tuning pulls a voice onto the notes of the scale.',
+  },
+  {
+    mark: LINE,
+    text: 'Automation draws a line over each track that changes its volume, pan, reverb or delay along the song. Tap for a point and drag it; with a finger, rest on it first. Double tap a point to take it away.',
+  },
+  {
+    mark: SONG,
+    text: 'To move a song to another device, open the list of songs and press Save as a file. It holds everything, recordings too.',
   },
   {
     mark: PLAY,
@@ -319,11 +352,16 @@ const TIMELINE_TIPS: readonly Tip[] = [
   },
   {
     mark: CLEAR,
-    text: 'Every recording stays in the Recordings list, even after its clip is deleted. Export makes a sound file of the whole song.',
+    text: 'Every recording stays in the Recordings list, even after its clip is deleted. Export makes a sound file of the whole song, or of each track, and can put the song on a deck.',
   },
   {
     mark: KEY,
-    text: 'Space plays and stops, R records, S splits, Delete removes a clip or the chosen notes, and Ctrl or Cmd with Z undoes. In the piano roll, arrows move notes, and with Shift change their length or octave.',
+    text: 'Space plays and stops, R records, S splits, A turns Automation on and off, Delete removes what is chosen, and Ctrl or Cmd with Z undoes. In the piano roll, arrows move notes, and with Shift change their length or octave.',
+    desk: 'only',
+  },
+  {
+    mark: KEY,
+    text: 'Enter opens the chosen clip. On a take, arrows mark a stretch, Shift with them changes its length, and Enter chooses it. Hold Alt or Option while you drag to leave the grid.',
     desk: 'only',
   },
 ];

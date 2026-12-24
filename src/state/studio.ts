@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { BRAND } from '@/config/brand';
 import type { AudioEngine } from '@/engine/AudioEngine';
+import type { PadSound } from '@/engine/sampler/types';
 import { STEPS_PER_BAR } from '@/engine/sequencer/types';
 import {
   clearLayer,
@@ -9,19 +10,20 @@ import {
   factoryLoop,
   isLayerEmpty,
   isLoopEmpty,
-  KITS,
   LAYER_COUNT,
   loopsEqual,
   mixLoop,
   parseProject,
   recordIntoLayer,
-  renderKit,
   serializeProject,
   setLayerMuted,
   toggleLayerStep,
   type StudioLoop,
   type StudioProject,
 } from '@/studio';
+import { changePad } from '@/studio/pads';
+import type { OwnPad } from '@/studio/types';
+import { onPadSounds, padSounds } from './pad-sounds';
 
 /** The beat of the song that is open. The song itself is kept with the others: see state/tracks. */
 const STORAGE_KEY = `${BRAND.storagePrefix}.studio.v2`;
@@ -149,7 +151,12 @@ interface StudioState {
   setBar: (bar: number) => void;
   setTempo: (bpm: number) => void;
   setSwing: (swing: number) => void;
+  /** The person's own sounds stay on their pads. */
   pickKit: (kitId: string) => void;
+  /** Put a sound of the person's own on a pad, or give it back the kit's with null. */
+  setPad: (pad: number, sound: OwnPad | null) => void;
+  /** Hear a pad, without it being a hit: nothing is recorded or chosen. */
+  soundPad: (pad: number) => void;
   /** Put the current loop back the way it shipped. */
   resetLoop: () => void;
   /** Empty the current loop, every layer, to build one from nothing. */
@@ -163,6 +170,8 @@ interface StudioState {
 }
 
 let engine: AudioEngine | null = null;
+/** What the engine has on its pads. */
+let onPads: readonly PadSound[] = [];
 /**
  * The slot whose loop has already been kept for Undo during the recording in
  * progress. One recording is one thing to undo, however many hits it has.
@@ -177,11 +186,15 @@ export const useStudio = create<StudioState>()((set, get) => {
   const activeLoop = (project: StudioProject): StudioLoop =>
     project.slots[project.activeSlot] ?? defaultProject().slots[0]!;
 
+  const keep = (project: StudioProject): void => {
+    set({ project });
+    saveSoon(project);
+  };
+
   /** Change the project, keep it saved. */
   const update = (change: Partial<StudioProject>): StudioProject => {
     const project = { ...get().project, ...change };
-    set({ project });
-    saveSoon(project);
+    keep(project);
     return project;
   };
 
@@ -214,14 +227,17 @@ export const useStudio = create<StudioState>()((set, get) => {
     if (get().recording !== recording) set({ recording });
   };
 
-  const loadKit = (kitId: string): void => {
+  /** Put the beat's sounds on the pads, as far as they are not there already. */
+  const dressPads = (): void => {
     if (!engine) return;
-    const kit = KITS.some((known) => known.id === kitId) ? kitId : KITS[0]!.id;
-    renderKit(kit, engine.context.sampleRate).forEach((sound, pad) => {
-      engine?.pads.setSound(pad, sound);
+    const sounds = padSounds(get().project, engine.context.sampleRate);
+    sounds.forEach((sound, pad) => {
+      if (sound !== onPads[pad]) engine?.pads.setSound(pad, sound);
     });
-    set({ kitReady: true });
+    onPads = sounds;
+    if (!get().kitReady) set({ kitReady: true });
   };
+  onPadSounds(dressPads);
 
   return {
     project: loadProject(),
@@ -237,6 +253,7 @@ export const useStudio = create<StudioState>()((set, get) => {
     attach(nextEngine) {
       if (engine === nextEngine) return;
       engine = nextEngine;
+      onPads = [];
       const { project } = get();
 
       engine.mixer.setPadsLevel(PADS_LEVEL);
@@ -251,7 +268,7 @@ export const useStudio = create<StudioState>()((set, get) => {
         update({ activeSlot: queuedSlot });
         set({ queuedSlot: null, bar: 0 });
       };
-      loadKit(project.kitId);
+      dressPads();
     },
 
     hitPad(pad) {
@@ -381,7 +398,21 @@ export const useStudio = create<StudioState>()((set, get) => {
 
     pickKit(kitId) {
       update({ kitId });
-      loadKit(kitId);
+      dressPads();
+    },
+
+    setPad(pad, sound) {
+      const { project } = get();
+      const next = changePad(project, pad, sound);
+      if (next === project) return;
+      keep(next);
+      dressPads();
+    },
+
+    soundPad(pad) {
+      if (!engine) return;
+      void engine.resume();
+      engine.pads.trigger(pad);
     },
 
     resetLoop() {
@@ -413,7 +444,7 @@ export const useStudio = create<StudioState>()((set, get) => {
 
     openBeat(project) {
       get().stop();
-      update(project);
+      keep(project);
       // At once: which song is open is remembered separately, and the two must agree.
       saveNow(project);
       set({ undo: null, bar: 0 });
@@ -421,7 +452,7 @@ export const useStudio = create<StudioState>()((set, get) => {
       engine.sequencer.setTempo(project.bpm);
       engine.sequencer.setSwing(project.swing);
       engine.sequencer.setPattern(mixLoop(activeLoop(project)), 'now');
-      loadKit(project.kitId);
+      dressPads();
     },
   };
 });

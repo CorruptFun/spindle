@@ -395,18 +395,14 @@ function changeClips(
   );
 }
 
-/** Put a new recording on a track, with everything it covers as layers under it. */
-export function recordOver(
-  tracks: Tracks,
-  trackId: string,
-  clip: AudioClip,
-  context: EditContext,
-): Tracks {
-  const track = tracks.find(({ id }) => id === trackId);
-  if (track?.kind !== 'audio') return tracks;
+/** Where a clip lies and what it plays: enough to line others up with it. */
+type Stretch = Pick<AudioClip, 'id' | 'start' | 'offsetSec' | 'lengthSec'>;
+
+/** The tries on a track that a clip put down there would cover, lined up with it, oldest first. */
+export function takesUnder(track: Track, clip: Stretch, context: EditContext): ClipLayer[] {
+  if (track.kind !== 'audio') return [];
   const beatSec = secPerBeat(context.bpm);
   const takes = new Map(context.takes.map((take) => [take.id, take]));
-  const own = clip.layers ?? [{ id: newId(), takeId: clip.takeId, shiftSec: 0 }];
   const old: ClipLayer[] = [];
   for (const other of track.clips) {
     const ahead = (clip.start - other.start) * beatSec;
@@ -417,12 +413,24 @@ export function recordOver(
       const take = takes.get(layer.takeId);
       const ends = take ? takeSeconds(take) - place : Infinity;
       if (Math.min(ends, clip.lengthSec) - Math.max(0, -place) < MIN_AUDIO_CLIP_SEC) continue;
-      const under = { ...layer, shiftSec: place - clip.offsetSec };
-      if (!has(own, under)) addLayer(old, under);
+      addLayer(old, { ...layer, shiftSec: place - clip.offsetSec });
     }
   }
   const madeAt = ({ takeId }: ClipLayer) => takes.get(takeId)?.createdAt ?? 0;
-  old.sort((a, b) => madeAt(a) - madeAt(b));
+  return old.sort((a, b) => madeAt(a) - madeAt(b));
+}
+
+/** Put a new recording on a track, with everything it covers as layers under it. */
+export function recordOver(
+  tracks: Tracks,
+  trackId: string,
+  clip: AudioClip,
+  context: EditContext,
+): Tracks {
+  const track = tracks.find(({ id }) => id === trackId);
+  if (track?.kind !== 'audio') return tracks;
+  const own = clip.layers ?? [{ id: newId(), takeId: clip.takeId, shiftSec: 0 }];
+  const old = takesUnder(track, clip, context).filter((layer) => !has(own, layer));
   const over = withLayers(clip, atMost([...old, ...own], clip));
   return placeClip(tracks, trackId, over, context);
 }

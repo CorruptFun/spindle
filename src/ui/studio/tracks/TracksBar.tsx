@@ -38,7 +38,7 @@ export function TracksBar({ size, onOpen }: TracksBarProps) {
       label="Export the song as a file"
       word={size === 'wide' ? 'Export' : undefined}
       opensSheet
-      busy={exporting}
+      busy={exporting !== false}
       onPress={() => onOpen('export')}
     />
   );

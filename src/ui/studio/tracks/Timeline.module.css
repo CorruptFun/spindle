@@ -246,6 +246,8 @@
   /* The playhead and the end handles may not make the panel wider than the song. */
   overflow: hidden;
   overflow: clip;
+  /* Nothing in here, the playhead least of all, may lie over the tracks' heads. */
+  isolation: isolate;
 }
 
 .lane {

@@ -11,7 +11,7 @@ import { DEFAULT_PAD_LEVEL, MAX_PAD_SEMITONES, type OwnPad, type StudioProject }
 
 /** The longest a pad may sound. It is held in memory, once for every pad. */
 export const MAX_PAD_SEC = 10;
-const MIN_PAD_SEC = 0.01;
+export const MIN_PAD_SEC = 0.01;
 export const MAX_PAD_NAME = 12;
 /** A take's id is a short thing. Anything longer is damage, and would be saved over and over. */
 const MAX_ID_LENGTH = 100;

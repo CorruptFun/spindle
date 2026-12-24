@@ -72,12 +72,13 @@ The app runs entirely on your device.
 - **It stores four things, on your device only:** the room and skill level you last chose, the
   songs you make in the Studio with their recordings and the files you add to them, how your
   microphone's timing is corrected, and in the Piano room your settings and the stars you have
-  earned. Clearing the browser's data for the site erases them, so export songs you want to keep.
+  earned. Clearing the browser's data for the site erases them, so export songs you
+  want to keep, or save them as project files.
 - **It asks for nothing unless you ask it to.** No camera, location or notifications. Two
   things make the browser ask you something:
   - **Recording in the Studio** (Mix and Pro) asks for the microphone, the first time you arm a
-    track, press record or check the timing. The microphone is let go when no track is armed or
-    you leave the song. Recordings are kept on the device and go nowhere else. The first one may
+    track, press record, check the timing or record a sound for a pad. The microphone is let go when no
+    track is armed, when the pad's sound is made, or when you leave the song. Recordings are kept on the device and go nowhere else. The first one may
     also make the browser ask whether the site can store data for good, so that it is not cleared
     to make room.
   - **The MIDI switch in the Piano room** asks whether the app may listen to a MIDI keyboard

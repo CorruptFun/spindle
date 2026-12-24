@@ -94,7 +94,8 @@
   z-index: 3;
   top: 0;
   display: flex;
-  height: var(--space-6);
+  /* Room for the bar that repeats above the numbers. */
+  height: calc(var(--space-4) + var(--space-5));
   border-bottom: 1px solid var(--hairline);
   background: var(--panel);
 }

@@ -65,6 +65,14 @@
   white-space: nowrap;
 }
 
+/* Something has been done to the sound of this track: said quietly, and in full in its sheet. */
+.treated {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  color: var(--ink-dim);
+}
+
 @media (hover: hover) {
   .name:hover .words {
     text-decoration: underline;
@@ -185,7 +193,7 @@
   touch-action: pan-y;
 }
 
-.slider[data-kind='pan'] {
+.slider[data-middle='true'] {
   --slot:
     linear-gradient(var(--ink-faint), var(--ink-faint)) center / 2px 100% no-repeat, var(--well);
   flex: 0 1 calc(var(--space-7) + var(--space-1));
@@ -194,6 +202,11 @@
 
 .slider:active {
   cursor: grabbing;
+}
+
+.slider:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .slider:focus-visible {

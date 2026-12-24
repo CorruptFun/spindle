@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AudioEngine } from '@/engine/AudioEngine';
 import { LIMITER_DELAY_SEC } from '@/engine/mixer/mix-law';
 import type { CaptureChunk, MicrophoneControl } from '@/engine/recorder/types';
+import type { SongRender } from '@/engine/tracks/render';
 import type { SongScore } from '@/engine/tracks/types';
 import { MemoryStore } from '@/library/memory-store';
 import { defaultProject, serializeProject } from '@/studio';
@@ -13,8 +14,12 @@ const ROUND_TRIP = 0.1;
 class FakeBuffer {
   readonly data: Float32Array[];
   readonly length: number;
+  readonly numberOfChannels: number;
+  readonly sampleRate: number;
   constructor(options: { length: number; numberOfChannels: number; sampleRate: number }) {
     this.length = options.length;
+    this.numberOfChannels = options.numberOfChannels;
+    this.sampleRate = options.sampleRate;
     this.data = Array.from(
       { length: options.numberOfChannels },
       () => new Float32Array(options.length),
@@ -1105,6 +1110,109 @@ describe('mixing', () => {
   });
 });
 
+describe('tuning', () => {
+  afterEach(() => {
+    vi.doUnmock('@/analysis/voice-work');
+    vi.doUnmock('@/engine/tracks/render');
+  });
+
+  /** A song with a recording on a track, and a tuner and an export whose work is over when the test says so. */
+  async function sung() {
+    const held = { finish: () => {}, fail: () => {} };
+    const renders: SongRender[] = [];
+    vi.doMock('@/analysis/voice-work', () => ({
+      listenForPitch: () => Promise.resolve({ hopSec: 0.005, hz: [], level: [] }),
+      tuneInBackground: (channels: readonly Float32Array[]) =>
+        new Promise((resolve, reject) => {
+          held.finish = () => resolve(channels.map((samples) => samples.map((x) => -x)));
+          held.fail = () => reject(new Error('no memory'));
+        }),
+    }));
+    vi.doMock('@/engine/tracks/render', () => ({
+      renderSong: (render: SongRender) => {
+        renders.push(render);
+        return { done: Promise.reject(new Error('not here')), progress: () => 0, cancel() {} };
+      },
+    }));
+    const app = await start();
+    vi.spyOn(app.song, 'setBuffer');
+    await app.record(2);
+    app.tracks().toggleRecord();
+    await app.settle();
+    const track = app.tracks().song.tracks[1]!.id;
+    const take = app.clips()[0]!.takeId;
+    app.tracks().setTuning(track, { on: true });
+    await app.settle();
+    const played = () => app.song.score!.events.map((event) => event.bufferId);
+    return { ...app, held, renders, track, take, played };
+  }
+
+  it('is heard as soon as it is made, and made again for another scale', async () => {
+    const app = await sung();
+    expect(app.tracks().tuningTracks).toEqual(new Set([app.track]));
+    expect(app.played()).toEqual([app.take]);
+    app.held.finish();
+    await app.settle();
+    const [tuned] = app.played();
+    expect(tuned).not.toBe(app.take);
+    expect(app.song.setBuffer).toHaveBeenLastCalledWith(tuned, expect.anything());
+    expect(app.tracks().tuningTracks.size).toBe(0);
+
+    app.tracks().setScale({ root: 0, mode: 'major' });
+    expect(app.tracks().tuningTracks.size).toBe(1);
+    expect(app.played()).toEqual([tuned]);
+    await app.settle();
+    app.held.finish();
+    await app.settle();
+    expect(app.played()).toEqual([expect.stringContaining('0-major')]);
+    expect(app.song.setBuffer).toHaveBeenCalledWith(tuned, null);
+
+    app.tracks().undo();
+    expect(app.played()).toEqual([app.take]);
+  });
+
+  it('is given up when another song is opened', async () => {
+    const app = await sung();
+    await app.tracks().newSong();
+    app.held.finish();
+    await app.settle();
+    expect(app.tracks().tuningTracks.size).toBe(0);
+    expect(app.song.setBuffer).not.toHaveBeenCalledWith(
+      expect.stringContaining('tuned'),
+      expect.objectContaining({ sampleRate: RATE }),
+    );
+  });
+
+  it('is waited for by an export', async () => {
+    const app = await sung();
+    void app.tracks().exportSong({ sampleRate: 48000, bits: 16 });
+    await app.settle();
+    expect(app.renders).toHaveLength(0);
+    expect(app.tracks().exporting).toBe('song');
+    app.held.finish();
+    await app.settle();
+    const [render] = app.renders;
+    const [event] = render!.score.events;
+    expect(event!.bufferId).toContain('tuned');
+    expect([...render!.buffers.keys()]).toEqual([event!.bufferId]);
+  });
+
+  it('stops an export when it cannot be done, unless its track is not heard', async () => {
+    const app = await sung();
+    const exporting = app.tracks().exportSong({ sampleRate: 48000, bits: 16 });
+    await app.settle();
+    app.held.fail();
+    await app.settle();
+    expect(await exporting).toBe(false);
+    expect(app.renders).toHaveLength(0);
+    expect(app.notice()).toMatch(/could not be tuned.*mute it/);
+    app.tracks().toggleMute(app.track);
+    void app.tracks().exportSong({ sampleRate: 48000, bits: 16 });
+    await app.settle();
+    expect(app.renders).toHaveLength(1);
+  });
+});
+
 describe('automation', () => {
   it('draws on the line being shown, and only then', async () => {
     const app = await start();
@@ -1124,5 +1232,147 @@ describe('automation', () => {
     expect(line()).toEqual([[6, 0.25]]);
     app.tracks().clearLine(id);
     expect(line()).toBeUndefined();
+  });
+
+  it('gives way to the notes of a clip, and closes them', async () => {
+    const app = await start();
+    app.tracks().addTrack('bass');
+    app.tracks().showAutomation('pan');
+    app.tracks().openNotes();
+    const { openClipId } = app.tracks();
+    expect(openClipId).not.toBeNull();
+    expect(app.tracks().automation).toBeNull();
+    app.tracks().showAutomation('pan');
+    expect(app.tracks().openClipId).toBeNull();
+    expect(app.tracks().automation).toBe('pan');
+    app.tracks().openNotes(openClipId!);
+    expect(app.tracks().automation).toBeNull();
+  });
+
+  it('does not outlast its song, or a visit to another room', async () => {
+    const app = await start();
+    const draw = () => {
+      app.tracks().showAutomation('volume');
+      app.tracks().addPoint(app.tracks().song.tracks[0]!.id, 4, 0.5);
+      expect(app.tracks().selectedPoint).not.toBeNull();
+    };
+    draw();
+    await app.tracks().newSong();
+    expect(app.tracks()).toMatchObject({ automation: null, selectedPoint: null });
+    draw();
+    app.tracks().leave();
+    expect(app.tracks()).toMatchObject({ automation: null, selectedPoint: null });
+  });
+});
+
+describe('the song as a file', () => {
+  /** What the browser was handed to save. */
+  function downloads() {
+    const saved: { name: string; blob: Blob }[] = [];
+    let last: Blob;
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+      last = blob as Blob;
+      return 'blob:x';
+    });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    vi.stubGlobal('document', {
+      createElement: () => {
+        const link = {
+          href: '',
+          download: '',
+          click: () => saved.push({ name: link.download, blob: last }),
+          remove: () => undefined,
+        };
+        return link;
+      },
+      body: { appendChild: () => undefined },
+    });
+    return saved;
+  }
+
+  async function sung() {
+    const app = await start();
+    app.tracks().addTrack();
+    app.tracks().toggleArm(app.tracks().song.tracks.at(-1)!.id);
+    await app.record(2);
+    app.tracks().toggleRecord();
+    await app.settle();
+    const saved = downloads();
+    expect(await app.tracks().saveProject()).toBe(true);
+    expect(saved[0]!.name).toBe('My song.spindle');
+    expect(app.tracks().exporting).toBe(false);
+    return { app, file: new File([saved[0]!.blob], 'My song.spindle') };
+  }
+
+  it('saves everything and opens as a second song with the same sound', async () => {
+    const { app, file } = await sung();
+    const before = app.tracks().song;
+    expect(await app.tracks().openProject(file)).toBe(true);
+    const after = app.tracks().song;
+    expect(after.id).not.toBe(before.id);
+    expect(after.name).toBe('My song 2');
+    expect(
+      app
+        .tracks()
+        .songs.map((s) => s.name)
+        .sort(),
+    ).toEqual(['My song', 'My song 2']);
+    expect(app.clips()).toHaveLength(1);
+    const take = app.clips()[0]!.takeId;
+    expect(take).not.toBe(before.takes[0]!.id);
+    const [a, b] = [await app.store.loadTake(before.takes[0]!.id), await app.store.loadTake(take)];
+    expect(b).toEqual(a);
+    expect(app.tracks().exporting).toBe(false);
+  });
+
+  it('says so and changes nothing for a file that is not a song', async () => {
+    const { app, file } = await sung();
+    const id = app.tracks().song.id;
+    const damaged = new File([(await file.arrayBuffer()).slice(0, 500)], 'x.spindle');
+    expect(await app.tracks().openProject(damaged)).toBe(false);
+    expect(app.notice()).toMatch(/damaged/);
+    expect(app.tracks().song.id).toBe(id);
+    expect(app.tracks().songs).toHaveLength(1);
+  });
+
+  it.each(['appendTake', 'saveSong'] as const)(
+    'leaves nothing behind when %s finds the device full',
+    async (method) => {
+      const { app, file } = await sung();
+      const id = app.tracks().song.id;
+      const begun = vi.spyOn(app.store, 'beginTake');
+      const error = await full();
+      const real = app.store[method].bind(app.store) as (...args: unknown[]) => Promise<void>;
+      vi.spyOn(app.store, method).mockImplementation(async (...args: unknown[]) => {
+        // The open song can still be saved: only what comes from the file does not fit.
+        const [first] = args;
+        if (typeof first === 'object' && (first as SongDoc).id === id) return real(...args);
+        throw error;
+      });
+      expect(await app.tracks().openProject(file)).toBe(false);
+      expect(app.notice()).toMatch(/not enough room/);
+      expect(app.tracks().song.id).toBe(id);
+      expect(await app.store.songs()).toHaveLength(1);
+      expect(await app.store.loadTake(begun.mock.calls[0]![0].id)).toBeNull();
+    },
+  );
+
+  it('names a recording that cannot be read and saves no file', async () => {
+    const app = await start();
+    app.tracks().addTrack();
+    app.tracks().toggleArm(app.tracks().song.tracks.at(-1)!.id);
+    await app.record(2);
+    app.tracks().toggleRecord();
+    await app.settle();
+    const name = app.tracks().song.takes[0]!.name;
+    // Another visit, where the take is not in memory and the device has lost it.
+    await app.tracks().newSong();
+    vi.spyOn(app.store, 'loadTake').mockResolvedValue(null);
+    await app.tracks().openSong(app.tracks().songs.find((s) => s.name === 'My song')!.id);
+    await app.settle();
+    const saved = downloads();
+    expect(await app.tracks().saveProject()).toBe(false);
+    expect(app.notice()).toContain(name);
+    expect(saved).toHaveLength(0);
   });
 });

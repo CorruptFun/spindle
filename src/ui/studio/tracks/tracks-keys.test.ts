@@ -21,11 +21,13 @@ describe('the keys of the Tracks view', () => {
     expect(tracksKey(press('z', { ctrl: true }))).toBe('undo');
     expect(tracksKey(press('Z', { ctrl: true, shift: true }))).toBe('redo');
     expect(tracksKey(press('d', { ctrl: true }))).toBe('duplicate');
+    expect(tracksKey(press('a'))).toBe('automation');
   });
 
   it('leaves the rest to the browser', () => {
     expect(tracksKey(press('d'))).toBeNull();
     expect(tracksKey(press('r', { ctrl: true }))).toBeNull();
+    expect(tracksKey(press('a', { ctrl: true }))).toBeNull();
     expect(tracksKey(press('s', { alt: true }))).toBeNull();
     expect(tracksKey(press('ArrowLeft', { alt: true }))).toBeNull();
   });

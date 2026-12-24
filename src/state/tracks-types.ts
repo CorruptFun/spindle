@@ -1,4 +1,5 @@
 import type { WaveformPeaks, DetailPeaks } from '@/analysis/peaks';
+import type { DeckId } from '@/engine/core/types';
 import type { RideParam, SongSpace } from '@/engine/fx/types';
 import type { InstrumentId } from '@/engine/keys/types';
 import type { InputDevice } from '@/engine/recorder/types';
@@ -27,7 +28,14 @@ export interface PointPlace {
   readonly value: number;
 }
 
-export type RecordingPhase = 'off' | 'starting' | 'count-in' | 'on' | 'finishing';
+export interface RecordingRound {
+  readonly start: number;
+  readonly end: number;
+  readonly before: number;
+}
+
+/** 'pad': not the song, but a sound for one of the pads. See state/pads. */
+export type RecordingPhase = 'off' | 'starting' | 'count-in' | 'on' | 'finishing' | 'pad';
 
 export interface TracksState {
   /** The songs have been read from the device and one is open. */
@@ -47,6 +55,8 @@ export interface TracksState {
   /** What is being recorded: where its clip is growing. Its length is read with readRecording. */
   recordingTrackId: string | null;
   recordingStart: number;
+  /** While it goes round the marked bars: that stretch, and how many takes there were before it. */
+  recordingRound: RecordingRound | null;
   /** Where play begins, in beats. */
   cursor: number;
   click: boolean;
@@ -70,7 +80,8 @@ export interface TracksState {
   reportedTimingMs: number;
   checkingTiming: boolean;
 
-  exporting: boolean;
+  /** What is being made into a file, or read from one. */
+  exporting: false | 'song' | 'tracks' | 'project' | 'deck';
   unfinished: readonly UnfinishedTake[];
 
   setView: (view: 'beat' | 'tracks') => void;
@@ -134,6 +145,24 @@ export interface TracksState {
   undo: () => void;
   redo: () => void;
 
+  /** The clip whose takes are open, or another of the same part. Never open together with notes. */
+  takesClipId: string | null;
+  /** Of the chosen clip when none is given. Nothing happens for one without a choice of takes. */
+  openTakes: (clipId?: string) => void;
+  closeTakes: () => void;
+  /** Hear a take between two beats of the timeline. */
+  chooseLayer: (layerId: string, from: number, to: number) => void;
+  removeLayer: (layerId: string) => void;
+  /** Let go of the takes that are not heard. Closes the panel. */
+  keepChosen: () => void;
+  /**
+   * Write the tune of a recording, the chosen one when none is given, out on a
+   * new instrument track, and open the notes. `inScale` moves them to the song's scale.
+   */
+  clipToNotes: (clipId?: string, inScale?: boolean) => Promise<void>;
+  /** A recording is being listened to for that. */
+  listening: boolean;
+
   /** The clip whose notes are open in the piano roll. */
   openClipId: string | null;
   /** The chosen notes in it. */
@@ -176,6 +205,7 @@ export interface TracksState {
   /** Ask for a file, or take ones that were dropped. */
   importFiles: (files?: readonly File[], trackId?: string, atBeat?: number) => Promise<void>;
   placeTake: (takeId: string) => void;
+  renameTake: (takeId: string, name: string) => void;
   deleteTake: (takeId: string) => void;
   /** Play a take on its own, or stop it. */
   auditionTake: (takeId: string) => void;
@@ -189,13 +219,28 @@ export interface TracksState {
   keepUnfinished: () => Promise<void>;
   discardUnfinished: () => Promise<void>;
 
-  /** Resolves to true once the file has been handed to the browser. */
-  exportSong: (options: { sampleRate: 44100 | 48000; bits: 16 | 24 }) => Promise<boolean>;
+  /**
+   * Resolves to true once the file has been handed to the browser. 'tracks' is a
+   * zip of 32-bit float WAVs, one for each track that is heard.
+   */
+  exportSong: (options: {
+    sampleRate: 44100 | 48000;
+    bits: 16 | 24;
+    what?: 'song' | 'tracks';
+  }) => Promise<boolean>;
+  /** The whole song, recordings included, as one .spindle file. */
+  saveProject: () => Promise<boolean>;
+  /** Asks for a file when none is given. Opens it as a new song. */
+  openProject: (file?: File) => Promise<boolean>;
+  /** The song as it sounds, on a turntable. Resolves to true when it is there. */
+  sendToDeck: (deck: DeckId) => Promise<boolean>;
   cancelExport: () => void;
 
   /** Frame-loop readers: never put these in React state. All cheap. */
   /** Where the song is, in beats: the playhead. The cursor when stopped. */
   readPosition: () => number;
+  /** Which time round a recording is on, from 1. */
+  readRound: () => number;
   readTrackLevel: (id: string) => number;
   /** How much a track's compressor is turning it down, in dB. */
   readTrackSqueeze: (id: string) => number;

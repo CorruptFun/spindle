@@ -1,8 +1,13 @@
 import { memo, useCallback } from 'react';
 import { useTracks } from '@/state/tracks';
+import { presetOf } from '@/studio/tracks/effects';
 import type { Track } from '@/studio/tracks/types';
 import { LevelMeter } from '@/ui/components/LevelMeter';
+import { Fader } from './Fader';
 import { ROW_HEIGHT } from './geometry';
+import { Icon } from './icons';
+import { FOLLOWS } from './Slide';
+import { sayPan, sayPercent } from './tapers';
 import { trackStyle } from './track-colors';
 import styles from './TrackHead.module.css';
 
@@ -15,11 +20,22 @@ interface TrackHeadProps {
   onOpen: (trackId: string) => void;
 }
 
+/** Whether there is more between a track and the mix than its fader. */
+function isTreated(track: Track): boolean {
+  const { effects, automation } = track;
+  return (
+    presetOf(effects) !== 'clean' ||
+    Boolean(automation.reverb?.length || automation.delay?.length) ||
+    (track.kind === 'audio' && track.tuning.on)
+  );
+}
+
 /** The left end of a track: what it is, and its strip of the mixer. */
 export const TrackHead = memo(function TrackHead({ track, row, small, onOpen }: TrackHeadProps) {
   const selected = useTracks((state) => state.selectedTrackId === track.id);
   const selectTrack = useTracks((state) => state.selectTrack);
   const { id, name } = track;
+  const treated = isTreated(track);
 
   return (
     <div
@@ -34,7 +50,7 @@ export const TrackHead = memo(function TrackHead({ track, row, small, onOpen }: 
         <button
           type="button"
           className={styles.name}
-          aria-label={`${name}. Track settings`}
+          aria-label={`${name}. Track settings${treated ? ', effects on' : ''}`}
           aria-haspopup="dialog"
           onClick={() => {
             selectTrack(id);
@@ -43,6 +59,11 @@ export const TrackHead = memo(function TrackHead({ track, row, small, onOpen }: 
         >
           <span className={styles.swatch} aria-hidden="true" />
           <span className={styles.words}>{name}</span>
+          {treated && (
+            <span className={styles.treated}>
+              <Icon name="effects" />
+            </span>
+          )}
         </button>
         {!small && track.kind !== 'drums' && <ArmKey id={id} name={name} />}
       </div>
@@ -141,48 +162,36 @@ export function TrackMeter({
   return <LevelMeter read={read} label={`${name} level`} orientation={orientation} />;
 }
 
-function describePan(pan: number): string {
-  const share = Math.round(Math.abs(pan) * 100);
-  if (share === 0) return 'Centre';
-  return `${share}% ${pan < 0 ? 'left' : 'right'}`;
-}
-
 export function VolumeSlider({ track }: { track: Track }) {
   const setVolume = useTracks((state) => state.setVolume);
-  const text = `${Math.round(track.volume * 100)}%`;
+  const text = sayPercent(track.volume);
   return (
-    <input
-      className={styles.slider}
-      type="range"
-      min={0}
-      max={1}
-      step={0.01}
+    <Fader
+      name={`${track.name} volume`}
+      text={text}
+      tip={`Volume ${text}`}
       value={track.volume}
-      aria-label={`${track.name} volume`}
-      aria-valuetext={text}
-      title={`Volume ${text}`}
-      onChange={(event) => setVolume(track.id, event.currentTarget.valueAsNumber)}
+      onChange={(volume) => setVolume(track.id, volume)}
     />
   );
 }
 
 export function PanSlider({ track }: { track: Track }) {
   const setPan = useTracks((state) => state.setPan);
-  const text = describePan(track.pan);
+  // A line along the song stands in for the knob.
+  const follows = Boolean(track.automation.pan?.length);
+  const text = follows ? FOLLOWS : sayPan(track.pan);
   return (
-    <input
-      className={styles.slider}
-      data-kind="pan"
-      type="range"
-      min={-1}
-      max={1}
-      step={0.05}
+    <Fader
+      name={`${track.name} pan`}
+      text={text}
+      tip={follows ? 'Pan follows its line' : `Pan ${text}`}
       value={track.pan}
-      aria-label={`${track.name} pan`}
-      aria-valuetext={text}
-      title={`Pan ${text}`}
-      onChange={(event) => setPan(track.id, event.currentTarget.valueAsNumber)}
-      onDoubleClick={() => setPan(track.id, 0)}
+      min={-1}
+      step={0.05}
+      middle={0}
+      disabled={follows}
+      onChange={(pan) => setPan(track.id, pan)}
     />
   );
 }

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTracks } from '@/state/tracks';
 import { Sheet } from '@/ui/components/Sheet';
+import { Busy } from './Busy';
 import { Cap, WordButton } from './controls';
 import { NameField } from './NameField';
 import { SheetNotice } from './SheetNotice';
@@ -33,6 +34,21 @@ function Songs({ onClose }: { onClose: () => void }) {
   /** The song whose deletion is being asked about. */
   const [asking, setAsking] = useState<string | null>(null);
   const others = songs.filter((song) => song.id !== id);
+  const busy = useTracks((state) => state.exporting);
+  const recording = useTracks((state) => state.recording !== 'off');
+  const saveProject = useTracks((state) => state.saveProject);
+  const openProject = useTracks((state) => state.openProject);
+  const [saved, setSaved] = useState(false);
+
+  const saveFile = async () => {
+    setSaved(false);
+    setSaved(await saveProject());
+  };
+
+  const openFile = async () => {
+    setSaved(false);
+    if (await openProject()) onClose();
+  };
 
   const ask = (songId: string, songName: string) => (
     <div className={styles.ask} role="alertdialog" aria-label={`Delete ${songName}?`}>
@@ -79,6 +95,33 @@ function Songs({ onClose }: { onClose: () => void }) {
             <WordButton onClick={() => void duplicateSong()}>Duplicate</WordButton>
             <WordButton onClick={() => setAsking(id)}>Delete</WordButton>
           </div>
+        )}
+      </div>
+
+      <div>
+        <span className={styles.label}>Song files</span>
+        {busy === 'project' ? (
+          <Busy label="Working on the song file" />
+        ) : (
+          <>
+            <div className={styles.line}>
+              <WordButton enabled={!busy && !recording} onClick={() => void saveFile()}>
+                Save as a file
+              </WordButton>
+              <p className={styles.note} role="status">
+                {saved ? 'Saved to your downloads.' : ''}
+              </p>
+            </div>
+            <p className={styles.note}>
+              Everything in it, recordings included. Open it in Spindle on another device.
+            </p>
+            <div className={styles.line} style={{ marginTop: 'var(--space-3)' }}>
+              <WordButton enabled={!busy && !recording} onClick={() => void openFile()}>
+                Open a file
+              </WordButton>
+            </div>
+            <p className={styles.note}>A song saved as a file. It is added to your songs.</p>
+          </>
         )}
       </div>
 

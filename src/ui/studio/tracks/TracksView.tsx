@@ -2,13 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ModeDefinition } from '@/config/modes';
 import { takeMidi } from '@/state/piano';
 import { useTracks } from '@/state/tracks';
+import { AddSheet } from './AddSheet';
 import { AddTrackSheet } from './AddTrackSheet';
+import { ClipSheet } from './ClipSheet';
 import { ExportSheet } from './ExportSheet';
 import { InputSheet } from './InputSheet';
 import { LoopsSheet } from './LoopsSheet';
 import { RecordingsSheet } from './RecordingsSheet';
 import { PianoRoll } from './roll/PianoRoll';
 import { SongsSheet } from './SongsSheet';
+import { TakesPanel } from './takes/TakesPanel';
 import { Timeline, type TimelineHandle } from './Timeline';
 import { ToolRow } from './ToolRow';
 import { TracksBar } from './TracksBar';
@@ -18,7 +21,8 @@ import { useScreenSize, useTall } from './use-screen-size';
 import { useTracksKeys } from './use-tracks-keys';
 import styles from './TracksView.module.css';
 
-export type SheetName = 'songs' | 'recordings' | 'input' | 'export' | 'loops' | 'track';
+export type SheetName =
+  'songs' | 'recordings' | 'input' | 'export' | 'loops' | 'track' | 'clip' | 'add';
 
 /** The Studio's second face: the song on a timeline, to record over, arrange, balance and export. */
 export function TracksView({ mode }: { mode: ModeDefinition }) {
@@ -44,35 +48,38 @@ export function TracksView({ mode }: { mode: ModeDefinition }) {
     [],
   );
 
-  // Both only where both can be used; elsewhere the notes take the timeline's place.
+  // Both only where both can be used; elsewhere the notes or the takes take the timeline's place.
   const tall = useTall();
-  const rollAlone = useTracks((state) => state.openClipId !== null) && (size === 'phone' || !tall);
+  const inside = useTracks((state) => state.openClipId !== null || state.takesClipId !== null);
+  const insideAlone = inside && (size === 'phone' || !tall);
 
-  // Back from the notes: the keyboard goes on from the clip they belong to.
-  const wasAway = useRef(false);
+  // Back from the notes or the takes: the keyboard goes on from the clip they belong to.
+  const wasInside = useRef(false);
   useEffect(() => {
-    if (wasAway.current && !rollAlone && document.activeElement === document.body) {
+    if (wasInside.current && !inside && document.activeElement === document.body) {
       document
         .querySelector<HTMLElement>('[data-clip-id][data-selected="true"] > button')
         ?.focus({ preventScroll: true });
     }
-    wasAway.current = rollAlone;
-  }, [rollAlone]);
+    wasInside.current = inside;
+  }, [inside]);
 
   return (
     <section className={styles.view} data-size={size} aria-label="Tracks" aria-busy={!ready}>
-      <div className={styles.bars} data-one={rollAlone}>
+      <div className={styles.bars} data-one={insideAlone}>
         <TracksBar size={size} onOpen={setSheet} />
-        {!rollAlone && <ToolRow size={size} onOpen={setSheet} onZoom={zoom} />}
+        {!insideAlone && <ToolRow size={size} onOpen={setSheet} onZoom={zoom} />}
       </div>
       <Timeline
         ref={timeline}
         size={size}
-        away={rollAlone}
+        away={insideAlone}
         onOpenTrack={setOpenTrack}
+        onOpenClip={() => setSheet('clip')}
         onAddTrack={() => setSheet('track')}
       />
       <PianoRoll size={size} />
+      <TakesPanel size={size} />
 
       <SongsSheet open={sheet === 'songs'} onClose={close} />
       <RecordingsSheet open={sheet === 'recordings'} onClose={close} />
@@ -80,7 +87,9 @@ export function TracksView({ mode }: { mode: ModeDefinition }) {
       <ExportSheet open={sheet === 'export'} onClose={close} />
       <LoopsSheet open={sheet === 'loops'} onClose={close} />
       <AddTrackSheet open={sheet === 'track'} onClose={close} />
-      <TrackSheet trackId={openTrack} onClose={closeTrack} />
+      <AddSheet open={sheet === 'add'} onClose={close} onOpen={setSheet} />
+      <ClipSheet open={sheet === 'clip'} onClose={close} />
+      <TrackSheet mode={mode} trackId={openTrack} onClose={closeTrack} />
       <UnfinishedSheet />
     </section>
   );

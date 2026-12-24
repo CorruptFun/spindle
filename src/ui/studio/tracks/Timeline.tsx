@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, DragEvent, Ref } from 'react';
 import { useStudio } from '@/state/studio';
+import { hasTakes, takeCounts } from '@/state/takes';
 import { useTracks } from '@/state/tracks';
 import { audibleTracks } from '@/studio/tracks/score';
 import { findClip } from '@/studio/tracks/edit';
 import { clipEnd, isAudioClip, isDrumClip, isNoteClip, songEnd } from '@/studio/tracks/time';
 import { MAX_ADDED_TRACKS, type Clip, type Tracks } from '@/studio/tracks/types';
 import { LevelMeter } from '@/ui/components/LevelMeter';
+import { AutomationLanes, type AutomationLanesHandle } from './AutomationLanes';
 import { ClipView } from './ClipView';
 import {
   CLIP_HEIGHT,
@@ -45,9 +47,11 @@ export interface TimelineHandle {
 interface TimelineProps {
   ref?: Ref<TimelineHandle>;
   size: ScreenSize;
-  /** Out of sight behind the piano roll. It stays on the page, to come back as it was left. */
+  /** Out of sight behind the piano roll or the takes. It stays on the page, to come back as it was left. */
   away: boolean;
   onOpenTrack: (trackId: string) => void;
+  /** What can be made of the chosen clip of a recording. */
+  onOpenClip: () => void;
   onAddTrack: () => void;
 }
 
@@ -87,7 +91,7 @@ function inView(
 }
 
 /** The song, laid out: a ruler along the top, the tracks' heads down the side, and the clips between them. */
-export function Timeline({ ref, size, away, onOpenTrack, onAddTrack }: TimelineProps) {
+export function Timeline({ ref, size, away, onOpenTrack, onOpenClip, onAddTrack }: TimelineProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const lanes = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLDivElement>(null);
@@ -103,9 +107,15 @@ export function Timeline({ ref, size, away, onOpenTrack, onAddTrack }: TimelineP
   const selectTrack = useTracks((state) => state.selectTrack);
   const bpm = useStudio((state) => state.project.bpm);
   const moving = useMoving();
+  /** The line being drawn over the clips. They rest while there is one. */
+  const automation = useTracks((state) => state.automation);
+  const lines = useRef<AutomationLanesHandle>(null);
 
   const cancelDrag = useRef<() => void>(() => undefined);
-  const onPinch = useCallback(() => cancelDrag.current(), []);
+  const onPinch = useCallback(() => {
+    cancelDrag.current();
+    lines.current?.cancel();
+  }, []);
   const {
     pxPerBeat,
     window: view,
@@ -125,7 +135,15 @@ export function Timeline({ ref, size, away, onOpenTrack, onAddTrack }: TimelineP
   /** How far a recording has run past the end of the timeline. */
   const [grown, setGrown] = useState(0);
   const shownTracks = drag?.tracks ?? tracks;
-  const beats = timelineBeats(Math.max(songEnd(tracks, bpm), grown), bpm, laneWidth / pxPerBeat);
+  // A line can go on after the last clip, and all of it can be reached.
+  const lineEnds = automation
+    ? tracks.map((track) => track.automation[automation]?.at(-1)?.beat ?? 0)
+    : [];
+  const beats = timelineBeats(
+    Math.max(songEnd(tracks, bpm), grown, ...lineEnds),
+    bpm,
+    laneWidth / pxPerBeat,
+  );
 
   /* ---- The playhead, and following it ---- */
 
@@ -215,6 +233,7 @@ export function Timeline({ ref, size, away, onOpenTrack, onAddTrack }: TimelineP
 
   const takeNames = useMemo(() => new Map(takes.map((take) => [take.id, take.name])), [takes]);
   const audible = useMemo(() => audibleTracks(tracks), [tracks]);
+  const takesOf = useMemo(() => takeCounts(tracks, { bpm, takes }), [bpm, takes, tracks]);
 
   const placed = useMemo(() => {
     if (!drag) return placeAll(tracks);
@@ -247,10 +266,26 @@ export function Timeline({ ref, size, away, onOpenTrack, onAddTrack }: TimelineP
     if (track) selectTrack(track.id);
   };
 
-  const openClip = useCallback((clipId: string) => {
-    const found = findClip(useTracks.getState().song.tracks, clipId);
-    if (found && isNoteClip(found.clip)) useTracks.getState().openNotes(clipId);
-  }, []);
+  const openSheet = useRef(onOpenClip);
+  useEffect(() => {
+    openSheet.current = onOpenClip;
+  });
+  const openClip = useCallback(
+    (clipId: string) => {
+      if (wasDrag()) return;
+      const state = useTracks.getState();
+      const { tracks: now } = state.song;
+      const clip = findClip(now, clipId)?.clip;
+      if (!clip || isDrumClip(clip)) return;
+      if (isNoteClip(clip)) state.openNotes(clipId);
+      else if (hasTakes(now, clipId, useStudio.getState().project.bpm)) state.openTakes(clipId);
+      else if (state.recording === 'off') {
+        state.selectClip(clipId);
+        openSheet.current();
+      }
+    },
+    [wasDrag],
+  );
   /** A double click on an empty stretch of an instrument track makes a clip there. */
   const onLanesDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
     if (!(event.target instanceof Element) || event.target.closest('[data-clip-id]')) return;
@@ -287,7 +322,13 @@ export function Timeline({ ref, size, away, onOpenTrack, onAddTrack }: TimelineP
     if (files.length === 0) return;
     event.preventDefault();
     const { row, beat } = dropPlace(event);
-    const { importFiles } = useTracks.getState();
+    const { importFiles, openProject } = useTracks.getState();
+    // A song file opens as a song of its own.
+    const songFile = files.find((file) => file.name.toLowerCase().endsWith('.spindle'));
+    if (songFile) {
+      void openProject(songFile);
+      return;
+    }
     const track = row === 'new' ? undefined : tracks[row];
     if (track) void importFiles(files, track.id, beat);
     else void importFiles(files);
@@ -365,9 +406,9 @@ export function Timeline({ ref, size, away, onOpenTrack, onAddTrack }: TimelineP
             ref={lanes}
             className={styles.lanes}
             style={{ width }}
-            onPointerDown={onPointerDown}
-            onClick={onLanesClick}
-            onDoubleClick={onLanesDoubleClick}
+            onPointerDown={automation ? undefined : onPointerDown}
+            onClick={automation ? undefined : onLanesClick}
+            onDoubleClick={automation ? undefined : onLanesDoubleClick}
           >
             <TimeLines
               pxPerBeat={pxPerBeat}
@@ -397,31 +438,47 @@ export function Timeline({ ref, size, away, onOpenTrack, onAddTrack }: TimelineP
                 }}
               />
             )}
-            {shown.map(({ clip, row }) => (
-              <ClipView
-                key={clip.id}
-                clip={clip}
-                name={
-                  isAudioClip(clip)
-                    ? (takeNames.get(clip.takeId) ?? 'Recording')
-                    : isDrumClip(clip)
-                      ? loopName(clip.slot)
-                      : (shownTracks[row]?.name ?? '')
-                }
-                trackName={shownTracks[row]?.name ?? ''}
-                row={row}
+            {/* While a line is drawn they are only there to see. */}
+            <div data-quiet={automation !== null} inert={automation !== null}>
+              {shown.map(({ clip, row }) => (
+                <ClipView
+                  key={clip.id}
+                  clip={clip}
+                  name={
+                    isAudioClip(clip)
+                      ? (takeNames.get(clip.takeId) ?? 'Recording')
+                      : isDrumClip(clip)
+                        ? loopName(clip.slot)
+                        : (shownTracks[row]?.name ?? '')
+                  }
+                  trackName={shownTracks[row]?.name ?? ''}
+                  row={row}
+                  pxPerBeat={pxPerBeat}
+                  bpm={bpm}
+                  from={view.from}
+                  to={view.to}
+                  selected={clip.id === selectedClipId && !automation}
+                  dragging={clip.id === drag?.clipId}
+                  audible={audible.has(shownTracks[row]?.id ?? '')}
+                  lost={isAudioClip(clip) && !takeNames.has(clip.takeId)}
+                  takes={takesOf.get(clip.id) ?? 0}
+                  onChoose={chooseClip}
+                  onOpen={openClip}
+                />
+              ))}
+            </div>
+            {automation && (
+              <AutomationLanes
+                ref={lines}
+                param={automation}
+                scroller={scroller}
+                lanes={lanes}
+                headWidth={headWidth}
                 pxPerBeat={pxPerBeat}
-                bpm={bpm}
-                from={view.from}
-                to={view.to}
-                selected={clip.id === selectedClipId}
-                dragging={clip.id === drag?.clipId}
-                audible={audible.has(shownTracks[row]?.id ?? '')}
-                lost={isAudioClip(clip) && !takeNames.has(clip.takeId)}
-                onChoose={chooseClip}
-                onOpen={openClip}
+                beats={beats}
+                view={view}
               />
-            ))}
+            )}
             <RecordingClip pxPerBeat={pxPerBeat} />
             <div ref={line} className={styles.playhead} aria-hidden="true" />
           </div>
@@ -440,7 +497,12 @@ function SongMeter() {
 /** The take being recorded, growing from where it began to the playhead. */
 function RecordingClip({ pxPerBeat }: { pxPerBeat: number }) {
   const clipRef = useRef<HTMLDivElement>(null);
+  const nameRef = useRef<HTMLSpanElement>(null);
   const start = useTracks((state) => state.recordingStart);
+  const round = useTracks((state) => state.recordingRound);
+  const sung = useTracks((state) =>
+    state.song.tracks.some(({ id, kind }) => id === state.recordingTrackId && kind === 'audio'),
+  );
   const row = useTracks((state) =>
     state.recording === 'on' || state.recording === 'finishing'
       ? state.song.tracks.findIndex((track) => track.id === state.recordingTrackId)
@@ -450,10 +512,18 @@ function RecordingClip({ pxPerBeat }: { pxPerBeat: number }) {
   const write = useCallback(
     (beat: number) => {
       // Once it has stopped the playhead goes elsewhere; the clip keeps its length until it is a real one.
-      if (!clipRef.current || useTracks.getState().recording !== 'on') return;
-      clipRef.current.style.width = `${Math.max(0, (beat - start) * pxPerBeat).toFixed(1)}px`;
+      const { recording, readRound } = useTracks.getState();
+      if (!clipRef.current || recording !== 'on') return;
+      // Once it has been round, all of the stretch is filled.
+      const turn = round ? readRound() : 1;
+      const to = round && turn > 1 ? round.end : beat;
+      clipRef.current.style.width = `${Math.max(0, (to - start) * pxPerBeat).toFixed(1)}px`;
+      const name = round && sung ? `Take ${round.before + turn}` : 'Recording';
+      if (nameRef.current && nameRef.current.textContent !== name) {
+        nameRef.current.textContent = name;
+      }
     },
-    [pxPerBeat, start],
+    [pxPerBeat, round, start, sung],
   );
   usePlayhead(write);
 
@@ -464,7 +534,7 @@ function RecordingClip({ pxPerBeat }: { pxPerBeat: number }) {
       className={styles.recording}
       style={{ left: start * pxPerBeat, top: row * ROW_HEIGHT + LANE_INSET, height: CLIP_HEIGHT }}
     >
-      <span className={styles.recordingName}>Recording</span>
+      <span ref={nameRef} className={styles.recordingName} />
     </div>
   );
 }

@@ -14,6 +14,8 @@ export interface TakePlace {
   readonly startBeat: number;
   /** Seconds into the audio at which that beat is. */
   readonly offsetSec: number;
+  /** For a recording that went round a stretch of the song: how long once round takes, in seconds. */
+  readonly loopSec?: number;
 }
 
 export interface UnfinishedTake {

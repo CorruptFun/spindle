@@ -1,0 +1,118 @@
+import { COMPRESSOR_RANGE, type Compressor } from '@/engine/fx/types';
+import { COMPRESSOR_PRESETS, EFFECT_PRESETS, presetOf } from '@/studio/tracks/effects';
+import { Choices, Section, SwitchedSection, type EffectProps } from './sheet-parts';
+import sheet from './sheets.module.css';
+import { Slide } from './Slide';
+import { SqueezeMeter } from './SqueezeMeter';
+import { ratios, sayDb, sayMs, sayRatio } from './tapers';
+
+function sameCompressor(a: Compressor, b: Compressor): boolean {
+  return (Object.keys(b) as (keyof Compressor)[]).every((key) => a[key] === b[key]);
+}
+
+const compressorPreset = (compressor: Compressor): string | null =>
+  COMPRESSOR_PRESETS.find(({ values }) => sameCompressor(compressor, values))?.id ?? null;
+
+const OFF = { id: 'off', name: 'Off' };
+
+/** Loud and quiet closer together, by one of a few recipes. */
+export function PlainCompressor({ track, change }: EffectProps) {
+  const { compressor } = track.effects;
+  const chosen = compressor.on ? compressorPreset(compressor) : OFF.id;
+  const whole = presetOf(track.effects);
+  const from = EFFECT_PRESETS.find(({ id }) => id === whole)?.name;
+  return (
+    <Section
+      heading="Compressor"
+      state={
+        chosen === null && (
+          <span className={sheet.note}>{from ? `Part of “${from}”` : 'Your own'}</span>
+        )
+      }
+    >
+      <Choices
+        label={`${track.name} compressor`}
+        options={[OFF, ...COMPRESSOR_PRESETS]}
+        value={chosen}
+        onChoose={(id) => {
+          const preset = COMPRESSOR_PRESETS.find((each) => each.id === id);
+          change({ compressor: preset?.values ?? { on: false } });
+        }}
+      />
+    </Section>
+  );
+}
+
+const RATIO = ratios(COMPRESSOR_RANGE.ratio);
+const ATTACK = ratios(COMPRESSOR_RANGE.attackMs);
+const RELEASE = ratios(COMPRESSOR_RANGE.releaseMs);
+
+/** Every knob of the compressor, and how much it is doing. */
+export function CompressorSection({ track, change }: EffectProps) {
+  const { compressor } = track.effects;
+  const turn = (to: Partial<Compressor>) => change({ compressor: to });
+  const named = (part: string) => `${track.name} compressor, ${part}`;
+  return (
+    <SwitchedSection
+      heading="Compressor"
+      name={`${track.name} compressor`}
+      on={compressor.on}
+      onChange={(on) => turn({ on })}
+    >
+      <Choices
+        label={`${track.name} compressor settings`}
+        options={COMPRESSOR_PRESETS}
+        value={compressorPreset(compressor)}
+        onChoose={(id) => {
+          const preset = COMPRESSOR_PRESETS.find((each) => each.id === id);
+          if (preset) turn(preset.values);
+        }}
+      />
+      <div>
+        <SqueezeMeter trackId={track.id} name={track.name} />
+        <Slide
+          label="Threshold"
+          name={named('threshold')}
+          {...COMPRESSOR_RANGE.thresholdDb}
+          step={1}
+          say={sayDb}
+          value={compressor.thresholdDb}
+          onChange={(thresholdDb) => turn({ thresholdDb })}
+        />
+        <Slide
+          label="Ratio"
+          name={named('ratio')}
+          taper={RATIO}
+          say={sayRatio}
+          value={compressor.ratio}
+          onChange={(ratio) => turn({ ratio })}
+        />
+        <Slide
+          label="Attack"
+          name={named('attack')}
+          taper={ATTACK}
+          say={sayMs}
+          value={compressor.attackMs}
+          onChange={(attackMs) => turn({ attackMs })}
+        />
+        <Slide
+          label="Release"
+          name={named('release')}
+          taper={RELEASE}
+          say={sayMs}
+          value={compressor.releaseMs}
+          onChange={(releaseMs) => turn({ releaseMs })}
+        />
+        <Slide
+          label="Makeup"
+          name={named('makeup')}
+          {...COMPRESSOR_RANGE.makeupDb}
+          step={0.5}
+          say={sayDb}
+          value={compressor.makeupDb}
+          onChange={(makeupDb) => turn({ makeupDb })}
+        />
+      </div>
+    </SwitchedSection>
+  );
+}

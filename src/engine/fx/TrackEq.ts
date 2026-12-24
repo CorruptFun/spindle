@@ -1,11 +1,15 @@
 import { clamp } from '@/lib/audio-math';
 import { isFresh, Switch } from './Switch';
-import { EQ_DB, EQ_LOW_CUT_HZ, EQ_MID_HZ, type Equaliser } from './types';
+import {
+  EQ_DB,
+  EQ_HIGH_HZ,
+  EQ_LOW_CUT_HZ,
+  EQ_LOW_HZ,
+  EQ_MID_HZ,
+  EQ_MID_Q,
+  type Equaliser,
+} from './types';
 
-const LOW_HZ = 120;
-const HIGH_HZ = 8000;
-/** Wide enough to colour a voice, narrow enough to take out one thing. */
-const MID_Q = 0.9;
 /** For a low cut the browser takes Q in dB. This is as steep as it gets without a bump. */
 const NO_BUMP_DB = 20 * Math.log10(Math.SQRT1_2);
 /** Same smoothing as the mixer's faders. */
@@ -74,7 +78,7 @@ export class TrackEq {
     for (const [band, filter] of this.filters) {
       filter.type = TYPES[band];
       if (band === 'lowCut') filter.Q.value = NO_BUMP_DB;
-      if (band === 'mid') filter.Q.value = MID_Q;
+      if (band === 'mid') filter.Q.value = EQ_MID_Q;
       for (const [param, value] of valuesOf(band, filter, eq)) {
         param.value = value;
         this.wanted.set(param, value);
@@ -118,7 +122,7 @@ function valuesOf(
       return [[frequency, clamp(eq.lowCutHz, EQ_LOW_CUT_HZ.min, EQ_LOW_CUT_HZ.max)]];
     case 'low':
       return [
-        [frequency, LOW_HZ],
+        [frequency, EQ_LOW_HZ],
         [gain, db(eq.lowDb)],
       ];
     case 'mid':
@@ -128,7 +132,7 @@ function valuesOf(
       ];
     case 'high':
       return [
-        [frequency, HIGH_HZ],
+        [frequency, EQ_HIGH_HZ],
         [gain, db(eq.highDb)],
       ];
   }

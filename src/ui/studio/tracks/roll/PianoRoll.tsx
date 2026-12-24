@@ -11,6 +11,7 @@ import { useIsDesktop } from '@/ui/layouts/use-desktop';
 import { Cap } from '../controls';
 import { spokenLength, spokenPosition, ZOOM_STEP } from '../geometry';
 import { Ruler, TimeLines } from '../Ruler';
+import { readScale, SCALES, scaleValue } from '../scale-options';
 import { Pick, ZoomCaps } from '../ToolRow';
 import { trackStyle } from '../track-colors';
 import { usePlayhead } from '../use-playhead';
@@ -38,19 +39,7 @@ const START_ZOOM = 64;
 const HEAR_MS = 220;
 const PITCHES = Array.from({ length: HIGHEST_NOTE - LOWEST_NOTE + 1 }, (_, i) => HIGHEST_NOTE - i);
 
-const ROOTS = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
-const SCALES = [
-  { value: 'off', name: 'All notes' },
-  ...(['major', 'minor'] as const).flatMap((mode) =>
-    ROOTS.map((root, index) => ({ value: `${index} ${mode}`, name: `${root} ${mode}` })),
-  ),
-];
 const VOICES = INSTRUMENT_IDS.map((value) => ({ value, name: instrumentName(value) }));
-
-function readScale(value: string): Scale | null {
-  const [root, mode] = value.split(' ');
-  return value === 'off' ? null : { root: Number(root), mode: mode as Scale['mode'] };
-}
 
 /** The open clip's notes: time across, pitch up. */
 export function PianoRoll({ size }: { size: ScreenSize }) {
@@ -257,7 +246,7 @@ function Roll({ clip, track, row, size }: RollProps) {
             label="Scale"
             wide
             options={SCALES}
-            value={scale ? `${scale.root} ${scale.mode}` : 'off'}
+            value={scaleValue(scale)}
             onChange={(value) => setScale(readScale(value))}
           />
           <Pick
