@@ -1,6 +1,6 @@
 import { listenForPitch, tuneInBackground, type PitchTrack } from '@/analysis';
 import type { SongScore } from '@/engine/tracks/types';
-import { tunedBufferId, type Scale, type SongDoc, type Tuning } from '@/studio/tracks';
+import { tunedBufferId, tunedNotes, type Scale, type SongDoc, type Tuning } from '@/studio/tracks';
 
 /** A slider that has not moved for this long is where it was meant to be. */
 const PAUSE_MS = 250;
@@ -137,7 +137,7 @@ export function createTuner(host: TunerHost): Tuner {
       const tuned = await tuneInBackground(channels, sampleRate, pitch, {
         strength,
         speedMs,
-        scale,
+        notes: tunedNotes(tuning, scale),
       });
       if (!isWanted(bufferId)) return;
       const buffer = new AudioBuffer({ length, numberOfChannels, sampleRate });

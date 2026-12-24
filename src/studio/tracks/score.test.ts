@@ -196,7 +196,7 @@ describe('lines along the song', () => {
 });
 
 describe('tuned tracks', () => {
-  const on: Tuning = { on: true, strength: 0.8, speedMs: 80 };
+  const on: Tuning = { ...NO_TUNING, on: true };
   const scale: Scale = { root: 9, mode: 'minor' };
 
   it('play the tuned recording once it is there, and the plain one until then', () => {

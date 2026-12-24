@@ -3,12 +3,13 @@ import { PAD_COUNT, type PadSound } from '@/engine/sampler/types';
 import { hitLoudness, renderKit } from './kits';
 import { changePad, cutPad, MAX_PAD_SEC, normalizePads, renderPads, soundStart } from './pads';
 import { defaultProject, parseProject, serializeProject } from './project';
-import { DEFAULT_PAD_LEVEL, HAT_CHOKE_GROUP, PAD_ROLES, type OwnPad } from './types';
+import { DEFAULT_PAD_LEVEL, HAT_CHOKE_GROUP, PAD_ROLES, PLAIN_PAD, type OwnPad } from './types';
 
 const RATE = 48000;
 const db = (gain: number) => 20 * Math.log10(gain);
 
 const own = (more: Partial<OwnPad> = {}): OwnPad => ({
+  ...PLAIN_PAD,
   takeId: 'take',
   name: 'Pan',
   startSec: 0,

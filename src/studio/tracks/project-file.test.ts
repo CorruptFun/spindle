@@ -4,7 +4,8 @@ import { readZip, zipStored } from '@/lib/zip';
 import { newSong } from './document';
 import { MissingAudioError, packProject, unpackProject } from './project-file';
 import type { AudioTrack, NoteTrack, SongDoc, Take } from './types';
-import { NO_TUNING } from './types';
+import { NO_CLEAN, NO_TUNING } from './types';
+import { PLAIN_PAD } from '../types';
 
 const take = (id: string, frames: number, channels: 1 | 2 = 1): Take => ({
   id,
@@ -34,7 +35,10 @@ function song(): SongDoc {
     kind: 'audio',
     id: 'track-a',
     name: 'Voice',
+    clean: NO_CLEAN,
     tuning: NO_TUNING,
+    backing: [],
+    pins: {},
     automation: { volume: [{ id: 'point-1', beat: 1, value: 0.5 }] },
     clips: [
       {
@@ -58,6 +62,7 @@ function song(): SongDoc {
     id: 'track-n',
     name: 'Keys',
     voice: 'piano',
+    sample: null,
     automation: {},
     clips: [
       {
@@ -69,7 +74,15 @@ function song(): SongDoc {
       },
     ],
   };
-  const pad = { takeId: '../two', name: 'Pan', startSec: 0, lengthSec: 1, semitones: 0, level: 1 };
+  const pad = {
+    ...PLAIN_PAD,
+    takeId: '../two',
+    name: 'Pan',
+    startSec: 0,
+    lengthSec: 1,
+    semitones: 0,
+    level: 1,
+  };
   return {
     ...base,
     beat: { ...base.beat, pads: [pad, null, null, null, null, null, null, null] },

@@ -10,7 +10,7 @@ import { TrackLoadError } from '@/sources/types';
 import { KITS } from '@/studio';
 import { MAX_PAD_SEC, MIN_PAD_SEC, soundStart } from '@/studio/pads';
 import { findClip, freeName, isAudioClip, newId, takeSeconds, type Take } from '@/studio/tracks';
-import { DEFAULT_PAD_LEVEL, type OwnPad } from '@/studio/types';
+import { PLAIN_PAD, type OwnPad } from '@/studio/types';
 import { useBooth } from './booth';
 import { missingPads, onPadSounds, padSettled } from './pad-sounds';
 import { useStudio } from './studio';
@@ -148,7 +148,7 @@ export const usePads = create<PadsState>()((set, get) => {
     pad: number,
     sound: Pick<OwnPad, 'takeId' | 'name' | 'startSec' | 'lengthSec'>,
   ): void => {
-    useStudio.getState().setPad(pad, { ...sound, semitones: 0, level: DEFAULT_PAD_LEVEL });
+    useStudio.getState().setPad(pad, { ...PLAIN_PAD, ...sound });
     void get().hearPad(pad);
   };
 

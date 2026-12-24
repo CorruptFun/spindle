@@ -12,7 +12,7 @@ import type {
 import { mixLoop } from '../layers';
 import type { StudioProject } from '../types';
 import { isCompCut } from './comp';
-import { heardNotes } from './notes';
+import { heardNotes, scaleNotes } from './notes';
 import { secPerBeat, songEnd } from './time';
 import {
   BEATS_PER_BAR,
@@ -44,10 +44,16 @@ export interface ScoreOptions {
   readonly takes?: readonly Take[];
 }
 
+/** The notes a track is tuned to: its own, or those of the song's scale. Null for all twelve. */
+export function tunedNotes(tuning: Tuning, scale: Scale | null): readonly number[] | null {
+  return tuning.notes ?? scaleNotes(scale);
+}
+
 /** The buffer of a take tuned a certain way: another name for everything that makes it sound different. */
 export function tunedBufferId(takeId: string, tuning: Tuning, scale: Scale | null): string {
-  const notes = scale ? `${scale.root}-${scale.mode}` : 'any';
-  return `${takeId}~tuned~${tuning.strength}~${tuning.speedMs}~${notes}`;
+  const { strength, speedMs, vibrato, shift, formant } = tuning;
+  const notes = tunedNotes(tuning, scale)?.join('-') ?? 'any';
+  return [takeId, 'tuned', strength, speedMs, vibrato, shift, formant, notes].join('~');
 }
 
 /**

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_SPACE, NO_EFFECTS } from '@/engine/fx/types';
 import { changePad } from '../pads';
 import { defaultProject } from '../project';
-import type { OwnPad } from '../types';
+import { PLAIN_PAD, type OwnPad } from '../types';
 import {
   addAudioTrack,
   addNote,
@@ -89,6 +89,7 @@ function withVoice(...clips: AudioClip[]): Tracks {
 }
 
 const ownPad = (takeId: string): OwnPad => ({
+  ...PLAIN_PAD,
   takeId,
   name: 'Pan',
   startSec: 0,
@@ -340,7 +341,7 @@ describe('songs on the device', () => {
 
   it('repairs what it can and refuses what it cannot', () => {
     const song = { ...newSong('Song'), takes: [TAKE], tracks: withVoice(clip('a', 0, 2)) };
-    for (const bad of [null, 1, 'x', [], {}, { ...song, version: 4 }, { ...song, id: 3 }]) {
+    for (const bad of [null, 1, 'x', [], {}, { ...song, version: 99 }, { ...song, id: 3 }]) {
       expect(parseSong(bad)).toBeNull();
     }
     const damaged = parseSong({
@@ -381,9 +382,18 @@ describe('songs with mixing and takes on the device', () => {
         { ...drumTrack, automation: { pan: [{ id: 'p', beat: 3, value: -0.5 }] } },
         {
           ...audio,
-          tuning: { on: true, strength: 0.6, speedMs: 20 },
+          tuning: { ...NO_TUNING, on: true, strength: 0.6, speedMs: 20 },
           effects: {
-            eq: { on: true, lowCutHz: 90, lowDb: -2, midDb: 1, midHz: 700, highDb: 3 },
+            ...NO_EFFECTS,
+            eq: {
+              ...NO_EFFECTS.eq,
+              on: true,
+              lowCutHz: 90,
+              lowDb: -2,
+              midDb: 1,
+              midHz: 700,
+              highDb: 3,
+            },
             compressor: { ...NO_EFFECTS.compressor, on: true, ratio: 3 },
             reverb: 0.4,
             delay: 0.1,
@@ -424,7 +434,7 @@ describe('songs with mixing and takes on the device', () => {
         ),
       };
       const song = parseSong(JSON.parse(JSON.stringify(old)))!;
-      expect(song.version).toBe(3);
+      expect(song.version).toBe(4);
       expect(song.space).toEqual(DEFAULT_SPACE);
       expect(song.beat).not.toHaveProperty('pads');
       for (const track of song.tracks) {
@@ -455,6 +465,7 @@ describe('songs with mixing and takes on the device', () => {
     });
     expect(effects.eq).toEqual({ ...NO_EFFECTS.eq, lowDb: -15, midHz: 8000 });
     expect(effects.compressor).toEqual({
+      ...NO_EFFECTS.compressor,
       on: true,
       thresholdDb: 0,
       ratio: 1,
@@ -463,7 +474,7 @@ describe('songs with mixing and takes on the device', () => {
       makeupDb: 24,
     });
     expect([effects.reverb, effects.delay]).toEqual([1, 0]);
-    expect(tuning).toEqual({ on: false, strength: 1, speedMs: MAX_TUNING_MS });
+    expect(tuning).toEqual({ ...NO_TUNING, on: false, strength: 1, speedMs: MAX_TUNING_MS });
     const space = { reverb: 'cave', delayBeats: 0, delayRepeats: 4 };
     expect(parseSong({ ...full(), space })!.space).toEqual({
       reverb: DEFAULT_SPACE.reverb,
@@ -533,8 +544,8 @@ describe('songs with mixing and takes on the device', () => {
 
 describe('undo', () => {
   it('goes back and forward, joins one drag into a step, and forgets the oldest', () => {
-    const { scale, space } = newSong('s');
-    const a = { tracks: withVoice(), scale, space };
+    const { scale, space, master } = newSong('s');
+    const a = { tracks: withVoice(), scale, space, master };
     const b = { ...a, tracks: changeTrack(a.tracks, 'voice', { volume: 0.5 }) };
     const c = { ...b, tracks: changeTrack(b.tracks, 'voice', { volume: 0.2 }) };
     let history = remember(EMPTY_HISTORY, a, 'volume');
@@ -548,11 +559,12 @@ describe('undo', () => {
   });
 
   it('knows which takes it could bring back', () => {
-    const { scale, space } = newSong('s');
+    const { scale, space, master } = newSong('s');
     const history = remember(EMPTY_HISTORY, {
       tracks: withVoice(clip('a', 0, 1)),
       scale,
       space,
+      master,
     });
     expect(historyUses(history, 'take')).toBe(true);
     expect(historyUses(history, 'other')).toBe(false);
@@ -682,7 +694,7 @@ describe('notes', () => {
     };
     expect(parseSong(JSON.parse(JSON.stringify(song)))).toEqual(song);
     const old = { ...newSong('Old'), version: 1, scale: undefined };
-    expect(parseSong(old)).toMatchObject({ version: 3, scale: null });
+    expect(parseSong(old)).toMatchObject({ version: 4, scale: null });
     const broken = JSON.parse(JSON.stringify(song)) as {
       tracks: { voice: string; clips: { notes: unknown[] }[] }[];
     };

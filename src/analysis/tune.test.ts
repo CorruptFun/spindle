@@ -5,8 +5,10 @@ import { addBurst, addNoise, EE, melody, sing, strengthAt } from './test-voice';
 import { tuneVoice, type TuneSettings } from './tune';
 
 const RATE = 24_000;
-const HARD: TuneSettings = { strength: 1, speedMs: 0, scale: null };
-const NATURAL: TuneSettings = { strength: 1, speedMs: 80, scale: null };
+/** Every note but C, D, F, G and A. */
+const B_MAJOR = [1, 3, 4, 6, 8, 10, 11];
+const HARD: TuneSettings = { strength: 1, speedMs: 0, notes: null };
+const NATURAL: TuneSettings = { strength: 1, speedMs: 80, notes: null };
 
 /** The notes heard between two moments, one per frame. */
 function heard(samples: Float32Array, fromSec: number, toSec: number): number[] {
@@ -141,13 +143,13 @@ describe('tuneVoice', () => {
   it('chooses from the scale', () => {
     const sharp = sing({ sampleRate: RATE, seconds: 0.8, midi: () => 60.8 });
     const track = detectPitch(sharp, RATE);
-    const tuned = (scale: TuneSettings['scale']) =>
-      mean(heard(tuneVoice([sharp], RATE, track, { ...HARD, scale })[0]!, 0.2, 0.6));
+    const tuned = (notes: TuneSettings['notes']) =>
+      mean(heard(tuneVoice([sharp], RATE, track, { ...HARD, notes })[0]!, 0.2, 0.6));
     expect(tuned(null)).toBeCloseTo(61, 1);
-    expect(tuned({ root: 0, mode: 'major' })).toBeCloseTo(60, 1);
+    expect(tuned([0, 2, 4, 5, 7, 9, 11])).toBeCloseTo(60, 1);
     // C sharp is in A major, and in B flat minor.
-    expect(tuned({ root: 9, mode: 'major' })).toBeCloseTo(61, 1);
-    expect(tuned({ root: 10, mode: 'minor' })).toBeCloseTo(61, 1);
+    expect(tuned([1, 2, 4, 6, 8, 9, 11])).toBeCloseTo(61, 1);
+    expect(tuned([0, 1, 3, 5, 6, 8, 10])).toBeCloseTo(61, 1);
   });
 
   it('does not flutter when the voice hangs between two notes', () => {
@@ -205,7 +207,7 @@ describe('tuneVoice', () => {
     for (let at = 0.45; at < 0.57; at += 0.01) {
       const sung = plain.slice();
       addBurst(sung, RATE, at, 0.01, 0.6);
-      const settings: TuneSettings = { ...HARD, scale: { root: 11, mode: 'major' } };
+      const settings: TuneSettings = { ...HARD, notes: B_MAJOR };
       const [out] = tuneVoice([sung], RATE, detectPitch(sung, RATE), settings);
       const was = bright(sung, at - 0.02, at + 0.03);
       const is = bright(out!, at - 0.02, at + 0.03);

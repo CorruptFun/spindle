@@ -9,11 +9,9 @@ export interface TuneSettings {
   readonly strength: number;
   /** How long it takes to get there. 0 is at once, which sounds like a robot. */
   readonly speedMs: number;
-  /** The notes to choose from, null for all twelve. `root` is 0 for C, up to 11 for B. */
-  readonly scale: { readonly root: number; readonly mode: 'major' | 'minor' } | null;
+  /** The notes to go to, 0 (C) to 11 (B), in any octave. Null for all twelve. */
+  readonly notes: readonly number[] | null;
 }
-
-const STEPS = { major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10] };
 
 /** What it takes to move on to another note: being off by a semitone for this long. Vibrato never is. */
 const NOTE_PRICE_SEC = 0.05;
@@ -52,7 +50,7 @@ export function tuneVoice(
   if (!heard) return out;
 
   const notes = voiceNotes(pitch);
-  const ladder = notesOf(settings.scale);
+  const ladder = notesOf(settings.notes);
   const band = toVoiceBand(heard, sampleRate);
   const voice = keepLowVoice(band.samples, band.sampleRate);
   const price = NOTE_PRICE_SEC / pitch.hopSec;
@@ -128,12 +126,11 @@ function loudestMix(channels: readonly Float32Array[]): Float32Array | null {
   return leftPower >= rightPower ? left : right;
 }
 
-/** Every note of the scale a voice can reach. */
-function notesOf(scale: TuneSettings['scale']): number[] {
+/** Every one of the notes that a voice can reach. */
+function notesOf(wanted: TuneSettings['notes']): number[] {
   const notes: number[] = [];
   for (let note = 24; note <= 96; note += 1) {
-    const step = (((note - (scale?.root ?? 0)) % 12) + 12) % 12;
-    if (!scale || STEPS[scale.mode].includes(step)) notes.push(note);
+    if (!wanted || wanted.includes(note % 12)) notes.push(note);
   }
   return notes;
 }

@@ -5,6 +5,7 @@ import {
   addAudioTrack,
   deleteClip,
   newSong,
+  NO_TUNING,
   placeClip,
   setTuning,
   tunedBufferId,
@@ -77,7 +78,7 @@ const recording = (channels = 1) => {
   return buffer as unknown as AudioBuffer;
 };
 
-const ON: Tuning = { on: true, strength: 1, speedMs: 0 };
+const ON: Tuning = { ...NO_TUNING, on: true, strength: 1, speedMs: 0 };
 
 /** Audio tracks named by what is on them: `withTakes('a', 'b c')` is two, the second with two takes. */
 function withTakes(...rows: string[]): Tracks {
@@ -165,7 +166,7 @@ describe('tuning a track', () => {
     expect(jobs.map(({ kind }) => kind)).toEqual(['listen']);
     await jobs.shift()!.finish();
     expect(jobs).toMatchObject([
-      { kind: 'tune', settings: { strength: 1, speedMs: 0, scale: null } },
+      { kind: 'tune', settings: { strength: 1, speedMs: 0, notes: null } },
     ]);
     await jobs.shift()!.finish();
 
@@ -306,7 +307,7 @@ describe('changing how it is tuned', () => {
     update(tracks, scale);
     expect(heard(tracks, 'a')).toBe(nameOf('a'));
     await pause();
-    expect(jobs).toMatchObject([{ kind: 'tune', settings: { scale } }]);
+    expect(jobs).toMatchObject([{ kind: 'tune', settings: { notes: [0, 2, 4, 5, 7, 9, 10] } }]);
     await finishAll();
     expect([...given.keys()]).toEqual([nameOf('a', {}, scale)]);
   });

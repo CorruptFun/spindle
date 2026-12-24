@@ -4,8 +4,11 @@ export interface Equaliser {
   readonly on: boolean;
   /** Everything below this is taken away: rumble, handling, breath. 0 is off. */
   readonly lowCutHz: number;
-  /** Boost or cut in dB: below about 120 Hz, around `midHz`, and above about 8 kHz. */
+  /** Boost or cut in dB: below about 120 Hz, around `bodyHz` and `midHz`, and above about 8 kHz. */
   readonly lowDb: number;
+  /** Where a voice is boxy or muddy. */
+  readonly bodyDb: number;
+  readonly bodyHz: number;
   readonly midDb: number;
   readonly midHz: number;
   readonly highDb: number;
@@ -19,11 +22,42 @@ export interface Compressor {
   readonly releaseMs: number;
   /** Turned up again by this much afterwards. */
   readonly makeupDb: number;
+  /** How gradually it sets in around the threshold. 0 is a corner. */
+  readonly kneeDb: number;
+  /** How much of what comes out is compressed, 0..1. The rest is as it came in. */
+  readonly mix: number;
 }
 
+/** Shuts between words, so the room is only heard while somebody sings. */
+export interface Gate {
+  readonly on: boolean;
+  /** Quieter than this is taken away. */
+  readonly thresholdDb: number;
+  readonly releaseMs: number;
+}
+
+/** Turns down sharp "s" sounds while they last, and only the part above `hz`. */
+export interface DeEsser {
+  readonly on: boolean;
+  /** 0..1 */
+  readonly amount: number;
+  readonly hz: number;
+}
+
+/** Warmth, and further up a rasp. About as loud after it as before. */
+export interface Drive {
+  readonly on: boolean;
+  /** 0..1 */
+  readonly amount: number;
+}
+
+/** In the order a track's sound goes through them. */
 export interface TrackEffects {
+  readonly gate: Gate;
   readonly eq: Equaliser;
+  readonly deEsser: DeEsser;
   readonly compressor: Compressor;
+  readonly drive: Drive;
   /** How much goes to the song's reverb and delay, 0..1 (fader travel). */
   readonly reverb: number;
   readonly delay: number;
@@ -49,16 +83,40 @@ export const EQ_LOW_HZ = 120;
 export const EQ_HIGH_HZ = 8000;
 export const EQ_MID_Q = 0.9;
 export const EQ_MID_HZ = { min: 200, max: 8000 } as const;
+export const EQ_BODY_HZ = { min: 80, max: 1200 } as const;
+export const EQ_BODY_Q = 1;
 export const COMPRESSOR_RANGE = {
   thresholdDb: { min: -60, max: 0 },
   ratio: { min: 1, max: 20 },
   attackMs: { min: 0.1, max: 200 },
   releaseMs: { min: 10, max: 1000 },
   makeupDb: { min: 0, max: 24 },
+  kneeDb: { min: 0, max: 24 },
+  mix: { min: 0, max: 1 },
 } as const;
+export const GATE_RANGE = {
+  thresholdDb: { min: -80, max: -10 },
+  releaseMs: { min: 20, max: 1000 },
+} as const;
+export const DE_ESSER_RANGE = {
+  amount: { min: 0, max: 1 },
+  hz: { min: 3000, max: 10_000 },
+} as const;
+export const DRIVE_RANGE = { amount: { min: 0, max: 1 } } as const;
 
 export const NO_EFFECTS: TrackEffects = {
-  eq: { on: false, lowCutHz: 0, lowDb: 0, midDb: 0, midHz: 1000, highDb: 0 },
+  gate: { on: false, thresholdDb: -45, releaseMs: 150 },
+  eq: {
+    on: false,
+    lowCutHz: 0,
+    lowDb: 0,
+    bodyDb: 0,
+    bodyHz: 300,
+    midDb: 0,
+    midHz: 1000,
+    highDb: 0,
+  },
+  deEsser: { on: false, amount: 0.5, hz: 6000 },
   compressor: {
     on: false,
     thresholdDb: -24,
@@ -66,7 +124,10 @@ export const NO_EFFECTS: TrackEffects = {
     attackMs: 10,
     releaseMs: 120,
     makeupDb: 4,
+    kneeDb: 6,
+    mix: 1,
   },
+  drive: { on: false, amount: 0.3 },
   reverb: 0,
   delay: 0,
 };

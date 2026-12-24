@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PcmAudio } from '@/engine/core/types';
 import { defaultProject, renderKit, type StudioProject } from '@/studio';
 import { changePad, cutPad } from '@/studio/pads';
-import type { OwnPad } from '@/studio/types';
+import { PLAIN_PAD, type OwnPad } from '@/studio/types';
 
 const RATE = 8000;
 const mine: OwnPad = {
+  ...PLAIN_PAD,
   takeId: 'take',
   name: 'Mine',
   startSec: 0,

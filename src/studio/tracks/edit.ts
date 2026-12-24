@@ -26,6 +26,7 @@ import {
   MIN_AUDIO_CLIP_SEC,
   MIN_DRUM_CLIP_BEATS,
   MIN_NOTE_BEATS,
+  NO_CLEAN,
   NO_TUNING,
   takeSeconds,
   type AudioClip,
@@ -431,6 +432,7 @@ export function addNoteTrack(tracks: Tracks, voice: InstrumentId = 'piano', id =
     id,
     name: freeTrackName(tracks, instrumentName(voice)),
     voice,
+    sample: null,
     volume: DEFAULT_VOLUME,
     pan: 0,
     muted: false,
@@ -460,7 +462,10 @@ export function addAudioTrack(tracks: Tracks, id = newId(), name?: string): Trac
   while (names.has(`Audio ${number}`)) number += 1;
   const track: AudioTrack = {
     kind: 'audio',
+    clean: NO_CLEAN,
     tuning: NO_TUNING,
+    backing: [],
+    pins: {},
     id,
     name: name ?? `Audio ${number}`,
     volume: DEFAULT_VOLUME,

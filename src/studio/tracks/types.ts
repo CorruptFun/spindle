@@ -7,7 +7,8 @@
  */
 import type { RideParam, SongSpace, TrackEffects } from '@/engine/fx/types';
 import type { InstrumentId } from '@/engine/keys/types';
-import type { StudioProject } from '../types';
+import type { Master } from '@/engine/master/types';
+import type { OwnPad, StudioProject } from '../types';
 
 export const BEATS_PER_BAR = 4;
 /** One drum track, and fifteen more for recordings and instruments. */
@@ -103,9 +104,61 @@ export interface Tuning {
   readonly strength: number;
   /** How long it takes to get there. 0 is the hard, robotic sound. */
   readonly speedMs: number;
+  /** The notes to go to, 0 (C) to 11 (B), in order. Null for those of the song's scale. */
+  readonly notes: readonly number[] | null;
+  /** How much of a voice's own wavering stays, 0..1. */
+  readonly vibrato: number;
+  /** Semitones the whole voice is moved by, -12..12. */
+  readonly shift: number;
+  /** A bigger or a smaller singer at the same notes, in semitones, -12..12. */
+  readonly formant: number;
 }
 
-export const NO_TUNING: Tuning = { on: false, strength: 0.8, speedMs: 80 };
+export const NO_TUNING: Tuning = {
+  on: false,
+  strength: 0.8,
+  speedMs: 80,
+  notes: null,
+  vibrato: 1,
+  shift: 0,
+  formant: 0,
+};
+export const MAX_SHIFT = 12;
+
+/** Takes away what goes on behind a voice: hiss, hum, a fan. */
+export interface Clean {
+  readonly on: boolean;
+  /** 0..1 */
+  readonly amount: number;
+}
+
+export const NO_CLEAN: Clean = { on: false, amount: 0.6 };
+
+/** A voice added to a recorded one, made out of it. */
+export interface BackingVoice {
+  readonly id: string;
+  /** Steps of the scale above or below what is sung, -7..7. 0 sings the same again, a little differently. */
+  readonly steps: number;
+  /** Fader travel, 0..1. */
+  readonly level: number;
+  /** -1..1 */
+  readonly pan: number;
+}
+
+export const MAX_BACKING = 4;
+export const MAX_BACKING_STEPS = 7;
+
+/** One sung note put on a pitch by hand. It goes there whatever the rest of the tuning does. */
+export interface NotePin {
+  readonly id: string;
+  /** The note as it lies in the take, in seconds. */
+  readonly startSec: number;
+  readonly lengthSec: number;
+  readonly midi: number;
+}
+
+/** Far more than anyone sings in one take. */
+export const MAX_PINS = 2000;
 export const MAX_TUNING_MS = 1000;
 /** Far more than anyone draws. */
 export const MAX_LINE_POINTS = 1000;
@@ -130,13 +183,27 @@ export interface DrumTrack extends TrackSettings {
 
 export interface AudioTrack extends TrackSettings {
   readonly kind: 'audio';
+  readonly clean: Clean;
   readonly tuning: Tuning;
+  readonly backing: readonly BackingVoice[];
+  /** Notes moved by hand, by take, in order. */
+  readonly pins: Readonly<Record<string, readonly NotePin[]>>;
   readonly clips: readonly AudioClip[];
+}
+
+/** A recording played as an instrument. */
+export interface TrackSample {
+  /** How it is cut. `fitBeats` and `group` mean nothing here. */
+  readonly sound: OwnPad;
+  /** The key at which it sounds as it was recorded. */
+  readonly rootMidi: number;
 }
 
 export interface NoteTrack extends TrackSettings {
   readonly kind: 'notes';
   readonly voice: InstrumentId;
+  /** Played instead of `voice`. */
+  readonly sample: TrackSample | null;
   readonly clips: readonly NoteClip[];
 }
 
@@ -169,16 +236,33 @@ export interface Cycle {
   readonly end: number;
 }
 
+/** Every kind of scale: its steps in semitones from the root. */
+export const SCALE_STEPS = {
+  major: [0, 2, 4, 5, 7, 9, 11],
+  minor: [0, 2, 3, 5, 7, 8, 10],
+  'harmonic-minor': [0, 2, 3, 5, 7, 8, 11],
+  dorian: [0, 2, 3, 5, 7, 9, 10],
+  mixolydian: [0, 2, 4, 5, 7, 9, 10],
+  'major-pentatonic': [0, 2, 4, 7, 9],
+  'minor-pentatonic': [0, 3, 5, 7, 10],
+  blues: [0, 3, 5, 6, 7, 10],
+} as const satisfies Record<string, readonly number[]>;
+export type ScaleMode = keyof typeof SCALE_STEPS;
+export const SCALE_MODES = Object.keys(SCALE_STEPS) as readonly ScaleMode[];
+
 /** The notes a song keeps to. */
 export interface Scale {
   /** 0 is C, up to 11 for B. */
   readonly root: number;
-  readonly mode: 'major' | 'minor';
+  readonly mode: ScaleMode;
 }
 
 export interface SongDoc {
-  /** 1 had no instrument tracks and no scale; 2 no effects, automation, tuning or layers. */
-  readonly version: 3;
+  /**
+   * 1 had no instrument tracks and no scale; 2 no effects, automation, tuning or layers; 3 no
+   * mastering, only one bank of pads, and of the work on a voice no more than its tuning.
+   */
+  readonly version: 4;
   readonly id: string;
   readonly name: string;
   readonly createdAt: number;
@@ -189,6 +273,7 @@ export interface SongDoc {
   readonly cycle: Cycle;
   readonly scale: Scale | null;
   readonly space: SongSpace;
+  readonly master: Master;
   /** Every take made or imported in this song, used by a clip or not. Newest last. */
   readonly takes: readonly Take[];
 }

@@ -7,7 +7,15 @@ import { PAD_COUNT, type PadSound } from '@/engine/sampler/types';
 import { clamp, faderToGain } from '@/lib/audio-math';
 import { resample } from '@/lib/resample';
 import { LOUDNESS_WINDOW_SEC, PAD_PEAK_LIMIT, renderKit } from './kits';
-import { DEFAULT_PAD_LEVEL, MAX_PAD_SEMITONES, type OwnPad, type StudioProject } from './types';
+import {
+  DEFAULT_PAD_LEVEL,
+  FIT_BEATS,
+  MAX_PAD_SEMITONES,
+  PAD_GROUPS,
+  PAD_MODES,
+  type OwnPad,
+  type StudioProject,
+} from './types';
 
 /** The longest a pad may sound. It is held in memory, once for every pad. */
 export const MAX_PAD_SEC = 10;
@@ -15,6 +23,8 @@ export const MIN_PAD_SEC = 0.01;
 export const MAX_PAD_NAME = 12;
 /** A take's id is a short thing. Anything longer is damage, and would be saved over and over. */
 const MAX_ID_LENGTH = 100;
+
+const PAD_GROUP_NUMBERS = Array.from({ length: PAD_GROUPS }, (_, i) => i + 1);
 
 const FADE_IN_SEC = 0.002;
 const FADE_OUT_SEC = 0.008;
@@ -100,9 +110,10 @@ export function renderPads(
 }
 
 /** An own sound as it was saved or asked for, with its values where they can go. Null when it makes no sense. */
-function normalizePad(value: unknown): OwnPad | null {
+export function normalizePad(value: unknown): OwnPad | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { takeId, name, startSec, lengthSec, semitones, level } = value as Record<string, unknown>;
+  const { takeId, name, startSec, lengthSec, semitones, level, mode, reverse, fitBeats, group } =
+    value as Record<string, unknown>;
   if (typeof takeId !== 'string' || takeId === '' || takeId.length > MAX_ID_LENGTH) return null;
   const number = (given: unknown, fallback: number) =>
     typeof given === 'number' && Number.isFinite(given) ? given : fallback;
@@ -116,6 +127,10 @@ function normalizePad(value: unknown): OwnPad | null {
     lengthSec: clamp(length, MIN_PAD_SEC, MAX_PAD_SEC),
     semitones: clamp(number(semitones, 0), -MAX_PAD_SEMITONES, MAX_PAD_SEMITONES),
     level: clamp(number(level, DEFAULT_PAD_LEVEL), 0, 1),
+    mode: PAD_MODES.find((known) => known === mode) ?? 'once',
+    reverse: reverse === true,
+    fitBeats: FIT_BEATS.find((beats) => beats === fitBeats) ?? null,
+    group: PAD_GROUP_NUMBERS.find((known) => known === group) ?? 0,
   };
 }
 
@@ -134,7 +149,11 @@ function samePad(a: OwnPad | null, b: OwnPad | null): boolean {
     a.startSec === b.startSec &&
     a.lengthSec === b.lengthSec &&
     a.semitones === b.semitones &&
-    a.level === b.level
+    a.level === b.level &&
+    a.mode === b.mode &&
+    a.reverse === b.reverse &&
+    a.fitBeats === b.fitBeats &&
+    a.group === b.group
   );
 }
 

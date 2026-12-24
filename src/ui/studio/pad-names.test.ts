@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { defaultProject, KITS } from '@/studio';
 import { changePad } from '@/studio/pads';
+import { PLAIN_PAD } from '@/studio/types';
 import { padsOn, spokenPad } from './pad-names';
 
 const kit = KITS[0]!;
 const none: ReadonlySet<number> = new Set();
-const own = { takeId: 'a', name: 'Pot', startSec: 0, lengthSec: 1, semitones: 0, level: 0.75 };
+const own = { ...PLAIN_PAD, takeId: 'a', name: 'Pot', startSec: 0, lengthSec: 1 };
 
 describe('what stands on the pads', () => {
   it('is what the kit says, without a mark', () => {
