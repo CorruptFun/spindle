@@ -14,6 +14,7 @@ export type StudioKey =
   | { readonly kind: 'play' }
   | { readonly kind: 'record' }
   | { readonly kind: 'undo' }
+  | { readonly kind: 'redo' }
   | { readonly kind: 'pad'; readonly pad: number }
   | { readonly kind: 'layer'; readonly layer: number };
 
@@ -58,16 +59,17 @@ function keyName(press: KeyPress): string | null {
 /**
  * What a key press means in the Studio, or null when it is not one of ours.
  * Space plays and stops, R records, A S D F and Z X C V play the pads, 1 to 4
- * choose a layer, and Ctrl+Z (Cmd+Z on a Mac) undoes. With Alt, Ctrl or Cmd
- * held nothing else is ours: those belong to the browser.
+ * choose a layer, and Ctrl+Z (Cmd+Z on a Mac) undoes, or with Shift puts back
+ * on. With Alt, Ctrl or Cmd held nothing else is ours: those belong to the
+ * browser.
  */
 export function studioKey(press: KeyPress, features: KeyFeatures): StudioKey | null {
   const name = keyName(press);
   if (name === null) return null;
 
   if (press.ctrlKey || press.metaKey || press.altKey) {
-    const undo = name === 'z' && !press.altKey && !press.shiftKey;
-    return undo && features.undo ? { kind: 'undo' } : null;
+    if (name !== 'z' || press.altKey || !features.undo) return null;
+    return { kind: press.shiftKey ? 'redo' : 'undo' };
   }
 
   if (name === 'space') return { kind: 'play' };
@@ -85,6 +87,8 @@ export function studioKey(press: KeyPress, features: KeyFeatures): StudioKey | n
 /** As much of an element as it takes to tell whether it wants the keys for itself. */
 export interface KeyTarget {
   readonly tagName?: string;
+  /** Of an input. */
+  readonly type?: string;
   readonly isContentEditable?: boolean;
   getAttribute?(name: string): string | null;
 }
@@ -103,4 +107,14 @@ export function takesKeys(target: KeyTarget | null | undefined): boolean {
   if (target.isContentEditable === true) return true;
   const role = target.getAttribute?.('role') ?? null;
   return role !== null && KEYED_ROLES.includes(role);
+}
+
+const TICKED_OR_TURNED: readonly string[] = ['range', 'checkbox', 'radio', 'button'];
+
+/** Whether the thing with the focus is somewhere to type, and has an Undo of its own for that. */
+export function isTyping(target: KeyTarget | null | undefined): boolean {
+  if (!target) return false;
+  const tag = target.tagName?.toLowerCase();
+  if (tag === 'input') return !TICKED_OR_TURNED.includes(target.type ?? 'text');
+  return tag === 'textarea' || target.isContentEditable === true;
 }

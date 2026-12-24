@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PAD_KEYS, studioKey, takesKeys, type KeyFeatures, type KeyPress } from './keys';
+import { isTyping, PAD_KEYS, studioKey, takesKeys, type KeyFeatures, type KeyPress } from './keys';
 
 const ALL: KeyFeatures = { record: true, layers: true, undo: true };
 const NONE: KeyFeatures = { record: false, layers: false, undo: false };
@@ -54,9 +54,15 @@ describe('studioKey', () => {
     expect(studioKey(press('z', 'KeyZ', { metaKey: true }), ALL)).toEqual({ kind: 'undo' });
     expect(studioKey(press('Z', 'KeyZ', { ctrlKey: true }), ALL)).toEqual({ kind: 'undo' });
     expect(studioKey(press('z', 'KeyZ', { ctrlKey: true }), NONE)).toBeNull();
-    // Redo elsewhere; here Undo itself puts a change back, so this is left alone.
-    expect(studioKey(press('Z', 'KeyZ', { ctrlKey: true, shiftKey: true }), ALL)).toBeNull();
     expect(studioKey(press('z', 'KeyZ', { ctrlKey: true, altKey: true }), ALL)).toBeNull();
+  });
+
+  it('puts back on with Shift as well', () => {
+    for (const held of [{ ctrlKey: true }, { metaKey: true }]) {
+      const again = press('Z', 'KeyZ', { ...held, shiftKey: true });
+      expect(studioKey(again, ALL)).toEqual({ kind: 'redo' });
+      expect(studioKey(again, NONE)).toBeNull();
+    }
   });
 
   it('leaves every other combination with Alt, Ctrl or Cmd to the browser', () => {
@@ -135,5 +141,19 @@ describe('takesKeys', () => {
     expect(takesKeys({})).toBe(false);
     expect(takesKeys(null)).toBe(false);
     expect(takesKeys(undefined)).toBe(false);
+  });
+});
+
+describe('isTyping', () => {
+  const target = (tagName: string, more: object = {}) => ({ tagName, ...more });
+
+  it('is where Ctrl+Z takes back letters, and not where it takes back a knob that was turned', () => {
+    expect(isTyping(target('INPUT', { type: 'text' }))).toBe(true);
+    expect(isTyping(target('TEXTAREA'))).toBe(true);
+    expect(isTyping(target('DIV', { isContentEditable: true }))).toBe(true);
+    expect(isTyping(target('INPUT', { type: 'range' }))).toBe(false);
+    expect(isTyping(target('DIV', { getAttribute: () => 'spinbutton' }))).toBe(false);
+    expect(isTyping(target('BUTTON'))).toBe(false);
+    expect(isTyping(null)).toBe(false);
   });
 });

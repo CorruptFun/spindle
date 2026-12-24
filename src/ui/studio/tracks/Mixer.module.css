@@ -92,6 +92,15 @@
   transform: scale(0.97);
 }
 
+.choice[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.choice[aria-disabled='true']:active {
+  transform: none;
+}
+
 .slide {
   display: flex;
   align-items: center;

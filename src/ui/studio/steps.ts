@@ -32,10 +32,15 @@ export function playheadStep(position: number, steps: number): number {
 
 /**
  * Screen-reader name of a step button: "Step 5, on". A step that is off here
- * but played by another layer says so: "Step 5, played by another layer".
+ * but played by another layer says so: "Step 5, played by another layer". On a
+ * pad without a sound (`empty`) a step can only be put out.
  */
-export function stepLabel(step: number, value: number, other = 0): string {
+export function stepLabel(step: number, value: number, other = 0, empty = false): string {
   const state = stepState(value);
+  if (empty) {
+    const none = 'no sound on this pad';
+    return `Step ${step + 1}, ${state === 'off' ? `${none}. Put one on it` : `${state}, ${none}`}`;
+  }
   if (state === 'off' && other > 0) return `Step ${step + 1}, played by another layer`;
   return `Step ${step + 1}, ${state}`;
 }
@@ -44,8 +49,14 @@ export function stepLabel(step: number, value: number, other = 0): string {
  * The same for a key in the grid of the whole loop, where `step` counts from
  * the start of the loop. A loop of two bars says which bar: "Bar 2, step 5, on".
  */
-export function gridStepLabel(step: number, bars: number, value: number, other = 0): string {
-  const label = stepLabel(step % STEPS_PER_BAR, value, other);
+export function gridStepLabel(
+  step: number,
+  bars: number,
+  value: number,
+  other = 0,
+  empty = false,
+): string {
+  const label = stepLabel(step % STEPS_PER_BAR, value, other, empty);
   if (bars < 2) return label;
   return `Bar ${Math.floor(step / STEPS_PER_BAR) + 1}, s${label.slice(1)}`;
 }

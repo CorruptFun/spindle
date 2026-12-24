@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keepsKey, tracksKey } from './tracks-keys';
+import { keepsKey, tracksKey, worksBeside } from './tracks-keys';
 
 const press = (key: string, held: { ctrl?: boolean; shift?: boolean; alt?: boolean } = {}) => ({
   key,
@@ -54,7 +54,41 @@ describe('who has the keyboard', () => {
     expect(keepsKey(handle, 'home')).toBe(true);
   });
 
+  it('takes a step back from a list, where that means nothing', () => {
+    expect(keepsKey({ tagName: 'SELECT' }, 'undo')).toBe(false);
+    expect(keepsKey({ tagName: 'SELECT' }, 'redo')).toBe(false);
+    expect(keepsKey({ tagName: 'SELECT' }, 'play')).toBe(true);
+    expect(keepsKey({ tagName: 'INPUT', type: 'text' }, 'undo')).toBe(true);
+  });
+
   it('takes the keys from a button', () => {
     expect(keepsKey({ tagName: 'BUTTON' }, 'play')).toBe(false);
+  });
+});
+
+describe('a sheet that stands beside the song', () => {
+  const slider = { tagName: 'INPUT', type: 'range' };
+  const button = { tagName: 'BUTTON' };
+
+  it('lets the song be played and a step be taken back', () => {
+    for (const key of ['play', 'undo', 'redo'] as const) {
+      expect(worksBeside(slider, key)).toBe(true);
+      expect(worksBeside({ tagName: 'H2' }, key)).toBe(true);
+      expect(worksBeside(null, key)).toBe(true);
+    }
+  });
+
+  it('leaves Space to what it presses', () => {
+    expect(worksBeside(button, 'play')).toBe(false);
+    expect(worksBeside({ tagName: 'DIV', getAttribute: () => 'switch' }, 'play')).toBe(false);
+    expect(worksBeside({ tagName: 'INPUT', type: 'checkbox' }, 'play')).toBe(false);
+    expect(worksBeside(button, 'undo')).toBe(true);
+  });
+
+  it('does nothing else to the song behind it', () => {
+    for (const key of ['delete', 'split', 'record', 'duplicate', 'home', 'left'] as const) {
+      expect(worksBeside(slider, key)).toBe(false);
+      expect(worksBeside(null, key)).toBe(false);
+    }
   });
 });

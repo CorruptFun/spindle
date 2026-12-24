@@ -15,6 +15,7 @@ import {
 import type { StudioProject } from '@/studio';
 import { songEnd, type SongDoc } from '@/studio/tracks';
 import { changeMaster, withStyle, type MasterChange } from '@/studio/tracks/master';
+import { heardOf, soundsTheSame, type Heard } from './heard';
 import { renderPadsAt } from './pad-sounds';
 import type { Job, SoundForRender } from './song-files';
 
@@ -46,15 +47,8 @@ const NO_METER: MasterMeter = { shortTerm: -Infinity, limiting: 0 };
 const lufs = (value: number, digits = 1) =>
   `${value < 0 ? '−' : ''}${Math.abs(value).toFixed(digits)} LUFS`;
 
-/** What a song as it is now, or was then, sounds like: any other of these and it may be as loud no more. */
-type Heard = readonly unknown[];
-const heardOf = ({ tracks, scale, space }: SongDoc, project: StudioProject): Heard => [
-  tracks,
-  scale,
-  space,
-  project,
-];
-const alike = (a: Heard, b: Heard) => a.every((part, i) => part === b[i]);
+/** So many readings are remembered. Undo goes back through what the song was, one match after another. */
+const READINGS = 8;
 
 /** About how much of the time one pad takes that has to be made, and all of them at most. */
 const PAD_SHARE = 0.03;
@@ -81,8 +75,9 @@ export function renderWith<T>(
 }
 
 export function songMaster(host: MasterHost) {
-  /** The song whose loudness is shown. */
-  let measured: { readonly heard: Heard; readonly master: Master } | null = null;
+  /** How loud the song was found to be, the latest first, each with the song it was then. */
+  let readings: readonly { readonly heard: Heard; readonly loudness: Loudness }[] = [];
+  let shown: Loudness | null = null;
 
   const change = (master: Master, run: string | null): void => {
     const was = host.song().master;
@@ -108,24 +103,34 @@ export function songMaster(host: MasterHost) {
     change(withStyle(host.song().master, id), null);
   }
 
-  /** The song was changed, or another is open: what was measured may be true no more. */
+  const heardNow = (): Heard => heardOf(host.song(), host.beat());
+
+  /**
+   * The song was changed, or another is open: what was measured is true no more.
+   * Until it is what it was again, by an undo or by hand: then it is as loud, too.
+   */
   function songChanged(): void {
-    if (!measured) return;
-    const { heard, master } = measured;
-    const song = host.song();
-    if (master === song.master && alike(heard, heardOf(song, host.beat()))) return;
-    measured = null;
-    host.show(null);
+    if (readings.length === 0) return;
+    const now = heardNow();
+    const found = readings.find(({ heard }) => soundsTheSame(heard, now))?.loudness ?? null;
+    if (found === shown) return;
+    shown = found;
+    host.show(found);
   }
 
-  /** This is how loud a song is that was rendered. It is shown if the song is still that one. */
-  function measuredAs(loudness: Loudness, { song, project }: SoundForRender): boolean {
-    const now = host.song();
+  /**
+   * This is how loud a song is that was rendered. Returned is what is shown of
+   * it: a song that was measured before is as loud as it was then, whatever
+   * rate this file has. Null when the open song is not that one any more.
+   */
+  function measuredAs(loudness: Loudness, { song, project }: SoundForRender): Loudness | null {
     const heard = heardOf(song, project);
-    if (now.master !== song.master || !alike(heard, heardOf(now, host.beat()))) return false;
-    measured = { heard, master: song.master };
-    host.show(loudness);
-    return true;
+    if (!soundsTheSame(heard, heardNow())) return null;
+    if (!readings.some((each) => soundsTheSame(each.heard, heard))) {
+      readings = [{ heard, loudness }, ...readings].slice(0, READINGS);
+    }
+    songChanged();
+    return shown;
   }
 
   /** Render the song for something that is to be known about it. Null when it is not known in the end. */
@@ -168,7 +173,8 @@ export function songMaster(host: MasterHost) {
     if (!heard) return null;
     const { loudness } = heard.result;
     if (loudness.integrated === -Infinity) return silent();
-    if (measuredAs(loudness, heard.sound)) return loudness;
+    const reading = measuredAs(loudness, heard.sound);
+    if (reading) return reading;
     host.notify('The song was changed while it was being measured. Measure it again.');
     return null;
   }
@@ -182,21 +188,17 @@ export function songMaster(host: MasterHost) {
     if (!heard) return null;
     const { result: found, sound } = heard;
     if (!found) return silent();
-    const now = host.song();
-    if (
-      now.master !== sound.song.master ||
-      !alike(heardOf(sound.song, sound.project), heardOf(now, host.beat()))
-    ) {
+    if (!soundsTheSame(heardOf(sound.song, sound.project), heardNow())) {
       host.notify(
         'The song was changed while it was being measured, so it is as loud as it was. Choose the loudness again.',
       );
       return null;
     }
-    const master = changeMaster(now.master, { on: true, gainDb: found.gainDb });
-    change(master, null);
-    measuredAs(found.loudness, { ...sound, song: { ...sound.song, master: host.song().master } });
+    change(changeMaster(host.song().master, { on: true, gainDb: found.gainDb }), null);
+    const { master } = host.song();
+    const reading = measuredAs(found.loudness, { ...sound, song: { ...sound.song, master } });
     sayHowClose(found, target);
-    return found.loudness;
+    return reading;
   }
 
   function sayHowClose({ gainDb, loudness }: FoundGain, target: number): void {

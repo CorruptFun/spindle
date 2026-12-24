@@ -123,6 +123,18 @@ describe('where the parts go', () => {
     expect(rowFor(taken(), 3, 16)).toBe(8);
   });
 
+  it('takes the place of as few sounds as it can, and not of the one that is cut up', () => {
+    const bank3 = Array.from({ length: 8 }, (_, i) => 16 + i);
+    // The loop and one more in bank 2, all of bank 3, nothing in bank 4.
+    expect(rowFor(taken(8, 12, ...bank3), 1, 16, 8)).toBe(16);
+    // Two banks that are not full: the one with less in it.
+    expect(rowFor(taken(8, 9, 14, 20, 28, 29), 1, 8)).toBe(16);
+    // The loop is the only one in bank 2, but stays: one other goes, though it takes two banks.
+    expect(rowFor(taken(12, 16, 20, 28, 29, 30), 1, 8, 12)).toBe(17);
+    // Nowhere else to go.
+    expect(rowFor(taken(16), 1, 24, 16)).toBe(8);
+  });
+
   it('is the bank shown when nothing is free, and never past the last pad', () => {
     const all = taken(...Array.from({ length: PAD_COUNT }, (_, pad) => pad));
     expect(rowFor(all, 2, 8)).toBe(16);

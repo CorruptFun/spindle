@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { studioKey, takesKeys, type KeyFeatures } from './keys';
+import { useStudio } from '@/state/studio';
+import { isTyping, studioKey, takesKeys, type KeyFeatures } from './keys';
 
 export interface StudioKeyActions {
   /** What the skill mode has on screen: a key for something that is not there does nothing. */
@@ -13,11 +14,7 @@ export interface StudioKeyActions {
   onPadUp: (pad: number) => void;
 }
 
-/** The focus is somewhere that uses the keyboard itself, or a sheet is open over the Studio. */
-function keysAreElsewhere(event: KeyboardEvent): boolean {
-  if (document.querySelector('dialog[open]')) return true;
-  return event.target instanceof Element && takesKeys(event.target);
-}
+const isSheetOpen = (): boolean => document.querySelector('dialog[open]') !== null;
 
 /**
  * The Studio's keys on a computer keyboard (the map is in `keys.ts`), for as
@@ -56,9 +53,13 @@ export function useStudioKeys(enabled: boolean, actions: StudioKeyActions): void
       if (event.key === 'Meta') letGo();
       // Something with the focus has already used this press.
       if (event.defaultPrevented || event.isComposing) return;
-      if (keysAreElsewhere(event)) return;
+      if (isSheetOpen()) return;
       const key = studioKey(event, latest.current.features);
       if (!key) return;
+      // What has the focus may use the keyboard itself. But a tempo that has just been set there can be taken back.
+      const isBack = key.kind === 'undo' || key.kind === 'redo';
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (isBack ? isTyping(target) : takesKeys(target)) return;
 
       event.preventDefault();
       // A held key is one press: a pad is not hit again, play does not flicker on and off.
@@ -75,6 +76,9 @@ export function useStudioKeys(enabled: boolean, actions: StudioKeyActions): void
           break;
         case 'undo':
           act.onUndo();
+          break;
+        case 'redo':
+          useStudio.getState().redoLoop();
           break;
         case 'layer':
           act.onLayer(key.layer);
@@ -105,4 +109,22 @@ export function useStudioKeys(enabled: boolean, actions: StudioKeyActions): void
       letGo();
     };
   }, [enabled]);
+}
+
+/** Undo and Redo while the sheet of a pad is open: the other keys are the sheet's. */
+export function useUndoKeys(): void {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const key = studioKey(event, { record: false, layers: false, undo: true });
+      if (key?.kind !== 'undo' && key?.kind !== 'redo') return;
+      if (event.target instanceof HTMLElement && isTyping(event.target)) return;
+      event.preventDefault();
+      const { undoLoop, redoLoop } = useStudio.getState();
+      if (key.kind === 'undo') undoLoop();
+      else redoLoop();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 }

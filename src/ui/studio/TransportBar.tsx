@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 import { MAX_BPM, MAX_SWING, MIN_BPM } from '@/engine/sequencer/types';
+import { useStudio } from '@/state/studio';
 import { Mark, type MarkName } from '@/ui/components/TrackGlyph';
 import { describeSwing, nudgeTempo, tempoForKey } from './tempo';
 import styles from './TransportBar.module.css';
@@ -15,9 +16,9 @@ interface TransportBarProps {
   showRecord: boolean;
   showTempo: boolean;
   showSwing: boolean;
-  /** Undo, Clear and Reset: what can be done to the whole loop. */
+  /** Undo, Redo, Clear and Reset. */
   showLoopTools: boolean;
-  /** There is a recording, clear or reset to take back. */
+  /** There is a change to take back. */
   canUndo: boolean;
   /** The current loop has something in it. */
   canClear: boolean;
@@ -34,7 +35,7 @@ interface TransportBarProps {
 
 /**
  * The Studio's transport: play and stop, and for the older hands record,
- * tempo, swing and the loop tools (undo, clear, reset). Anything a
+ * tempo, swing and the loop tools (undo, redo, clear, reset). Anything a
  * mode does not show is not rendered at all, so in Play mode this is one big
  * button.
  */
@@ -59,7 +60,7 @@ export function TransportBar({
   onReset,
 }: TransportBarProps) {
   return (
-    <div className={styles.bar} role="group" aria-label="Transport">
+    <div className={styles.bar} data-tools={showLoopTools} role="group" aria-label="Transport">
       <div className={styles.buttons}>
         <button
           type="button"
@@ -114,14 +115,15 @@ export function TransportBar({
 
       {showLoopTools && (
         <div className={styles.caps}>
-          <div className={styles.tools} role="group" aria-label="Loop">
+          <div className={styles.tools}>
             <LoopTool
               mark="undo"
               name="Undo"
-              label="Undo the last change to the loop"
+              label="Undo the last change to the beat"
               enabled={canUndo}
               onPress={onUndo}
             />
+            <Redo />
             <LoopTool
               mark="clear"
               name="Clear"
@@ -129,6 +131,8 @@ export function TransportBar({
               enabled={canClear}
               onPress={onClear}
             />
+          </div>
+          <div className={styles.last}>
             <LoopTool
               mark="reset"
               name="Reset"
@@ -140,6 +144,21 @@ export function TransportBar({
         </div>
       )}
     </div>
+  );
+}
+
+/** It asks the beat itself: the layouts know of Undo alone. */
+function Redo() {
+  const canRedo = useStudio((state) => state.canRedo);
+  const redo = useStudio((state) => state.redoLoop);
+  return (
+    <LoopTool
+      mark="redo"
+      name="Redo"
+      label="Redo what was undone"
+      enabled={canRedo}
+      onPress={redo}
+    />
   );
 }
 
@@ -191,7 +210,8 @@ interface TempoProps {
 /**
  * Tempo: a readout in whole beats per minute between minus and plus. The
  * buttons step once on the press and repeat while held, speeding up to round
- * fives. The readout is a spin button, so arrows, Page Up/Down, Home and End
+ * fives; a finger's single step waits until it is lifted, for it may be there to
+ * push the line along. The readout is a spin button, so arrows, Page Up/Down, Home and End
  * work on it from the keyboard.
  */
 function Tempo({ bpm, onChange }: TempoProps) {
@@ -200,6 +220,8 @@ function Tempo({ bpm, onChange }: TempoProps) {
   /** The tempo last asked for, so a fast repeat does not have to wait for the parent to re-render. */
   const asked = useRef(bpm);
   const timer = useRef(0);
+  /** What a finger that is lifted without having held on will do. */
+  const tapped = useRef<-1 | 1 | null>(null);
   const shown = Math.round(bpm);
 
   useLayoutEffect(() => {
@@ -211,6 +233,7 @@ function Tempo({ bpm, onChange }: TempoProps) {
   const stopRepeat = () => {
     window.clearTimeout(timer.current);
     timer.current = 0;
+    tapped.current = null;
   };
 
   useEffect(() => stopRepeat, []);
@@ -228,14 +251,21 @@ function Tempo({ bpm, onChange }: TempoProps) {
     event.currentTarget.setPointerCapture(event.pointerId);
     stopRepeat();
     asked.current = bpmRef.current;
-    step(direction, false);
+    if (event.pointerType === 'touch') tapped.current = direction;
+    else step(direction, false);
     let repeats = 0;
     const again = () => {
+      tapped.current = null;
       repeats += 1;
       const moved = step(direction, repeats > REPEATS_BEFORE_COARSE);
       timer.current = moved ? window.setTimeout(again, REPEAT_EVERY_MS) : 0;
     };
     timer.current = window.setTimeout(again, REPEAT_DELAY_MS);
+  };
+
+  const release = () => {
+    if (tapped.current !== null) step(tapped.current, false);
+    stopRepeat();
   };
 
   // Keyboard and assistive technology press the button without a pointer: one step per press.
@@ -254,7 +284,7 @@ function Tempo({ bpm, onChange }: TempoProps) {
 
   const pressHandlers = (direction: -1 | 1) => ({
     onPointerDown: (event: PointerEvent<HTMLButtonElement>) => startRepeat(direction, event),
-    onPointerUp: stopRepeat,
+    onPointerUp: release,
     onPointerCancel: stopRepeat,
     onLostPointerCapture: stopRepeat,
     onClick: (event: MouseEvent<HTMLButtonElement>) => onClick(direction, event),

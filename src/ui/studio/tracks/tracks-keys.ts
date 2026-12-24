@@ -51,17 +51,16 @@ export function tracksKey(press: KeyPress): TracksKey | null {
   return ARROWS[key] ?? null;
 }
 
+type Focused = KeyTarget & { readonly type?: string };
+
 const SLIDER_KEYS: readonly TracksKey[] = ['home', 'left', 'right', 'up', 'down'];
 
 /**
  * Whether the thing with the focus wants this key for itself. Somewhere to type
- * or a list takes every key; a fader or a handle only the ones that move it, so
+ * takes every key, and a list all that it could mean; a fader or a handle only the ones that move it, so
  * that Space still plays after a volume has been set.
  */
-export function keepsKey(
-  target: (KeyTarget & { readonly type?: string }) | null,
-  key: TracksKey,
-): boolean {
+export function keepsKey(target: Focused | null, key: TracksKey): boolean {
   if (!target) return false;
   if (target.isContentEditable === true) return true;
   const tag = target.tagName?.toLowerCase() ?? '';
@@ -69,5 +68,24 @@ export function keepsKey(
   const slides =
     (tag === 'input' && target.type === 'range') || role === 'slider' || role === 'spinbutton';
   if (slides) return SLIDER_KEYS.includes(key);
-  return tag === 'input' || tag === 'textarea' || tag === 'select' || role === 'textbox';
+  if (tag === 'select') return key !== 'undo' && key !== 'redo';
+  return tag === 'input' || tag === 'textarea' || role === 'textbox';
+}
+
+const PRESSED = ['button', 'a', 'summary'];
+const PRESSED_ROLES = ['button', 'switch', 'checkbox', 'radio', 'option', 'menuitem', 'tab'];
+
+/**
+ * Whether a key still means something while a sheet stands beside the song: to
+ * hear what is being set there, and to take it back. Space presses a button that
+ * has the focus, as it does in every sheet. Nothing is done to a clip that is
+ * behind it.
+ */
+export function worksBeside(target: Focused | null, key: TracksKey): boolean {
+  if (key === 'undo' || key === 'redo') return true;
+  if (key !== 'play') return false;
+  const tag = target?.tagName?.toLowerCase() ?? '';
+  const role = target?.getAttribute?.('role') ?? '';
+  const ticked = tag === 'input' && target?.type !== 'range';
+  return !(ticked || PRESSED.includes(tag) || PRESSED_ROLES.includes(role));
 }

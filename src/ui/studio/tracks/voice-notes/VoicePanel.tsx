@@ -11,7 +11,8 @@ import { tunedNotes } from '@/studio/tracks/voice';
 import { Cap, WordButton } from '../controls';
 import { spokenPosition, ZOOM_STEP } from '../geometry';
 import roll from '../roll/PianoRoll.module.css';
-import { pitchAt, PITCH_HEIGHT, pitchTop, ROLL_HEIGHT } from '../roll/roll-geometry';
+import { middleOf, pitchAt, PITCH_HEIGHT, pitchTop, ROLL_HEIGHT } from '../roll/roll-geometry';
+import { roomForRows } from '../roll/rows-in-view';
 import { Ruler, TimeLines } from '../Ruler';
 import { ZoomCaps } from '../ToolRow';
 import { trackStyle } from '../track-colors';
@@ -24,6 +25,7 @@ import { useSungTakes } from './use-sung-takes';
 import {
   barsOf,
   noteBeside,
+  openingTop,
   placeInWords,
   snapPitch,
   soundLine,
@@ -144,14 +146,14 @@ function Panel({ clips, track, row, size }: PanelProps) {
   useLayoutEffect(() => {
     const panel = scroller.current;
     if (!panel || placed.current) return;
+    const room = roomForRows(panel);
     if (bars.length === 0) {
-      panel.scrollTop = pitchTop(USUAL_MIDDLE) - panel.clientHeight / 2;
+      panel.scrollTop = middleOf([USUAL_MIDDLE], room);
       return;
     }
     placed.current = true;
     const pitches = bars.map(({ goes }) => goes);
-    const middle = (Math.min(...pitches) + Math.max(...pitches)) / 2;
-    panel.scrollTop = pitchTop(middle) - panel.clientHeight / 2 + 1.5 * PITCH_HEIGHT;
+    panel.scrollTop = openingTop(pitches, room);
     const clip = clips.find(({ id }) => id === openAt);
     if (clip) panel.scrollLeft = Math.max(0, (clip.start - first.start) * pxPerBeat - PITCH_HEIGHT);
   }, [bars, clips, first.start, openAt, pxPerBeat]);

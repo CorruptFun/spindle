@@ -23,7 +23,9 @@ import {
   type StudioProject,
 } from '@/studio';
 import { changePad } from '@/studio/pads';
+import { EMPTY_HISTORY, redo, remember, undo, type History } from '@/studio/tracks/history';
 import type { OwnPad, PadMode } from '@/studio/types';
+import { editRuns } from './edit-runs';
 import { onPadSounds, padSounds } from './pad-sounds';
 
 /** The beat of the song that is open. The song itself is kept with the others: see state/tracks. */
@@ -102,11 +104,23 @@ function saveNow(project: StudioProject): void {
   }
 }
 
-/** A loop as it was at some moment, and which slot it belongs to. */
-export interface LoopSnapshot {
-  slot: number;
-  /** Every layer, as it was. */
-  loop: StudioLoop;
+/** The beat as it was at some moment, and where in it the person was. */
+interface BeatStep {
+  readonly project: StudioProject;
+  readonly pad: number;
+  readonly layer: number;
+  readonly bar: number;
+}
+
+/** What Undo and Redo can bring back. Of the song that is open, and only until the app is closed. */
+let history: History<BeatStep> = EMPTY_HISTORY;
+const joinsRun = editRuns();
+
+/** Whether undoing or redoing could bring back a pad that plays this recording. */
+export function beatHistoryUses(takeId: string): boolean {
+  return [...history.past, ...history.future].some(({ project }) =>
+    project.pads?.some((pad) => pad?.takeId === takeId),
+  );
 }
 
 interface StudioState {
@@ -126,12 +140,10 @@ interface StudioState {
   selectedLayer: number;
   /** Which bar of the loop the step editor shows. */
   bar: number;
-  /**
-   * A loop as it was before the last recording, clear (of a layer or the whole loop) or
-   * reset, for Undo.
-   * Undoing swaps it with the loop as it is, so a second Undo puts the change back.
-   */
-  undo: LoopSnapshot | null;
+  /** The beat as it was before the last change, for Undo. Null when there is nothing to take back. */
+  undo: StudioProject | null;
+  /** Something was taken back and can be put on again. */
+  canRedo: boolean;
   /** Connect to the audio engine once it exists: load the kit and hand over the beat. */
   attach: (engine: AudioEngine) => void;
   /** Show another bank. The pad in the same place there becomes the selected one. */
@@ -170,10 +182,13 @@ interface StudioState {
   setSwing: (swing: number) => void;
   /** The person's own sounds stay on their pads. */
   pickKit: (kitId: string) => void;
-  /** Put a sound of the person's own on a pad, or give it back the kit's with null. */
-  setPad: (pad: number, sound: OwnPad | null) => void;
+  /**
+   * Put a sound of the person's own on a pad, or give it back the kit's with null.
+   * Quick changes in a row with the same `run` are one step for Undo: a knob being turned.
+   */
+  setPad: (pad: number, sound: OwnPad | null, run?: string) => void;
   /** The same for several pads at once. */
-  setPads: (sounds: ReadonlyMap<number, OwnPad | null>) => void;
+  setPads: (sounds: ReadonlyMap<number, OwnPad | null>, run?: string) => void;
   /** Hear a pad, without it being a hit: nothing is recorded or chosen. A sound that goes round is heard once. */
   soundPad: (pad: number) => void;
   /** Put the current loop back the way it shipped. */
@@ -182,8 +197,10 @@ interface StudioState {
   clearLoop: () => void;
   /** Empty the selected layer of the current loop, to record it again. */
   clearLayer: () => void;
-  /** Take back the last recording, clear or reset of the current loop; again to put it back. */
+  /** Take back the last change of the beat, whatever it was; again for the one before it. */
   undoLoop: () => void;
+  /** Put back on what Undo took off. */
+  redoLoop: () => void;
   /** Another song's beat takes the place of this one. */
   openBeat: (project: StudioProject) => void;
 }
@@ -197,11 +214,9 @@ let modesKnown: readonly PadMode[] = [];
 const started = new Set<number>();
 /** Pads with a long touch being recorded. */
 const touched = new Set<number>();
-/**
- * The slot whose loop has already been kept for Undo during the recording in
- * progress. One recording is one thing to undo, however many hits it has.
- */
-let takeSlot: number | null = null;
+/** Counts the recordings. All the hits of one are one thing to undo. */
+let takes = 0;
+const takeRun = (): string => `recording ${takes}`;
 
 /**
  * The Studio at human speed. The sequencer in the engine keeps the beat; this
@@ -216,18 +231,33 @@ export const useStudio = create<StudioState>()((set, get) => {
     saveSoon(project);
   };
 
-  /** Change the project, keep it saved. */
-  const update = (change: Partial<StudioProject>): StudioProject => {
-    const project = { ...get().project, ...change };
-    keep(project);
-    return project;
+  /** The beat as it is, for the history. */
+  const now = (): BeatStep => {
+    const { project, selectedPad, selectedLayer, bar } = get();
+    return { project, pad: selectedPad, layer: selectedLayer, bar };
   };
 
+  const setHistory = (next: History<BeatStep>): void => {
+    history = next;
+    set({ undo: next.past.at(-1)?.project ?? null, canRedo: next.future.length > 0 });
+  };
+
+  /** Change the beat, keep it saved, and remember it as it was. See setPad for `run`. */
+  const changeBeat = (project: StudioProject, run: string | null = null): void => {
+    // A recording is one step however long it goes on. Anything else in between ends it.
+    const joins = joinsRun() || run === takeRun();
+    setHistory(remember(joins ? history : { ...history, run: null }, now(), run));
+    keep(project);
+  };
+
+  const update = (change: Partial<StudioProject>, run?: string): void =>
+    changeBeat({ ...get().project, ...change }, run);
+
   /** Replace the loop in the active slot and let the sequencer carry on with its mix. */
-  const replaceActiveLoop = (loop: StudioLoop): void => {
+  const replaceActiveLoop = (loop: StudioLoop, run?: string): void => {
     const { project } = get();
     const slots = project.slots.map((slot, index) => (index === project.activeSlot ? loop : slot));
-    update({ slots });
+    update({ slots }, run);
     engine?.sequencer.setPattern(mixLoop(loop), 'now');
     // Applying an edit drops any change that was waiting for the bar line: queue it again.
     const { queuedSlot } = get();
@@ -258,19 +288,12 @@ export const useStudio = create<StudioState>()((set, get) => {
     if (!engine || !recording || !playing || queuedSlot !== null) return false;
     const recorded = engine.sequencer.recordHit(pad, RECORDED_VELOCITY);
     const { project, selectedLayer } = get();
-    const slot = project.activeSlot;
-    const before = project.slots[slot];
+    const before = project.slots[project.activeSlot];
     if (!recorded || !before) return false;
-    // The first hit of a recording: keep the loop as it was, every layer, so Undo takes the
-    // whole recording back.
-    if (takeSlot !== slot) {
-      takeSlot = slot;
-      set({ undo: { slot, loop: before } });
-    }
     // The hit goes into the chosen layer only; the sequencer carries on with the new mix.
-    replaceActiveLoop(
-      recordIntoLayer(before, selectedLayer, pad, recorded.step, RECORDED_VELOCITY),
-    );
+    const after = recordIntoLayer(before, selectedLayer, pad, recorded.step, RECORDED_VELOCITY);
+    // On top of the same hit it changes nothing, and so there is nothing to undo.
+    if (!loopsEqual(before, after)) replaceActiveLoop(after, takeRun());
     return true;
   };
 
@@ -285,7 +308,7 @@ export const useStudio = create<StudioState>()((set, get) => {
       (loop, step) => recordIntoLayer(loop, selectedLayer, pad, step, touch.velocity),
       before,
     );
-    if (after !== before) replaceActiveLoop(after);
+    if (!loopsEqual(before, after)) replaceActiveLoop(after, takeRun());
   };
 
   /** Before the loop under the fingers becomes another one, or stops. */
@@ -313,20 +336,10 @@ export const useStudio = create<StudioState>()((set, get) => {
     return (pcmFrames(sound.audio) / sound.audio.sampleRate) * (sound.bpm ? sound.bpm / bpm : 1);
   };
 
-  /** Replace the loop in the active slot, keeping what was there for Undo. */
-  const wipe = (loop: StudioLoop): void => {
-    const { project } = get();
-    const slot = project.activeSlot;
-    set({ undo: { slot, loop: activeLoop(project) } });
-    // Hits recorded after this belong with it: one Undo brings back the loop as it was before.
-    takeSlot = get().recording ? slot : null;
-    replaceActiveLoop(loop);
-  };
-
   /** Recording on or off. The click runs with it: an empty loop gives nothing to play along to. */
   const setRecording = (recording: boolean): void => {
     endTouches();
-    takeSlot = null;
+    takes += 1;
     engine?.sequencer.setClick(recording);
     if (get().recording !== recording) set({ recording });
   };
@@ -343,6 +356,39 @@ export const useStudio = create<StudioState>()((set, get) => {
   };
   onPadSounds(dressPads);
 
+  /** Hand the whole beat to the engine. */
+  const playBeat = (): void => {
+    if (!engine) return;
+    const { project } = get();
+    engine.sequencer.setTempo(project.bpm);
+    engine.sequencer.setSwing(project.swing);
+    syncModes();
+    engine.sequencer.setPattern(mixLoop(activeLoop(project)), 'now');
+    dressPads();
+  };
+
+  /** One step back or forward: the beat as it was then, shown where the person was. */
+  const travel = (go: typeof undo): void => {
+    endTouches();
+    const { queuedSlot } = get();
+    const found = go(history, now());
+    if (!found) return;
+    setHistory(found.history);
+    const { project, pad, layer, bar } = found.step;
+    keep(project);
+    select(pad);
+    set({ selectedLayer: layer, bar, ...(queuedSlot !== null && { queuedSlot: null }) });
+    playBeat();
+  };
+
+  /** Call off a loop that waits for the bar line. */
+  const unqueue = (): boolean => {
+    if (get().queuedSlot === null) return false;
+    engine?.sequencer.setPattern(mixLoop(activeLoop(get().project)), 'now');
+    set({ queuedSlot: null });
+    return true;
+  };
+
   return {
     project: loadProject(),
     kitReady: false,
@@ -354,6 +400,7 @@ export const useStudio = create<StudioState>()((set, get) => {
     selectedLayer: 0,
     bar: 0,
     undo: null,
+    canRedo: false,
 
     attach(nextEngine) {
       if (engine === nextEngine) return;
@@ -362,13 +409,8 @@ export const useStudio = create<StudioState>()((set, get) => {
       modesKnown = [];
       started.clear();
       touched.clear();
-      const { project } = get();
 
       engine.mixer.setPadsLevel(PADS_LEVEL);
-      engine.sequencer.setTempo(project.bpm);
-      engine.sequencer.setSwing(project.swing);
-      syncModes();
-      engine.sequencer.setPattern(mixLoop(activeLoop(project)), 'now');
       engine.sequencer.setClick(get().recording);
       // A queued loop becomes the current one when its bar line arrives.
       engine.sequencer.onBar = () => {
@@ -377,7 +419,7 @@ export const useStudio = create<StudioState>()((set, get) => {
         update({ activeSlot: queuedSlot });
         set({ queuedSlot: null, bar: 0 });
       };
-      dressPads();
+      playBeat();
     },
 
     setBank(bank) {
@@ -466,7 +508,7 @@ export const useStudio = create<StudioState>()((set, get) => {
     },
 
     selectSlot(slot) {
-      const { playing, queuedSlot } = get();
+      const { playing } = get();
       if (!engine || !get().project.slots[slot]) return;
       // What is still held belongs to the loop it began in.
       endTouches();
@@ -474,17 +516,14 @@ export const useStudio = create<StudioState>()((set, get) => {
       const loop = project.slots[slot]!;
 
       if (!playing) {
-        update({ activeSlot: slot });
+        if (slot !== project.activeSlot) update({ activeSlot: slot });
         set({ bar: 0 });
         engine.sequencer.setPattern(mixLoop(loop), 'now');
         return;
       }
       // Tapping the loop that is already playing cancels a change that was waiting.
       if (slot === project.activeSlot) {
-        if (queuedSlot !== null) {
-          engine.sequencer.setPattern(mixLoop(activeLoop(project)), 'now');
-          set({ queuedSlot: null });
-        }
+        unqueue();
         return;
       }
       // While playing, a new loop comes in on the bar line so it lands in time.
@@ -500,7 +539,7 @@ export const useStudio = create<StudioState>()((set, get) => {
         set({ selectedLayer: layer });
         return;
       }
-      // The chosen layer again: switch it off, or back on. Not something Undo takes back.
+      // The chosen layer again: switch it off, or back on.
       const loop = activeLoop(project);
       const muted = loop.layers[layer]?.muted ?? false;
       replaceActiveLoop(setLayerMuted(loop, layer, !muted));
@@ -529,32 +568,36 @@ export const useStudio = create<StudioState>()((set, get) => {
 
     setTempo(bpm) {
       engine?.sequencer.setTempo(bpm);
-      update({ bpm: engine?.sequencer.bpm ?? bpm });
+      const next = engine?.sequencer.bpm ?? bpm;
+      if (next === get().project.bpm) return;
+      update({ bpm: next }, 'tempo');
       // Sounds that fit the beat are made again when it has settled.
       dressPads();
     },
 
     setSwing(swing) {
       engine?.sequencer.setSwing(swing);
-      update({ swing: engine?.sequencer.swing ?? swing });
+      const next = engine?.sequencer.swing ?? swing;
+      if (next !== get().project.swing) update({ swing: next }, 'swing');
     },
 
     pickKit(kitId) {
+      if (kitId === get().project.kitId) return;
       update({ kitId });
       dressPads();
     },
 
-    setPad(pad, sound) {
-      get().setPads(new Map([[pad, sound]]));
+    setPad(pad, sound, run) {
+      get().setPads(new Map([[pad, sound]]), run);
     },
 
-    setPads(sounds) {
+    setPads(sounds, run) {
       // A touch on one of them ends as what it was.
       for (const pad of sounds.keys()) endTouch(pad);
       const { project } = get();
       const next = [...sounds].reduce((beat, [pad, sound]) => changePad(beat, pad, sound), project);
       if (next === project) return;
-      keep(next);
+      changeBeat(next, run);
       syncModes();
       dressPads();
     },
@@ -574,13 +617,13 @@ export const useStudio = create<StudioState>()((set, get) => {
       endTouches();
       const { project } = get();
       const factory = factoryLoop(project.activeSlot);
-      if (factory && isLoopEdited(project, project.activeSlot)) wipe(factory);
+      if (factory && isLoopEdited(project, project.activeSlot)) replaceActiveLoop(factory);
     },
 
     clearLoop() {
       endTouches();
       const current = activeLoop(get().project);
-      if (!isLoopEmpty(current)) wipe(clearLoop(current));
+      if (!isLoopEmpty(current)) replaceActiveLoop(clearLoop(current));
     },
 
     clearLayer() {
@@ -588,17 +631,16 @@ export const useStudio = create<StudioState>()((set, get) => {
       const { project, selectedLayer } = get();
       const current = activeLoop(project);
       const layer = current.layers[selectedLayer];
-      if (layer && !isLayerEmpty(layer)) wipe(clearLayer(current, selectedLayer));
+      if (layer && !isLayerEmpty(layer)) replaceActiveLoop(clearLayer(current, selectedLayer));
     },
 
     undoLoop() {
-      endTouches();
-      const { undo, project } = get();
-      if (!undo || undo.slot !== project.activeSlot) return;
-      set({ undo: { slot: undo.slot, loop: activeLoop(project) } });
-      // Whatever is recorded next is a new recording, with its own Undo.
-      takeSlot = null;
-      replaceActiveLoop(undo.loop);
+      // The last thing done was to ask for another loop, and it has not come in yet.
+      if (!unqueue()) travel(undo);
+    },
+
+    redoLoop() {
+      travel(redo);
     },
 
     openBeat(project) {
@@ -606,20 +648,22 @@ export const useStudio = create<StudioState>()((set, get) => {
       keep(project);
       // At once: which song is open is remembered separately, and the two must agree.
       saveNow(project);
-      set({ undo: null, bar: 0 });
-      if (!engine) return;
-      engine.sequencer.setTempo(project.bpm);
-      engine.sequencer.setSwing(project.swing);
-      syncModes();
-      engine.sequencer.setPattern(mixLoop(activeLoop(project)), 'now');
-      dressPads();
+      setHistory(EMPTY_HISTORY);
+      set({ bar: 0 });
+      playBeat();
     },
   };
 });
 
-/** Whether Undo has something to take back in the loop on screen. */
-export function canUndoLoop(undo: LoopSnapshot | null, project: StudioProject): boolean {
-  return undo !== null && undo.slot === project.activeSlot;
+/** Whether a pad's sound is going round just now. Null for one that does not go round. Cheap enough for every frame. */
+export function padGoesRound(pad: number): boolean | null {
+  if (useStudio.getState().project.pads?.[pad]?.mode !== 'loop') return null;
+  return engine?.pads.sounding(pad) ?? false;
+}
+
+/** Whether Undo has something to take back. */
+export function canUndoLoop(undo: StudioProject | null, project: StudioProject): boolean {
+  return undo !== null && undo !== project;
 }
 
 /** Whether a slot's loop has been changed from the one it shipped with. */

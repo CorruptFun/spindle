@@ -610,6 +610,34 @@ describe('notes', () => {
     expect(app.tracks().openClipId).toBe(app.noteClips()[0]!.id);
   });
 
+  it('shows the notes of a recording while they are played, held ones as long as they are so far', async () => {
+    const app = await withInstrument();
+    app.tracks().setCursor(8);
+    expect(app.tracks().readNewNotes(app.trackId)).toEqual([]);
+    app.tracks().toggleRecord();
+    await app.beats(4);
+    app.tracks().playNote(48, 0.6);
+    await app.beats(1);
+    app.tracks().releaseNote(48);
+    app.tracks().playNote(50, 0.9);
+    await app.beats(2);
+    expect(app.tracks().readNewNotes(app.trackId)).toEqual([
+      { midi: 48, start: expect.closeTo(8), length: expect.closeTo(1), velocity: 0.6 },
+      { midi: 50, start: expect.closeTo(9), length: expect.closeTo(2), velocity: 0.9 },
+    ]);
+    // Looking does not end the note, and only its own track has it.
+    expect(app.tracks().readNewNotes('another')).toEqual([]);
+    await app.beats(1);
+    app.tracks().toggleRecord();
+    expect(app.tracks().readNewNotes(app.trackId)).toEqual([]);
+    expect(app.noteClips()[0]!.notes[1]!.length).toBeCloseTo(3);
+    expect(app.tracks().recorded).toEqual({
+      trackId: app.trackId,
+      midi: 48,
+      start: expect.closeTo(8),
+    });
+  });
+
   it('adds nothing when there is no room for a clip', async () => {
     const app = await start();
     const { tracks } = app.tracks().song;

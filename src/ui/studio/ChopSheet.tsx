@@ -54,13 +54,14 @@ const sayParts = (count: number): string => `${count} ${count === 1 ? 'part' : '
 const saySec = (sec: number): string => `${sec.toFixed(2)} s`;
 
 interface ChopPadProps {
+  pad: number;
   /** The sound to cut up: the stretch of its recording that the pad plays. */
   own: OwnPad;
   onDone: () => void;
 }
 
 /** A sound cut into parts, each for a pad of its own: at the hits in it, or evenly, and then by hand. */
-export function ChopPad({ own, onDone }: ChopPadProps) {
+export function ChopPad({ pad, own, onDone }: ChopPadProps) {
   const peaks = useTracks((state) => state.peaks.get(own.takeId) ?? null);
   const start = own.startSec;
   const end = start + own.lengthSec;
@@ -69,8 +70,14 @@ export function ChopPad({ own, onDone }: ChopPadProps) {
   const [failed, setFailed] = useState(false);
   const [way, setWay] = useState<Way>('hits');
   const [choice, setChoice] = useState(0);
-  const [even, setEven] = useState(PLAIN_EVEN);
-  const [cuts, setCuts] = useState<readonly number[]>([start, end]);
+  /** Each way keeps its own, with what was done to them by hand, while the other is looked at. */
+  const [made, setMade] = useState<Readonly<Record<Way, readonly number[]>>>({
+    hits: [start, end],
+    even: evenCuts(start, end, PLAIN_EVEN),
+  });
+  const cuts = made[way];
+  const count = cuts.length - 1;
+  const setCuts = (next: readonly number[]) => setMade((all) => ({ ...all, [way]: next }));
   const [chosen, setChosen] = useState<Chosen | null>(null);
 
   useEffect(() => {
@@ -102,12 +109,8 @@ export function ChopPad({ own, onDone }: ChopPadProps) {
       setChoices(found);
       setChoice(first);
       // One long sound has no hits to be cut at.
-      if (found.length === 1 && found[0]!.length <= 2) {
-        setWay('even');
-        setCuts(evenCuts(start, end, PLAIN_EVEN));
-      } else {
-        setCuts(found[first]!);
-      }
+      if (found.length === 1 && found[0]!.length <= 2) setWay('even');
+      setMade((all) => ({ ...all, hits: found[first]! }));
     };
     void listen();
     return () => {
@@ -138,8 +141,9 @@ export function ChopPad({ own, onDone }: ChopPadProps) {
           value={way}
           enabled={choices !== null}
           onChange={(next) => {
+            stopHearing();
+            setChosen(null);
             setWay(next);
-            recut(next === 'hits' ? choices![choice]! : evenCuts(start, end, even));
           }}
         />
         <div className={styles.many}>
@@ -151,11 +155,9 @@ export function ChopPad({ own, onDone }: ChopPadProps) {
             <Segments
               label="How many parts"
               options={EVEN}
-              value={even}
-              onChange={(parts) => {
-                setEven(parts);
-                recut(evenCuts(start, end, parts));
-              }}
+              // With a cut taken out it is none of these.
+              value={count}
+              onChange={(parts) => recut(evenCuts(start, end, parts))}
             />
           ) : (
             choices.length > 1 && (
@@ -166,7 +168,10 @@ export function ChopPad({ own, onDone }: ChopPadProps) {
                 min={0}
                 max={choices.length - 1}
                 step={1}
-                say={(index) => sayParts((choices[index]?.length ?? 1) - 1)}
+                // By hand there can be more or fewer than were found.
+                say={(index) =>
+                  sayParts(index === choice ? count : (choices[index]?.length ?? 1) - 1)
+                }
                 onChange={(index) => {
                   setChoice(index);
                   recut(choices[index]!);
@@ -191,7 +196,12 @@ export function ChopPad({ own, onDone }: ChopPadProps) {
         onCuts={setCuts}
         onChoose={setChosen}
       />
-      <Pads own={own} cuts={cuts} ready={choices !== null} onDone={onDone} />
+      {own.reverse && (
+        <p className={sheet.note}>
+          It plays backwards, and so do its parts. The first one is on the right.
+        </p>
+      )}
+      <Pads pad={pad} own={own} cuts={cuts} ready={choices !== null} onDone={onDone} />
     </>
   );
 }
@@ -230,12 +240,15 @@ function Cuts({ own, cuts, chosen, busy, onCuts, onChoose }: CutsProps) {
     middle.current = null;
   }, [zoom]);
 
+  /** Which part it is of what is heard, and so on the pads: backwards the last one comes first. */
+  const orderOf = (index: number): number => (own.reverse ? cuts.length - 2 - index : index);
+
   const place = (sec: number): string => `${((sec - start) / own.lengthSec) * 100}%`;
 
   const hear = (index: number, from: readonly number[] = cuts) => {
     const audio = padDesk().audioOf(own.takeId);
     // As loud against each other as they will be on their pads.
-    const part = chop(own.takeId, from, own.name, 1, audio)[index];
+    const part = chop(own, from, 1, audio)[orderOf(index)];
     if (part && hearSound(part, () => setHeard((now) => (now === index ? null : now)))) {
       useStudio.getState().stop();
       setHeard(index);
@@ -305,7 +318,7 @@ function Cuts({ own, cuts, chosen, busy, onCuts, onChoose }: CutsProps) {
       ? 'Tap a part to hear it.'
       : isCut
         ? `Cut at ${saySec((cuts[chosen.index] ?? start) - start)}`
-        : `Part ${chosen.index + 1} · ${saySec((cuts[chosen.index + 1] ?? end) - (cuts[chosen.index] ?? start))}`;
+        : `Part ${orderOf(chosen.index) + 1} · ${saySec((cuts[chosen.index + 1] ?? end) - (cuts[chosen.index] ?? start))}`;
   return (
     <div className={styles.cuts} data-busy={busy}>
       <div className={styles.frame} ref={frame}>
@@ -325,7 +338,7 @@ function Cuts({ own, cuts, chosen, busy, onCuts, onChoose }: CutsProps) {
                 style={{ left: place(from), right: `calc(100% - ${place(cuts[index + 1]!)})` }}
                 data-heard={heard === index}
                 aria-pressed={chosen?.what === 'part' && chosen.index === index}
-                aria-label={`Part ${index + 1}, ${saySec(cuts[index + 1]! - from)}`}
+                aria-label={`Part ${orderOf(index) + 1}, ${saySec(cuts[index + 1]! - from)}`}
                 onClick={() => {
                   if (busy) return;
                   onChoose({ what: 'part', index });
@@ -406,6 +419,8 @@ function Cuts({ own, cuts, chosen, busy, onCuts, onChoose }: CutsProps) {
 }
 
 interface PadsProps {
+  /** Where the sound that is cut up is now. */
+  pad: number;
   own: OwnPad;
   cuts: readonly number[];
   ready: boolean;
@@ -413,7 +428,7 @@ interface PadsProps {
 }
 
 /** Which pads the parts take, and putting them there. */
-function Pads({ own, cuts, ready, onDone }: PadsProps) {
+function Pads({ pad, own, cuts, ready, onDone }: PadsProps) {
   const chopToPads = usePads((state) => state.chopToPads);
   const busy = usePads((state) => state.busyPad !== null);
   const pads = useStudio((state) => state.project.pads);
@@ -423,8 +438,8 @@ function Pads({ own, cuts, ready, onDone }: PadsProps) {
   const [asking, setAsking] = useState(false);
   const count = cuts.length - 1;
   const first = useMemo(
-    () => (picked === null ? rowFor(pads, bank, count) : Math.min(picked, PAD_COUNT - count)),
-    [picked, pads, bank, count],
+    () => (picked === null ? rowFor(pads, bank, count, pad) : Math.min(picked, PAD_COUNT - count)),
+    [picked, pads, bank, count, pad],
   );
   const inTheWay = namesOnPads(pads, first, count);
 
@@ -432,7 +447,7 @@ function Pads({ own, cuts, ready, onDone }: PadsProps) {
     setAsking(false);
     stopHearing();
     const before = useStudio.getState().project.pads;
-    await chopToPads(own.takeId, cuts, first, own.name);
+    await chopToPads(own, cuts, first);
     // Otherwise it has been said why not.
     if (useStudio.getState().project.pads === before) return;
     onDone();
@@ -452,7 +467,6 @@ function Pads({ own, cuts, ready, onDone }: PadsProps) {
       </div>
       {choosing && (
         <Opened>
-          {' '}
           <PadChoice
             label="First pad"
             chosen={first}
@@ -468,9 +482,8 @@ function Pads({ own, cuts, ready, onDone }: PadsProps) {
         <div className={sheet.ask} role="alertdialog" aria-label="Replace what is on these pads?">
           <p>
             {inTheWay.length === 1
-              ? `${listNames(inTheWay)} is on one of these pads. Its`
-              : `${listNames(inTheWay)} are on these pads. Their`}{' '}
-            trim and settings cannot be brought back.
+              ? `${listNames(inTheWay)} is on one of these pads. Undo brings it back.`
+              : `${listNames(inTheWay)} are on these pads. Undo brings them back.`}
           </p>
           <div className={sheet.line}>
             <WordButton autoFocus onClick={() => setAsking(false)}>

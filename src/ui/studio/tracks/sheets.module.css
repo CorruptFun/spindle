@@ -5,6 +5,13 @@
   gap: var(--space-5);
 }
 
+/* A phone on its side. */
+@media (max-height: 480px) {
+  .stack {
+    gap: var(--space-3);
+  }
+}
+
 .label {
   display: block;
   margin-bottom: var(--space-2);
@@ -59,6 +66,11 @@
   border-radius: var(--radius-control);
   background: var(--panel-raised);
   font-size: var(--text-s);
+}
+
+/* The app's own, behind the sheet: once is enough. */
+:global(body[data-notice-in-sheet='true'] [role='alert']:not(dialog *)) {
+  visibility: hidden;
 }
 
 .field {

@@ -95,15 +95,8 @@ afterAll(() => {
 });
 
 beforeEach(() => {
-  studio().stop();
-  useStudio.setState({
-    project: defaultProject(),
-    undo: null,
-    selectedPad: 0,
-    selectedLayer: 0,
-    bar: 0,
-  });
-  sequencer.setPattern(mix());
+  studio().openBeat(defaultProject());
+  useStudio.setState({ selectedPad: 0, selectedLayer: 0 });
 });
 
 describe('editing a step in the grid', () => {
@@ -163,9 +156,10 @@ describe('editing a step in the grid', () => {
     expect(studio().selectedPad).toBe(0);
   });
 
-  it('is not something Undo takes back, like any step edit', () => {
+  it('is something Undo takes back, like any step edit', () => {
+    const { project } = studio();
     studio().toggleStepAt(pad('snare'), 9);
-    expect(studio().undo).toBeNull();
+    expect(studio().undo).toBe(project);
   });
 });
 
@@ -183,11 +177,11 @@ describe('clearing a loop', () => {
     expect(loopsEqual(studio().project.slots[1]!, factory(1))).toBe(true);
   });
 
-  it('is undone by Undo, and put back by a second Undo', () => {
+  it('is undone by Undo, and put back by Redo', () => {
     studio().clearLoop();
     studio().undoLoop();
     expect(loopsEqual(loop(), factory(0))).toBe(true);
-    studio().undoLoop();
+    studio().redoLoop();
     expect(isLoopEmpty(loop())).toBe(true);
   });
 
@@ -223,15 +217,13 @@ describe('resetting a loop', () => {
 });
 
 describe('Undo', () => {
-  it('belongs to the loop it was made in', () => {
+  it('goes back to the loop it was made in before it takes something back there', () => {
     studio().clearLoop();
     studio().selectSlot(1);
-    expect(canUndoLoop(studio().undo, studio().project)).toBe(false);
-    studio().undoLoop();
-    expect(loopsEqual(loop(), factory(1))).toBe(true);
-
-    studio().selectSlot(0);
     expect(canUndoLoop(studio().undo, studio().project)).toBe(true);
+    studio().undoLoop();
+    expect(studio().project.activeSlot).toBe(0);
+    expect(isLoopEmpty(loop())).toBe(true);
     studio().undoLoop();
     expect(loopsEqual(loop(), factory(0))).toBe(true);
   });
@@ -321,10 +313,12 @@ describe('recording', () => {
     expect(loopsEqual(loop(), firstTake)).toBe(true);
   });
 
-  it('brings back the loop from before a Clear pressed while recording', () => {
+  it('takes back what was recorded after a Clear first, and then the Clear', () => {
     studio().toggleRecord();
     studio().clearLoop();
     hit(2, 3);
+    studio().undoLoop();
+    expect(isLoopEmpty(loop())).toBe(true);
     studio().undoLoop();
     expect(loopsEqual(loop(), factory(0))).toBe(true);
   });
@@ -383,8 +377,6 @@ describe('layers', () => {
     expect(sequencer.pattern.lanes[kick]!.every((v) => v === 0)).toBe(true);
     // The hits are still there, just not played.
     expect(loop().layers[0]!.pattern.lanes[kick]![0]).toBeGreaterThan(0);
-    // Not an Undo point.
-    expect(studio().undo).toBeNull();
 
     studio().selectLayer(0);
     expect(loop().layers[0]!.muted).toBe(false);
@@ -420,7 +412,7 @@ describe('layers', () => {
 
     studio().undoLoop();
     expect(loopsEqual(loop(), factory(0))).toBe(true);
-    studio().undoLoop();
+    studio().redoLoop();
     expect(isLayerEmpty(loop().layers[2]!)).toBe(true);
   });
 
@@ -431,10 +423,12 @@ describe('layers', () => {
     expect(studio().undo).toBe(undo);
   });
 
-  it('keeps a layer cleared during a recording with that take: one Undo for both', () => {
+  it('takes back what was recorded after a layer was cleared before it brings the layer back', () => {
     studio().toggleRecord();
     studio().clearLayer();
     hit(pad('tom'), 7);
+    studio().undoLoop();
+    expect(isLayerEmpty(loop().layers[0]!)).toBe(true);
     studio().undoLoop();
     expect(loopsEqual(loop(), factory(0))).toBe(true);
   });

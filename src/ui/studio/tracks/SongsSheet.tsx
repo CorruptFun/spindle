@@ -39,6 +39,18 @@ function Songs({ onClose }: { onClose: () => void }) {
   const saveProject = useTracks((state) => state.saveProject);
   const openProject = useTracks((state) => state.openProject);
   const [saved, setSaved] = useState(false);
+  /** The song that has just been made as a copy, while it is the open one. */
+  const [copied, setCopied] = useState<{ id: string; of: string } | null>(null);
+  const [copying, setCopying] = useState(false);
+
+  const duplicate = async () => {
+    if (copying) return;
+    setCopying(true);
+    await duplicateSong();
+    setCopying(false);
+    const open = useTracks.getState().song.id;
+    if (open !== id) setCopied({ id: open, of: name });
+  };
 
   const saveFile = async () => {
     setSaved(false);
@@ -87,15 +99,22 @@ function Songs({ onClose }: { onClose: () => void }) {
         <label className={styles.label} htmlFor="song-name">
           This song
         </label>
-        <NameField key={id} id="song-name" name={name} onRename={renameSong} />
+        <NameField key={id} id="song-name" name={name} onRename={renameSong} saysFull />
         {asking === id ? (
           ask(id, name)
         ) : (
           <div className={styles.line} style={{ marginTop: 'var(--space-2)' }}>
-            <WordButton onClick={() => void duplicateSong()}>Duplicate</WordButton>
+            <WordButton enabled={!copying} onClick={() => void duplicate()}>
+              Duplicate
+            </WordButton>
             <WordButton onClick={() => setAsking(id)}>Delete</WordButton>
           </div>
         )}
+        <p className={copied?.id === id ? styles.under : undefined} role="status">
+          {copied?.id === id
+            ? `This is the copy, and it is open now. “${copied.of}” is under Other songs.`
+            : ''}
+        </p>
       </div>
 
       <div>

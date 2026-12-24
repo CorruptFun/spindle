@@ -69,7 +69,8 @@ The app runs entirely on your device.
 - **It talks to one address only:** the site it is served from, to download the app itself.
   A content security policy tells the browser to block everything else, and a lint rule fails
   the build if network code is added.
-- **It stores five things, on your device only:** the room and skill level you last chose, the
+- **It stores five things, on your device only:** the room, the side of the Studio and the skill
+  level you last chose, the
   songs you make in the Studio with their recordings and the files you add to them, the sounds you
   keep in your own library there, how your
   microphone's timing is corrected, and in the Piano room your settings and the stars you have

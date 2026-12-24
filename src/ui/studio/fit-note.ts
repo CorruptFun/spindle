@@ -1,12 +1,24 @@
 import { LEAST_STRETCH, MOST_STRETCH } from '@/analysis/stretch';
 import { guessBeats } from '@/studio/pads';
-import type { OwnPad } from '@/studio/types';
+import { FIT_BEATS, type OwnPad } from '@/studio/types';
 
 type Fitted = Pick<OwnPad, 'lengthSec' | 'semitones' | 'fitBeats'>;
 
 /** As it is heard: higher is shorter. */
 const heardSec = ({ lengthSec, semitones }: Fitted): number => lengthSec * 2 ** (-semitones / 12);
-const beats = (count: number): string => `${count} ${count === 1 ? 'beat' : 'beats'}`;
+const short = (count: number): string => String(Number(count.toFixed(2)));
+export const beats = (count: number): string => `${short(count)} ${count === 1 ? 'beat' : 'beats'}`;
+
+export const NO_FIT = 0;
+
+/** The beats to choose from. A part of a loop lasts its share of the loop's, which is then one of them. */
+export function fitChoices(now: number | null): readonly { value: number; name: string }[] {
+  const all = new Set<number>([...FIT_BEATS, ...(now === null ? [] : [now])]);
+  return [
+    { value: NO_FIT, name: 'Off' },
+    ...[...all].sort((a, b) => a - b).map((value) => ({ value, name: short(value) })),
+  ];
+}
 
 /** The number of beats a sound was most likely meant to last. */
 export function likelyBeats(sound: Fitted, bpm: number): number {

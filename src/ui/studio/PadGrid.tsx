@@ -9,13 +9,14 @@ import {
 import type { KeyboardEvent, MouseEvent, PointerEvent, Ref } from 'react';
 import { BANK_SIZE } from '@/engine/sampler/types';
 import { usePads } from '@/state/pads';
-import { useStudio } from '@/state/studio';
+import { padGoesRound, useStudio } from '@/state/studio';
 import { familyStyle } from '@/ui/theme/family-colors';
 import { heldPads } from './held-pads';
 import { padLight } from './pad-light';
 import { bankOf, spokenPad, type NamedPad } from './pad-names';
 import styles from './PadGrid.module.css';
-import { useSamplerView } from './sampler-view';
+import { PadName } from './PadName';
+import { askForSound } from './sampler-view';
 import { Icon } from './tracks/icons';
 import { useGlowLoop } from './use-glow-loop';
 import { useShownBank } from './use-named-pads';
@@ -87,6 +88,8 @@ export function PadGrid({
   const touchedAt = useRef<number[]>([]);
   /** The light level on screen by place, so unchanged pads are not written. */
   const shown = useRef<number[]>([]);
+  /** Whether what is on each place is going round, for those that a tap starts and stops. */
+  const going = useRef<(boolean | null)[]>([]);
   const lastKeyHit = useRef(-Infinity);
 
   const paint = (place: number, level: number) => {
@@ -96,10 +99,22 @@ export function PadGrid({
     if (light) light.style.opacity = level.toString();
   };
 
+  /** A pad that goes round is a switch, and says whether it is on. */
+  const say = (place: number, isGoing: boolean | null) => {
+    if ((going.current[place] ?? null) === isGoing) return;
+    going.current[place] = isGoing;
+    const cell = cells.current[place];
+    if (isGoing === null) cell?.removeAttribute('aria-pressed');
+    else cell?.setAttribute('aria-pressed', String(isGoing));
+  };
+
   const wake = useGlowLoop((now) => {
     let lit = false;
     for (let place = 0; place < BANK_SIZE; place++) {
       const pad = first + place;
+      const isGoing = padGoesRound(pad);
+      say(place, isGoing);
+      if (isGoing) lit = true;
       const level =
         pad === recordingPad
           ? padLight(Math.max(LISTENING_LIGHT, readInputLevel() * INPUT_GAIN), Infinity)
@@ -171,13 +186,8 @@ export function PadGrid({
   /** The way to put a sound on an empty pad, or to end the one it is waiting for. */
   const fill = (pad: number) => {
     const { recordingPad: waiting, stopRecordingPad } = usePads.getState();
-    if (waiting !== null) {
-      if (waiting === pad) void stopRecordingPad();
-      return;
-    }
-    // A finger that missed while a beat is being played in should not be answered with a sheet.
-    if (useStudio.getState().recording) useStudio.getState().selectPad(pad);
-    else useSamplerView.getState().show('pad', pad);
+    if (waiting === pad) void stopRecordingPad();
+    else askForSound(pad);
   };
 
   // Made again on every render, so a hit from outside always reaches the latest `onHit`.
@@ -278,7 +288,11 @@ export function PadGrid({
                 {(keyCap !== undefined || nameOnPad) && (
                   <span className={styles.legend}>
                     {keyCap !== undefined && <span className={styles.keyCap}>{keyCap}</span>}
-                    {nameOnPad && <span className={styles.face}>{pad.name}</span>}
+                    {nameOnPad && (
+                      <span className={styles.face}>
+                        <PadName name={pad.name} />
+                      </span>
+                    )}
                   </span>
                 )}
                 {pad.empty && index !== recordingPad && (
@@ -290,7 +304,7 @@ export function PadGrid({
               </span>
               {showNames && !compact && (
                 <span className={styles.name} aria-hidden="true">
-                  {pad.name}
+                  <PadName name={pad.name} />
                 </span>
               )}
             </button>

@@ -115,6 +115,7 @@ import {
 import { beatToWrite } from '@/studio/project';
 import type { OwnPad } from '@/studio/types';
 import { useBooth } from './booth';
+import { editRuns } from './edit-runs';
 import { createInstruments } from './instruments';
 import { renderWith, songMaster } from './master';
 import { onPadSounds, padAudioChanged, padSounds, readPadAudioFrom } from './pad-sounds';
@@ -128,8 +129,9 @@ import {
   type Job,
   type SoundForRender,
 } from './song-files';
+import { useSettings } from './settings';
 import { songSounds, type SoundDesk } from './song-sounds';
-import { beatOwner, setBeatOwner, stopKeepingBeat, useStudio } from './studio';
+import { beatHistoryUses, beatOwner, setBeatOwner, stopKeepingBeat, useStudio } from './studio';
 import {
   followTakes,
   hasTakes,
@@ -156,8 +158,6 @@ const TIMING_KEY = `${BRAND.storagePrefix}.studio.timing`;
 const SAVE_DELAY_MS = 400;
 /** A tempo being dragged settles for this long before a playing song starts again at the new one. */
 const TEMPO_SETTLE_MS = 150;
-/** Fader moves closer together than this are one step to undo. */
-const RUN_MS = 1000;
 /** Audio is handed to the device in pieces of this many frames, so that no single write is huge. */
 const WRITE_FRAMES = 480_000;
 const LOCK_WAIT_MS = 2000;
@@ -251,7 +251,7 @@ let store: SongStore | null = null;
 const audio = new Map<string, AudioBuffer>();
 const loadingAudio = new Map<string, Promise<boolean>>();
 let history: History = EMPTY_HISTORY;
-let lastRunAt = 0;
+const joinsRun = editRuns();
 /** The browser is asking about the microphone. */
 let opening: Promise<boolean> | null = null;
 let session: Session | null = null;
@@ -718,9 +718,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
 
   /** Edits in quick succession with the same `run` are one step to undo. */
   const rememberNow = (run: string | null): void => {
-    const now = Date.now();
-    if (now - lastRunAt > RUN_MS) history = { ...history, run: null };
-    lastRunAt = now;
+    if (!joinsRun()) history = { ...history, run: null };
     history = remember(history, stepNow(), run);
     showHistory();
   };
@@ -877,7 +875,9 @@ export const useTracks = create<TracksState>()((set, get, self) => {
   const holdOneSpare = (takeId: string): void => {
     const inUse = takesInUse();
     if (inUse.has(takeId) || takeId === spare) return;
-    if (spare !== null && !inUse.has(spare) && !onTheWay.includes(spare)) letGoOf(spare);
+    const isWanted = (id: string): boolean =>
+      inUse.has(id) || onTheWay.includes(id) || unstored.has(id) || beatHistoryUses(id);
+    if (spare !== null && !isWanted(spare)) letGoOf(spare);
     spare = takeId;
   };
 
@@ -937,6 +937,28 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       await store.discardTake(take.id).catch(() => undefined);
       throw error;
     }
+  };
+
+  /**
+   * Try once more to keep the recordings that the device refused, now that there
+   * may be room. Whether that worked for one: it is kept once the song is saved.
+   */
+  const storeRefused = async (): Promise<boolean> => {
+    let some = false;
+    for (const id of [...unstored]) {
+      const take = get().song.takes.find((each) => each.id === id);
+      const sound = takeInMemory(id);
+      if (!take || !sound) continue;
+      try {
+        await storeTake(take, sound.channels);
+      } catch {
+        break;
+      }
+      unstored.delete(id);
+      unlisted.add(id);
+      some = true;
+    }
+    return some;
   };
 
   /** What is recorded or added now is gone when the app closes. */
@@ -1146,11 +1168,10 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     }, waitSec * 1000);
   };
 
-  /** A key that was down in a recording has come up. */
-  const endHeld = (current: NoteSession, midi: number, at: number): void => {
+  /** What a key that is down in a recording has become, were it to come up now. */
+  const heldNote = (current: NoteSession, midi: number, at: number): Omit<Note, 'id'> | null => {
     const held = current.held.get(midi);
-    if (!held || !engine) return;
-    current.held.delete(midi);
+    if (!held || !engine) return null;
     const { round } = current;
     let { start } = held;
     let end = at;
@@ -1164,7 +1185,14 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       end = Math.min(end, round.end);
     }
     const length = Math.max(MIN_NOTE_BEATS, end - start);
-    current.played.push({ midi, start, length, velocity: held.velocity });
+    return { midi, start, length, velocity: held.velocity };
+  };
+
+  /** A key that was down in a recording has come up. */
+  const endHeld = (current: NoteSession, midi: number, at: number): void => {
+    const note = heldNote(current, midi, at);
+    current.held.delete(midi);
+    if (note) current.played.push(note);
   };
 
   const finishNotes = (): void => {
@@ -1187,11 +1215,12 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     );
     if (!change(laid)) return;
     // Every clip the notes fell on is now one: the clip with the first of them.
-    const first = Math.min(...current.played.map((note) => note.start));
+    const first = current.played.reduce((a, b) => (b.start < a.start ? b : a));
     const clip = laid
       .find((track) => track.id === current.trackId)
-      ?.clips.find((each) => clipEnd(each, beat().bpm) > first);
+      ?.clips.find((each) => clipEnd(each, beat().bpm) > first.start);
     if (!clip) return;
+    set({ recorded: { trackId: current.trackId, midi: first.midi, start: first.start } });
     get().selectClip(clip.id);
     // The clip whose notes were open may have been joined to the one before it.
     if (openClipId !== null && get().openClipId === null) get().openNotes(clip.id);
@@ -1774,6 +1803,12 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       return true;
     },
 
+    holdTake(take, channels) {
+      holdAudio(take.id, channels, take.sampleRate);
+      set({ song: { ...get().song, takes: [...get().song.takes, take] } });
+      unstored.add(take.id);
+    },
+
     async save() {
       if (await saveNow()) remindNotKept();
     },
@@ -1838,7 +1873,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
 
   const state: TracksState = {
     ready: false,
-    view: 'beat',
+    view: useSettings.getState().studioView,
     song: newSong(FIRST_SONG),
     songs: [],
     lasting: true,
@@ -1848,6 +1883,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     recordingTrackId: null,
     recordingStart: 0,
     recordingRound: null,
+    recorded: null,
     cursor: 0,
     click: false,
     selectedTrackId: null,
@@ -1885,6 +1921,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       if (view === 'beat') get().leave();
       else useStudio.getState().stop();
       set({ view });
+      useSettings.getState().setStudioView(view);
       if (view === 'tracks') sync();
     },
 
@@ -2615,6 +2652,12 @@ export const useTracks = create<TracksState>()((set, get, self) => {
         notify('That recording is being used just now. Wait a moment, then try again.');
         return;
       }
+      if (beatHistoryUses(takeId)) {
+        notify(
+          'Undo in Beat could still bring back a pad that plays that recording. It can be deleted once the app has been closed and opened again.',
+        );
+        return;
+      }
       if (historyUses(history, takeId)) {
         notify(
           'Undo could still bring back a clip or a track that uses that recording. It can be deleted once the app has been closed and opened again.',
@@ -2750,8 +2793,9 @@ export const useTracks = create<TracksState>()((set, get, self) => {
           notify('That song could not be deleted. Try again.');
         }
         // There may be room for it now.
+        const kept = await storeRefused();
         if (isNew) await saveNow();
-        else if (!wasSaved && (await saveAll()))
+        else if ((!wasSaved || kept) && (await saveAll()))
           notify(`There is room again: “${get().song.name}” is saved.`);
       }),
 
@@ -2852,6 +2896,13 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     readTrackLevel: (id) => engine?.song.stripLevel(id) ?? 0,
     readTrackSqueeze: (id) => engine?.song.stripSqueeze(id) ?? 0,
     readMasterLevel: () => engine?.mixer.masterLevel() ?? 0,
+    readNewNotes(trackId) {
+      if (!noteSession || noteSession.trackId !== trackId) return [];
+      const { held, played } = noteSession;
+      const at = get().readPosition();
+      const down = [...held.keys()].flatMap((midi) => heldNote(noteSession!, midi, at) ?? []);
+      return [...played, ...down];
+    },
     readInputLevel: () => (microphone?.isOpen ? microphone.level() : 0),
     readExportProgress: () => rendering?.progress() ?? 0,
   };

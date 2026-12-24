@@ -3,7 +3,14 @@ import type { SungTake } from '@/state/tracks-types';
 import { addAudioTrack, newSong, setPin, setTuning } from '@/studio/tracks';
 import type { AudioClip, AudioTrack } from '@/studio/tracks/types';
 import { PITCH_HEIGHT, pitchTop } from '../roll/roll-geometry';
-import { barsOf, noteBeside, placeInWords, snapPitch, soundLine } from './voice-geometry';
+import {
+  barsOf,
+  noteBeside,
+  openingTop,
+  placeInWords,
+  snapPitch,
+  soundLine,
+} from './voice-geometry';
 
 /** At 120 a beat is half a second. */
 const BPM = 120;
@@ -40,6 +47,27 @@ const tracks = addAudioTrack(newSong('t').tracks, 'voice');
 const trackOf = (all: typeof tracks) => all.find(({ id }) => id === 'voice') as AudioTrack;
 const plain = trackOf(tracks);
 const C_MAJOR = [0, 2, 4, 5, 7, 9, 11];
+
+describe('where the panel opens', () => {
+  /** How many rows are free over the highest and under the lowest. */
+  const free = (pitches: number[], rows: number) => {
+    const top = openingTop(pitches, rows * PITCH_HEIGHT);
+    const over = (pitchTop(Math.max(...pitches)) - top) / PITCH_HEIGHT;
+    return [over, rows - over - (Math.max(...pitches) - Math.min(...pitches) + 1)];
+  };
+
+  it('has the notes in the middle where there is room', () => {
+    expect(free([57, 60, 64], 20)).toEqual([6, 6]);
+  });
+
+  it('leaves room over the highest note, to drag it up into', () => {
+    expect(free([57, 64], 14)).toEqual([4.5, 1.5]);
+    expect(free([57, 64], 11)).toEqual([3, 0]);
+    // However little there is: the lowest notes are not worth that.
+    expect(free([57, 64], 7)[0]).toBe(2);
+    expect(free([40, 76], 11)[0]).toBe(2);
+  });
+});
 
 describe('the bars of a sung line', () => {
   it('stand where the notes are heard in the song, on what was sung', () => {

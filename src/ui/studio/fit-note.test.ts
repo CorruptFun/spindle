@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PLAIN_PAD } from '@/studio/types';
-import { fitNote, likelyBeats } from './fit-note';
+import { fitChoices, fitNote, likelyBeats } from './fit-note';
 
 const sound = (lengthSec: number, fitBeats: number | null, semitones = 0) => ({
   ...PLAIN_PAD,
@@ -24,6 +24,21 @@ describe('a sound that is to last so many beats', () => {
     expect(fitNote(sound(0.5, null), 120)).toBe('Now 1 beat long.');
     expect(fitNote(sound(1.9, 4), 120)).toBe('Lasts 4 beats at any tempo, at the same pitch.');
     expect(fitNote(sound(0.5, 1), 120)).toBe('Lasts 1 beat at any tempo, at the same pitch.');
+  });
+
+  it('says the share of a beat that a part of a loop lasts', () => {
+    expect(fitNote(sound(0.25, 0.5), 120)).toBe('Lasts 0.5 beats at any tempo, at the same pitch.');
+    expect(fitNote(sound(0.7, 1.392), 120)).toBe(
+      'Lasts 1.39 beats at any tempo, at the same pitch.',
+    );
+  });
+
+  it('can be chosen among the others when it lasts such a share', () => {
+    const names = (fitBeats: number | null) => fitChoices(fitBeats).map(({ name }) => name);
+    expect(names(null)).toEqual(['Off', '1', '2', '4', '8', '16']);
+    expect(names(4)).toEqual(names(null));
+    expect(names(0.5)).toEqual(['Off', '0.5', '1', '2', '4', '8', '16']);
+    expect(fitChoices(1.392)[2]).toEqual({ value: 1.392, name: '1.39' });
   });
 
   it('says when that is too far', () => {

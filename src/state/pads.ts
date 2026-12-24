@@ -8,7 +8,7 @@ import { StoreFullError } from '@/library/song-store-types';
 import { pickAudioFiles } from '@/sources/local';
 import { TrackLoadError } from '@/sources/types';
 import { KITS } from '@/studio';
-import { chop, freeGroup, tidyCuts } from '@/studio/chop';
+import { chop, freeGroup, tidyCuts, type ChopSource } from '@/studio/chop';
 import { MAX_PAD_SEC, MIN_PAD_SEC, nextFreePad, soundEnd, soundStart } from '@/studio/pads';
 import { findClip, freeName, isAudioClip, newId, takeSeconds, type Take } from '@/studio/tracks';
 import { PLAIN_PAD, type OwnPad } from '@/studio/types';
@@ -34,6 +34,8 @@ export interface PadDesk {
   readFile: (file: File) => Promise<{ take: Take; channels: Audio }>;
   /** Keep a whole take on the device and in the song. False when another song was opened meanwhile. */
   addTake: (take: Take, channels: Audio) => Promise<boolean>;
+  /** Have a take that the device refused in the song all the same, as long as the app is open. */
+  holdTake: (take: Take, channels: Audio) => void;
   save: () => Promise<void>;
   /**
    * Have the microphone, with everything quiet. Resolves to the sample rate it
@@ -64,6 +66,8 @@ export interface PadsState {
    */
   samplePad: () => Promise<void>;
   stopRecordingPad: () => Promise<void>;
+  /** Stop, and throw away what was heard. */
+  cancelRecordingPad: () => Promise<void>;
   /** Asks for a file when none is given. */
   importPad: (pad: number, file?: File) => Promise<void>;
   /** A stretch of a recording of the song, from the first sound in it. */
@@ -76,19 +80,14 @@ export interface PadsState {
   ) => Promise<void>;
   clipToPad: (clipId: string, pad: number) => Promise<void>;
   /**
-   * Put the parts of a recording between the cuts on one pad after another, and
-   * show the first. Cuts are seconds into the recording, one more than there
+   * Put the parts of a sound between the cuts on one pad after another, and
+   * show the first. Cuts are seconds into its recording, one more than there
    * are parts. Whatever is on those pads is replaced: ask first.
    */
-  chopToPads: (
-    takeId: string,
-    cuts: readonly number[],
-    firstPad: number,
-    name: string,
-  ) => Promise<void>;
+  chopToPads: (source: ChopSource, cuts: readonly number[], firstPad: number) => Promise<void>;
   /** A pad's own sound with its settings on another pad. What was there comes here in its place. */
   movePad: (from: number, to: number) => void;
-  /** The same sound on another pad as well. Whatever is there is replaced: ask first. */
+  /** The same sound on another pad as well, without going there. Whatever is there is replaced: ask first. */
   copyPad: (from: number, to: number) => void;
   /** Heard as soon as it settles. */
   changePad: (pad: number, change: Partial<Omit<OwnPad, 'takeId'>>) => void;
@@ -109,7 +108,15 @@ const HEAR_AFTER_MS = 150;
 /** Quieter than this everywhere is a microphone that heard nothing. */
 const HEARD_LEVEL = 0.002;
 
+/** What is turned, dragged or typed: changes of one of these in a row are one step for Undo. */
+const TURNED: readonly string[] = ['name', 'startSec', 'lengthSec', 'semitones', 'level'];
+
 const NOT_READY = 'The songs on this device are still being read. Try again in a moment.';
+
+const NO_ROOM_FOR_IT =
+  'There is no room left on this device. The sound is on its pad but not kept: it is gone when the app closes. Delete a song you do not need and it is kept, or save this one as a file, in Songs.';
+const NOT_WRITTEN =
+  'That sound could not be saved on this device. It is on its pad, but gone when the app closes. Save the song as a file, in Songs, before that.';
 
 interface Recording {
   readonly pad: number;
@@ -122,6 +129,8 @@ interface Recording {
   /** On the page's clock. Null while the browser is asking for the microphone. */
   startedAt: number | null;
   finishing: Promise<void> | null;
+  /** Nobody wants it: nothing of it is kept. */
+  dropped: boolean;
 }
 
 let current: Recording | null = null;
@@ -204,7 +213,8 @@ export const usePads = create<PadsState>()((set, get) => {
     const desk = padDesk();
     try {
       await desk.closeLine();
-      if (mine.startedAt === null) return;
+      if (mine.startedAt === null || mine.dropped) return;
+      const songId = useTracks.getState().song.id;
       const { sampleRate } = mine;
       const samples = whole(mine);
       if (!isHeard([samples])) {
@@ -222,18 +232,24 @@ export const usePads = create<PadsState>()((set, get) => {
         channels: 1,
         createdAt: Date.now(),
       };
-      if (!(await desk.addTake(take, [samples]))) return;
+      let problem: string | null = null;
+      try {
+        if (!(await desk.addTake(take, [samples]))) return;
+      } catch (error) {
+        if (useTracks.getState().song.id !== songId) throw error;
+        // It cannot be played again just like that, so it is on its pad for as long as that goes.
+        desk.holdTake(take, [samples]);
+        problem = error instanceof StoreFullError ? NO_ROOM_FOR_IT : NOT_WRITTEN;
+      }
       const startSec = soundStart([samples], sampleRate);
       const lengthSec = Math.max(MIN_PAD_SEC, soundEnd([samples], sampleRate) - startSec);
       put(mine.pad, { takeId: take.id, name, startSec, lengthSec });
       if (mine.show) useStudio.getState().selectPad(mine.pad);
       await desk.save();
-    } catch (error) {
-      notify(
-        error instanceof StoreFullError
-          ? 'There is no room left on this device, so that sound was not kept. Delete a song you do not need, then record it again.'
-          : 'That sound could not be kept. Try recording it again.',
-      );
+      // Last, for it says the most.
+      if (problem !== null) notify(problem);
+    } catch {
+      notify('That sound could not be kept. Try recording it again.');
     } finally {
       current = null;
       desk.release();
@@ -268,6 +284,7 @@ export const usePads = create<PadsState>()((set, get) => {
       sampleRate: 0,
       startedAt: null,
       finishing: null,
+      dropped: false,
     };
     current = mine;
     set({ recordingPad: pad });
@@ -313,6 +330,12 @@ export const usePads = create<PadsState>()((set, get) => {
       if (!current) return Promise.resolve();
       current.finishing ??= finish(current);
       return current.finishing;
+    },
+
+    cancelRecordingPad() {
+      // Once it has been stopped it is on its way to the pad: from there Undo takes it off.
+      if (current && !current.finishing) current.dropped = true;
+      return get().stopRecordingPad();
     },
 
     async importPad(pad, file) {
@@ -383,8 +406,8 @@ export const usePads = create<PadsState>()((set, get) => {
       await get().padFromTake(pad, clip.takeId, clip.offsetSec, clip.lengthSec);
     },
 
-    async chopToPads(takeId, cuts, firstPad, name) {
-      const take = takeOf(takeId);
+    async chopToPads(source, cuts, firstPad) {
+      const take = takeOf(source.takeId);
       if (!take || !isPad(firstPad) || !free()) return;
       const audio = await audioFor(take, firstPad);
       if (!audio) return;
@@ -393,7 +416,7 @@ export const usePads = create<PadsState>()((set, get) => {
       const inside = tidyCuts(cuts.map((sec) => clamp(sec, 0, end)));
       const last = firstPad + inside.length - 2;
       const others = project.pads?.filter((_, index) => index < firstPad || index > last);
-      const parts = chop(takeId, inside, name, freeGroup(others), audio);
+      const parts = chop(source, inside, freeGroup(others), audio);
       if (parts.length === 0) {
         notify('There is no part long enough for a pad. Move the cuts further apart.');
         return;
@@ -426,9 +449,7 @@ export const usePads = create<PadsState>()((set, get) => {
     copyPad(from, to) {
       const own = ownPad(from);
       if (!own || !isPad(to) || from === to) return;
-      const { setPad, selectPad } = useStudio.getState();
-      setPad(to, own);
-      selectPad(to);
+      useStudio.getState().setPad(to, own);
       void get().hearPad(to);
     },
 
@@ -442,9 +463,11 @@ export const usePads = create<PadsState>()((set, get) => {
         next.startSec = clamp(next.startSec, 0, Math.max(0, end - MIN_PAD_SEC));
         next.lengthSec = clamp(next.lengthSec, MIN_PAD_SEC, end - next.startSec);
       }
-      useStudio.getState().setPad(pad, next);
+      const what = Object.keys(change);
+      const isTurned = what.every((each) => TURNED.includes(each));
+      useStudio.getState().setPad(pad, next, isTurned ? `pad ${pad} ${what.join()}` : undefined);
       // Neither can be heard on the pad alone.
-      if (Object.keys(change).every((what) => what === 'name' || what === 'group')) return;
+      if (what.every((each) => each === 'name' || each === 'group')) return;
       clearTimeout(hearTimer);
       hearTimer = setTimeout(() => void get().hearPad(pad), HEAR_AFTER_MS);
     },

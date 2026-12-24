@@ -44,6 +44,23 @@ export function partName(name: string, index: number): string {
   return (name.trim() || 'Part').slice(0, MAX_PAD_NAME - number.length).trim() + number;
 }
 
+/** What of a pad's sound its parts take over. */
+export type ChopSource = Pick<
+  OwnPad,
+  'takeId' | 'name' | 'lengthSec' | 'semitones' | 'reverse' | 'fitBeats'
+>;
+
+/** This near to a quarter of a beat a part was meant to last that long. */
+const NEARLY = 0.03;
+
+/** The beats a part has to last, for all of them together to go on fitting the tempo as the whole does. */
+function shareOf({ fitBeats, lengthSec }: ChopSource, partSec: number): number | null {
+  if (fitBeats === null) return null;
+  const beats = (fitBeats * partSec) / lengthSec;
+  const even = Math.round(beats * 4) / 4;
+  return Math.abs(beats - even) <= NEARLY * even ? even : Math.round(beats * 1000) / 1000;
+}
+
 /** A group that no pad is in yet, so that the parts of one recording leave those of another alone. The one with the fewest when all are taken. */
 export function freeGroup(pads: StudioProject['pads']): number {
   let best = 1;
@@ -59,12 +76,12 @@ export function freeGroup(pads: StudioProject['pads']): number {
  * The parts between the cuts as pads, all in one group, so that each cuts off
  * the one before. With the recording at hand they are as loud against each
  * other as they were in it: a quiet hat stays one, though alone on a pad it
- * would be brought up to the drum beside it.
+ * would be brought up to the drum beside it. They are in the order they are
+ * heard: of a sound that plays backwards the end comes first.
  */
 export function chop(
-  takeId: string,
+  source: ChopSource,
   cuts: readonly number[],
-  name: string,
   group: number,
   audio?: PcmAudio | null,
 ): OwnPad[] {
@@ -73,6 +90,8 @@ export function chop(
     startSec,
     lengthSec: Math.min(MAX_PAD_SEC, Math.max(MIN_PAD_SEC, tidy[i + 1]! - startSec)),
   }));
+  const { takeId, name, semitones, reverse } = source;
+  if (reverse) parts.reverse();
   const gains = parts.map(({ startSec, lengthSec }) => {
     if (!audio) return 1;
     const [from, to] = [startSec, startSec + lengthSec].map((sec) =>
@@ -88,7 +107,10 @@ export function chop(
     ...part,
     takeId,
     name: partName(name, i),
+    semitones,
     level: Math.max(LEAST_LEVEL, DEFAULT_PAD_LEVEL * Math.sqrt(least / gains[i]!)),
+    reverse,
+    fitBeats: shareOf(source, part.lengthSec),
     group,
   }));
 }

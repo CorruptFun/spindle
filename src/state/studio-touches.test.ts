@@ -117,14 +117,8 @@ async function start(groups = 0, record = true): Promise<void> {
   beat = changePad(beat, LOOP, sound('loop', groups));
   beat = changePad(beat, ONCE, sound('once', groups));
   beat = changePad(beat, OTHER, sound('hold'));
-  useStudio.setState({
-    project: beat,
-    undo: null,
-    selectedLayer: 0,
-    bar: 0,
-    bank: 0,
-    selectedPad: 0,
-  });
+  studio().openBeat(beat);
+  useStudio.setState({ selectedLayer: 0, bank: 0, selectedPad: 0 });
   studio().attach(desk.engine);
   await vi.waitFor(() => {
     for (const pad of [HOLD, LOOP, ONCE, OTHER]) desk.engine.pads.trigger(pad);

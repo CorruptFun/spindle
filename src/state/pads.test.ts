@@ -348,13 +348,44 @@ describe('a sound recorded for a pad', () => {
     expect(app.own(1)).not.toBeNull();
   });
 
-  it('says so when the device is full, and changes nothing', async () => {
+  it('is on its pad when the device is full, and it is said that it is not kept', async () => {
     const app = await start();
-    vi.spyOn(app.store!, 'appendTake').mockRejectedValue(await full());
+    const store = vi.spyOn(app.store!, 'appendTake').mockRejectedValue(await full());
     await app.record(0);
-    expect(app.own(0)).toBeNull();
-    expect(app.tracks().song.takes).toEqual([]);
-    expect(app.notice()).toMatch(/no room left.*Delete a song.*record it again/);
+    const own = app.own(0)!;
+    expect(own.name).toBe('My kick');
+    expect(app.bank[0]).not.toEqual(kit()[0]);
+    expect(app.take(own.takeId)).toBeDefined();
+    expect(app.notice()).toMatch(/no room left.*not kept.*Delete a song/);
+    expect(await app.store!.loadTake(own.takeId)).toBeNull();
+    // Another device error is no different: what was played cannot be played again.
+    store.mockRejectedValue(new Error('disk'));
+    await app.record(1);
+    expect(app.own(1)!.name).toBe('My snare');
+    expect(app.notice()).toMatch(/could not be saved.*Save the song as a file/);
+  });
+
+  it('can be thrown away, and then everything is as it was', async () => {
+    const app = await start();
+    await app.record(0);
+    const { project } = app.studio();
+    const { takes } = app.tracks().song;
+    const before = app.notice();
+    await app.pads().recordPad(0);
+    app.hear(hit(0.4, 1));
+    const over = app.pads().cancelRecordingPad();
+    // Stop comes too late.
+    await Promise.all([over, app.pads().stopRecordingPad()]);
+    await app.settle();
+    expect(app.studio().project).toBe(project);
+    expect(app.tracks().song.takes).toBe(takes);
+    expect(app.pads().recordingPad).toBeNull();
+    expect(app.tracks()).toMatchObject({ recording: 'off', microphone: 'closed' });
+    expect(app.notice()).toBe(before);
+    // Nothing to throw away.
+    await app.pads().cancelRecordingPad();
+    await app.record(0);
+    expect(app.own(0)!.takeId).not.toBe(project.pads![0]!.takeId);
   });
 
   it('is waited for by a new version of the app', async () => {
@@ -496,6 +527,34 @@ describe('a recording of the song on a pad', () => {
 });
 
 describe('changing an own sound', () => {
+  it('is a step to undo for every knob that is turned, and for every switch', async () => {
+    const app = await start();
+    await app.record(0);
+    const own = app.own(0)!;
+    for (const semitones of [1, 2, 3]) app.pads().changePad(0, { semitones });
+    app.pads().changePad(0, { level: 0.2 });
+    app.pads().changePad(0, { level: 0.1 });
+    app.pads().changePad(0, { group: 1 });
+    app.pads().changePad(0, { group: 2 });
+    app.studio().undoLoop();
+    expect(app.own(0)).toEqual({ ...own, semitones: 3, level: 0.1, group: 1 });
+    app.studio().undoLoop();
+    app.studio().undoLoop();
+    expect(app.own(0)).toEqual({ ...own, semitones: 3 });
+    app.studio().undoLoop();
+    expect(app.own(0)).toEqual(own);
+    app.studio().undoLoop();
+    expect(app.own(0)).toBeNull();
+    app.studio().redoLoop();
+    expect(app.own(0)).toEqual(own);
+    // Nor are two pads one.
+    await app.record(1);
+    app.pads().changePad(0, { level: 0.2 });
+    app.pads().changePad(1, { level: 0.2 });
+    app.studio().undoLoop();
+    expect(app.own(0)!.level).toBe(0.2);
+  });
+
   it('stays inside its recording, is heard once it settles, and is saved', async () => {
     const app = await start();
     await app.record(0);
@@ -721,12 +780,12 @@ describe('chopping a recording', () => {
   async function recorded() {
     const app = await start();
     await app.record(0, hit(0, 2));
-    return { app, takeId: app.own(0)!.takeId };
+    return { app, from: (name: string) => ({ ...app.own(0)!, name }) };
   }
 
   it('puts the parts on one pad after another, in one group, and shows and plays the first', async () => {
-    const { app, takeId } = await recorded();
-    await app.pads().chopToPads(takeId, [0, 0.5, 1, 2], 14, 'Break');
+    const { app, from } = await recorded();
+    await app.pads().chopToPads(from('Break'), [0, 0.5, 1, 2], 14);
     await app.settle();
     const parts = [14, 15, 16].map((pad) => app.own(pad)!);
     expect(
@@ -742,23 +801,38 @@ describe('chopping a recording', () => {
     expect(app.studio()).toMatchObject({ bank: 1, selectedPad: 14 });
     expect(app.trigger).toHaveBeenLastCalledWith(14);
     // The parts of another one do not cut these off; those that they replace do not count.
-    await app.pads().chopToPads(takeId, [0, 1, 2], 20, 'Two');
+    await app.pads().chopToPads(from('Two'), [0, 1, 2], 20);
     expect(app.own(20)!.group).toBe(2);
-    await app.pads().chopToPads(takeId, [0, 1, 2], 20, 'Two');
+    await app.pads().chopToPads(from('Two'), [0, 1, 2], 20);
     expect(app.own(20)!.group).toBe(2);
     expect(app.pads().busyPad).toBeNull();
   });
 
+  it('keeps what was done to it, and is one thing to undo', async () => {
+    const { app } = await recorded();
+    app.pads().changePad(0, { semitones: 2, reverse: true, fitBeats: 4, lengthSec: 1 });
+    app.studio().selectPad(0);
+    const { project } = app.studio();
+    await app.pads().chopToPads(app.own(0)!, [0, 0.25, 1], 8);
+    expect([app.own(8), app.own(9)]).toMatchObject([
+      { startSec: 0.25, semitones: 2, reverse: true, fitBeats: 3 },
+      { startSec: 0, semitones: 2, reverse: true, fitBeats: 1 },
+    ]);
+    app.studio().undoLoop();
+    expect(app.studio().project).toBe(project);
+    expect(app.studio()).toMatchObject({ bank: 0, selectedPad: 0 });
+  });
+
   it('says so when not all of them fit, or there are none', async () => {
-    const { app, takeId } = await recorded();
+    const { app, from } = await recorded();
     const cuts = Array.from({ length: 5 }, (_, i) => i * 0.4);
-    await app.pads().chopToPads(takeId, cuts, 30, 'Break');
+    await app.pads().chopToPads(from('Break'), cuts, 30);
     expect(app.own(31)!.name).toBe('Break 2');
     expect(app.notice()).toMatch(/Only the first 2 of 4 parts/);
     const { project } = app.studio();
-    await app.pads().chopToPads(takeId, [5, 9], 8, 'Break');
+    await app.pads().chopToPads(from('Break'), [5, 9], 8);
     expect(app.notice()).toMatch(/no part long enough/);
-    await app.pads().chopToPads('gone', [0, 1], 8, 'Break');
+    await app.pads().chopToPads({ ...from('Break'), takeId: 'gone' }, [0, 1], 8);
     expect(app.studio().project).toBe(project);
   });
 });
@@ -781,6 +855,10 @@ describe('a pad’s sound on another pad', () => {
 
     app.pads().copyPad(9, 30);
     expect([app.own(9), app.own(30)]).toEqual([second, second]);
+    // The person stays with the one they were at.
+    expect(app.studio()).toMatchObject({ bank: 0, selectedPad: 1 });
+    await app.settle();
+    expect(app.trigger).toHaveBeenLastCalledWith(30);
     // One recording each, however many pads play it.
     expect(app.tracks().song.takes).toHaveLength(2);
 

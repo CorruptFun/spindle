@@ -18,6 +18,7 @@ import { Cap, WordButton } from './tracks/controls';
 import { SheetNotice } from './tracks/SheetNotice';
 import sheet from './tracks/sheets.module.css';
 import { useNamedPads } from './use-named-pads';
+import { useUndoKeys } from './use-studio-keys';
 
 interface PadSoundSheetProps {
   /** Asked for from outside. The pads and the steps ask by themselves: see sampler-view. */
@@ -44,6 +45,12 @@ export function PadSoundSheet({ open, onClose }: PadSoundSheetProps) {
   useLayoutEffect(() => {
     top.current?.parentElement?.scrollTo(0, 0);
   }, [page]);
+  /** What was pressed to come here went with the last page or the last pad: the new name is where to go on from. */
+  useLayoutEffect(() => {
+    const dialog = top.current?.closest('dialog');
+    if (!dialog?.open || document.activeElement !== document.body) return;
+    dialog.querySelector('h2')?.focus();
+  }, [page, pad]);
   if (!named) return null;
   const headings = { pad: named.name, chop: `Chop ${named.name}`, sounds: 'My sounds' };
 
@@ -60,6 +67,7 @@ export function PadSoundSheet({ open, onClose }: PadSoundSheetProps) {
       actions={
         <>
           <PlayBeat />
+          {page !== 'chop' && <History />}
           {page !== 'pad' && <WordButton onClick={() => show('pad')}>Back</WordButton>}
         </>
       }
@@ -68,7 +76,7 @@ export function PadSoundSheet({ open, onClose }: PadSoundSheetProps) {
       <div ref={top} className={sheet.stack} style={familyStyle(named.family)}>
         <SheetNotice />
         {page === 'pad' && <PadPage key={pad} pad={pad} />}
-        {page === 'chop' && own && <ChopPad key={own.takeId} own={own} onDone={close} />}
+        {page === 'chop' && own && <ChopPad key={own.takeId} pad={pad} own={own} onDone={close} />}
         {page === 'sounds' && (
           <SoundList
             verb={
@@ -121,6 +129,23 @@ function PlayBeat() {
       enabled={!recording}
       onPress={togglePlay}
     />
+  );
+}
+
+/** All that is done to the pads here can be taken back, and put on again. */
+function History() {
+  useUndoKeys();
+  const canUndo = useStudio((state) => state.undo !== null);
+  const canRedo = useStudio((state) => state.canRedo);
+  const undo = useStudio((state) => state.undoLoop);
+  const redo = useStudio((state) => state.redoLoop);
+  // What is being recorded is not on its pad yet: Cancel is for that.
+  const free = usePads((state) => state.recordingPad === null);
+  return (
+    <div className={styles.history} role="group" aria-label="History">
+      <Cap icon="undo" label="Undo" enabled={canUndo && free} onPress={undo} />
+      <Cap icon="redo" label="Redo" enabled={canRedo && free} onPress={redo} />
+    </div>
   );
 }
 

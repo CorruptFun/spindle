@@ -123,13 +123,17 @@ export function partAt(cuts: readonly number[], sec: number): number | null {
 /**
  * The first pad for this many parts. Best is a place in one bank where nothing
  * is, so that they are all under the hand at once; more than a bank holds begin
- * with one. With no room left they begin where the person is looking, and what
- * is there has to be asked about.
+ * with one. With no room left it is where the fewest sounds would have to go,
+ * which has to be asked about, and not that of the sound being cut up (`source`)
+ * unless there is no other.
  */
-export function rowFor(pads: StudioProject['pads'], bank: number, count: number): number {
-  const isFree = (first: number): boolean =>
-    first + count <= PAD_COUNT &&
-    Array.from({ length: count }, (_, i) => !pads?.[first + i]).every(Boolean);
+export function rowFor(
+  pads: StudioProject['pads'],
+  bank: number,
+  count: number,
+  source: number | null = null,
+): number {
+  const isFree = (first: number): boolean => namesOnPads(pads, first, count).length === 0;
   const shown = Math.max(1, bank);
   const banks = Array.from(
     { length: BANK_COUNT - 1 },
@@ -138,11 +142,34 @@ export function rowFor(pads: StudioProject['pads'], bank: number, count: number)
   for (const each of banks) {
     const places = Math.max(1, BANK_SIZE - count + 1);
     for (let place = 0; place < places; place += 1) {
-      if (isFree(each * BANK_SIZE + place)) return each * BANK_SIZE + place;
+      const first = each * BANK_SIZE + place;
+      if (first + count <= PAD_COUNT && isFree(first)) return first;
     }
   }
-  const last = Math.floor((PAD_COUNT - count) / BANK_SIZE) * BANK_SIZE;
-  return nextFreeRow(pads, bank, count) ?? clamp(shown * BANK_SIZE, BANK_SIZE, last);
+  const free = nextFreeRow(pads, bank, count);
+  if (free !== null) return free;
+
+  /** What speaks against a place, the worst first. */
+  const against = (first: number): readonly number[] => {
+    const last = first + count - 1;
+    const isSplit =
+      count > BANK_SIZE
+        ? first % BANK_SIZE !== 0
+        : Math.floor(first / BANK_SIZE) !== Math.floor(last / BANK_SIZE);
+    return [
+      source !== null && source >= first && source <= last ? 1 : 0,
+      namesOnPads(pads, first, count).length,
+      isSplit ? 1 : 0,
+      Math.abs(first - shown * BANK_SIZE),
+    ];
+  };
+  let [best, least] = [BANK_SIZE, against(BANK_SIZE)];
+  for (let first = BANK_SIZE + 1; first + count <= PAD_COUNT; first += 1) {
+    const each = against(first);
+    const differs = each.findIndex((much, i) => much !== least[i]);
+    if (differs >= 0 && each[differs]! < least[differs]!) [best, least] = [first, each];
+  }
+  return best;
 }
 
 /** What the person has on these pads now. */

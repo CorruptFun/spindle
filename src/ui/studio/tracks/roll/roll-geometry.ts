@@ -16,6 +16,46 @@ export function pitchTop(midi: number): number {
   return (HIGHEST_NOTE - midi) * PITCH_HEIGHT;
 }
 
+/*
+ * How far the rows are scrolled, in px from the top of them. `room` is the height
+ * they are seen in, without the ruler that stands over them. The page keeps a
+ * place past either end from being reached.
+ */
+
+/** With this pitch in the lowest row, and what is above it in the rest. */
+export function upFrom(midi: number, room: number): number {
+  return pitchTop(midi) + PITCH_HEIGHT - room;
+}
+
+/** With these in the middle. */
+export function middleOf(pitches: readonly number[], room: number): number {
+  const middle = (Math.min(...pitches) + Math.max(...pitches)) / 2;
+  return pitchTop(middle) + (PITCH_HEIGHT - room) / 2;
+}
+
+/** As it is at `top` where a pitch is in view, and otherwise just so much further that it is, `above` px from the edge. */
+export function seeing(midi: number, top: number, room: number, above = 0): number {
+  return Math.min(pitchTop(midi) - above, Math.max(top, upFrom(midi, room)));
+}
+
+const EDGE_ROWS_PER_SEC = 3;
+const EDGE_MOST_ROWS_PER_SEC = 8;
+
+/**
+ * How far the rows go on in `ms` under a pointer that has dragged a note to height
+ * `y`, past the `top` or the `bottom` of what is seen of them: slowly enough to
+ * let go on the one that is meant, and faster the further out the pointer is.
+ */
+export function edgeStep(y: number, top: number, bottom: number, ms: number): number {
+  const past = Math.min(0, y - top) + Math.max(0, y - bottom);
+  if (past === 0) return 0;
+  const rows = Math.min(
+    EDGE_MOST_ROWS_PER_SEC,
+    EDGE_ROWS_PER_SEC + Math.abs(past) / (2 * PITCH_HEIGHT),
+  );
+  return (Math.sign(past) * rows * PITCH_HEIGHT * ms) / 1000;
+}
+
 /** The grid notes land on, by its name on screen, in beats. */
 export const GRIDS = [
   { value: '1/4', name: '1/4', beats: 1 },

@@ -3,8 +3,9 @@ import { BANK_SIZE } from '@/engine/sampler/types';
 import { STEPS_PER_BAR, STEPS_PER_BEAT } from '@/engine/sequencer/types';
 import { familyStyle } from '@/ui/theme/family-colors';
 import type { NamedPad } from './pad-names';
+import { PadName } from './PadName';
 import { SampleRow } from './SampleRow';
-import { useSamplerView } from './sampler-view';
+import { askForSound } from './sampler-view';
 import { gridStepLabel, playheadStep, stepState } from './steps';
 import { Icon } from './tracks/icons';
 import { useShownBank } from './use-named-pads';
@@ -244,7 +245,7 @@ const BeatRow = memo(function BeatRow({
         }}
         // A click with no pointer behind it comes from the keyboard or assistive technology.
         onClick={(event) => {
-          if (pad.empty) useSamplerView.getState().show('pad', index);
+          if (pad.empty) askForSound(index);
           else if (event.detail === 0) onHit(index);
         }}
         onContextMenu={(event) => event.preventDefault()}
@@ -256,7 +257,9 @@ const BeatRow = memo(function BeatRow({
         ) : (
           <span className={styles.chip} aria-hidden="true" />
         )}
-        <span className={styles.label}>{pad.name}</span>
+        <span className={styles.label}>
+          <PadName name={pad.name} />
+        </span>
       </button>
 
       <div className={styles.bars}>
@@ -277,8 +280,11 @@ const BeatRow = memo(function BeatRow({
                       data-step={step}
                       data-state={state}
                       data-other={state === 'off' && others > 0 ? 'true' : undefined}
-                      aria-label={gridStepLabel(step, bars, value, others)}
-                      onClick={() => onToggle(index, step)}
+                      aria-label={gridStepLabel(step, bars, value, others, pad.empty)}
+                      onClick={() => {
+                        if (pad.empty && state === 'off') askForSound(index);
+                        else onToggle(index, step);
+                      }}
                     >
                       <span className={styles.lamp} aria-hidden="true" />
                     </button>

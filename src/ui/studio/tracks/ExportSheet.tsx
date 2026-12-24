@@ -134,9 +134,6 @@ function Export() {
         <Busy label={BUSY[exporting]} />
       ) : (
         <>
-          <p className={styles.note} role="status">
-            {saved ? 'Saved to your downloads.' : empty ? 'There is nothing in the song yet.' : ''}
-          </p>
           <ExportLoudness
             what={what}
             saved={saved}

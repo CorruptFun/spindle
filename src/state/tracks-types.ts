@@ -79,6 +79,8 @@ export interface TracksState {
   recordingStart: number;
   /** While it goes round the marked bars: that stretch, and how many takes there were before it. */
   recordingRound: RecordingRound | null;
+  /** The first of the notes that were recorded last, by its place in the song: what to look at after it. */
+  recorded: { readonly trackId: string; readonly midi: number; readonly start: number } | null;
   /** Where play begins, in beats. */
   cursor: number;
   click: boolean;
@@ -356,6 +358,8 @@ export interface TracksState {
   /** How loud the song is just now, and how much its limiter takes off. Nothing with the master off. */
   readMasterMeter: () => MasterMeter;
   readInputLevel: () => number;
+  /** The notes that are being recorded onto a track, by their place in the song, held ones as long as they are so far. */
+  readNewNotes: (trackId: string) => readonly Omit<Note, 'id'>[];
   /** 0..1 */
   readExportProgress: () => number;
 }

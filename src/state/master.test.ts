@@ -80,8 +80,14 @@ function song(master: Master = NO_MASTER): SongDoc {
   };
 }
 
+/** The same song with its last track turned down. */
+const quieter = ({ tracks }: SongDoc): SongDoc['tracks'] =>
+  tracks.map((track, at) =>
+    at === tracks.length - 1 ? { ...track, volume: track.volume / 2 } : track,
+  );
+
 function studio(master?: Master) {
-  let project = { bpm: 120 } as StudioProject;
+  let project: StudioProject = newSong('A song').beat;
   const now = {
     song: song(master),
     loudness: null as Loudness | null,
@@ -136,7 +142,7 @@ function studio(master?: Master) {
       it.songChanged();
     },
     changeBeat: () => {
-      project = { ...project };
+      project = { ...project, swing: project.swing + 0.1 };
       it.songChanged();
     },
     cancel: () => {
@@ -275,7 +281,7 @@ describe('measuring', () => {
 
     await master.measureLoudness();
     expect(now.loudness).not.toBeNull();
-    edit({ tracks: [...now.song.tracks] });
+    edit({ tracks: quieter(now.song) });
     expect(now.loudness).toBeNull();
 
     await master.measureLoudness();
@@ -283,9 +289,46 @@ describe('measuring', () => {
     expect(now.loudness).toBeNull();
   });
 
+  it('knows it again once the song is what it was', async () => {
+    const { it: master, now, edit } = studio();
+    const loudness = await master.matchLoudness(-14);
+    const { master: matched, tracks } = now.song;
+    edit({ tracks: quieter(now.song) });
+    master.chooseMasterStyle('punchy');
+    expect(now.loudness).toBeNull();
+    // One of the two undone, and then the other.
+    edit({ master: matched });
+    expect(now.loudness).toBeNull();
+    edit({ tracks });
+    expect(now.loudness).toBe(loudness);
+    // Read again from the device it is another object, and the same song.
+    edit(JSON.parse(JSON.stringify(now.song)) as SongDoc);
+    expect(now.loudness).toBe(loudness);
+  });
+
+  it('goes back from one match to the one before it', async () => {
+    const { it: master, now, edit } = studio();
+    const soft = await master.matchLoudness(-20);
+    const { master: before } = now.song;
+    const loud = await master.matchLoudness(-14);
+    const { master: after } = now.song;
+    edit({ master: before });
+    expect(now.loudness).toBe(soft);
+    edit({ master: after });
+    expect(now.loudness).toBe(loud);
+  });
+
+  it('keeps the reading a match came to when the same song is exported', async () => {
+    const { it: master, now } = studio();
+    const loudness = await master.matchLoudness(-14);
+    const sound = { song: now.song, project: newSong('A song').beat } as SoundForRender;
+    expect(master.measuredAs({ ...loudness! }, sound)).toBe(loudness);
+    expect(now.loudness).toBe(loudness);
+  });
+
   it('does not say how loud a song is that is not this one any more', async () => {
     const { it: master, now, edit, notices } = studio();
-    meanwhile = () => edit({ tracks: [...now.song.tracks] });
+    meanwhile = () => edit({ tracks: quieter(now.song) });
     expect(await master.measureLoudness()).toBeNull();
     expect(now.loudness).toBeNull();
     expect(notices[0]).toMatch(/changed.*Measure it again/);

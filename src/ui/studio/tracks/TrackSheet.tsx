@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from 'react';
+import { useEffect } from 'react';
 import type { ModeDefinition } from '@/config/modes';
 import { useTracks } from '@/state/tracks';
 import type { EffectsChange } from '@/studio/tracks/effects';
@@ -7,7 +7,7 @@ import { Sheet } from '@/ui/components/Sheet';
 import { BackingSection } from './BackingSection';
 import { CleanSection } from './CleanSection';
 import { CompressorSection, PlainCompressor } from './CompressorSection';
-import { Cap, WordButton } from './controls';
+import { WordButton } from './controls';
 import { DeEsserSection } from './DeEsserSection';
 import { DriveSection } from './DriveSection';
 import { EffectsSection, SendsFold } from './EffectsSection';
@@ -19,6 +19,7 @@ import styles from './Mixer.module.css';
 import { NameField } from './NameField';
 import { ScaleSection } from './ScaleSection';
 import { SheetNotice } from './SheetNotice';
+import { SideActions } from './SideActions';
 import sheet from './sheets.module.css';
 import { FOLLOWS, SlideRow } from './Slide';
 import { SpaceSection } from './SpaceSection';
@@ -40,6 +41,12 @@ export function TrackSheet({ mode, trackId, onClose }: TrackSheetProps) {
   const row = tracks.findIndex((track) => track.id === trackId);
   const track = tracks[row];
 
+  // Undone from under the sheet: a step forward again brings back the track, not the sheet.
+  const gone = trackId !== null && track === undefined;
+  useEffect(() => {
+    if (gone) onClose();
+  }, [gone, onClose]);
+
   return (
     <Sheet
       open={track !== undefined}
@@ -47,39 +54,11 @@ export function TrackSheet({ mode, trackId, onClose }: TrackSheetProps) {
       heading={track?.name ?? ''}
       style={trackStyle(Math.max(0, row))}
       side
-      actions={<Listen />}
+      actions={<SideActions />}
     >
       {track && <Strip key={track.id} mode={mode} track={track} row={row} onClose={onClose} />}
     </Sheet>
   );
-}
-
-/** The song goes on behind the sheet, and what a slider does is heard while it moves. */
-function Listen() {
-  const going = useTracks((state) => state.playing || state.recording !== 'off');
-  const togglePlay = useTracks((state) => state.togglePlay);
-  const canUndo = useTracks((state) => state.canUndo && state.recording === 'off');
-  const undo = useTracks((state) => state.undo);
-  return (
-    <>
-      <Cap
-        icon={going ? 'stop' : 'play'}
-        label="Play the song"
-        look="main"
-        pressed={going}
-        onPress={togglePlay}
-      />
-      <Cap icon="undo" label="Undo" enabled={canUndo} onPress={undo} />
-    </>
-  );
-}
-
-/** Space plays and stops, as it does behind the sheet, unless it presses or types something here. */
-function playOnSpace(event: KeyboardEvent): void {
-  const { target } = event;
-  if (event.key !== ' ' || !(target instanceof HTMLInputElement) || target.type !== 'range') return;
-  event.preventDefault();
-  if (!event.repeat) useTracks.getState().togglePlay();
 }
 
 interface StripProps {
@@ -96,7 +75,7 @@ function Strip({ mode, track, row, onClose }: StripProps) {
   const full = mode.id === 'pro';
 
   return (
-    <div className={sheet.stack} onKeyDown={playOnSpace}>
+    <div className={sheet.stack}>
       <SheetNotice />
       <div>
         <label className={sheet.label} htmlFor="track-name">

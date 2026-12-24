@@ -1,0 +1,17 @@
+.name {
+  display: inline-flex;
+  gap: 0.35em;
+  max-width: 100%;
+  vertical-align: top;
+}
+
+.word {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.number {
+  flex: none;
+}

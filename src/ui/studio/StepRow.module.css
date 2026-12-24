@@ -276,3 +276,10 @@
     display: none;
   }
 }
+
+/* Where the height is shortest, as close as the parts around it (see layouts/Studio). */
+@media (max-width: 480px) and (max-height: 727px) {
+  .row {
+    gap: calc(var(--space-1) + 2px);
+  }
+}
