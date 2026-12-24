@@ -1,6 +1,6 @@
 # Studio: mixing, voices, takes and finishing (stages 3 and 4 of the recording studio)
 
-Status: being built. Follows
+Status: built. Not yet tried with real voices, microphones, phones, Safari or Firefox. Follows
 [Tracks](2026-12-23-studio-tracks-design.md) and
 [Instruments](2026-12-23-studio-instruments-design.md), whose rules all still hold.
 
