@@ -25,6 +25,13 @@ import { decodeAudioFile, isAudioFile, pickAudioFiles } from '@/sources/local';
 import { TrackLoadError } from '@/sources/types';
 import { renderKit } from '@/studio';
 import {
+  addPoint,
+  changeEffects,
+  clearLine,
+  EFFECT_PRESETS,
+  movePoint,
+  removePoint,
+  setTuning,
   addNote,
   addNoteClip,
   addNoteTrack,
@@ -398,8 +405,9 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       engine.song.setKit(renderKit(project.kitId, engine.context.sampleRate));
     }
     playerBeatSec = secPerBeat(project.bpm);
+    engine.song.setSpace(song.space);
     engine.song.setStrips(stripSettings(song.tracks));
-    engine.song.setScore(buildScore(song.tracks, project));
+    engine.song.setScore(buildScore(song.tracks, project, { takes: song.takes }));
     const { on, start, end } = song.cycle;
     engine.song.setCycle(
       on ? { startSec: start * playerBeatSec, endSec: end * playerBeatSec } : null,
@@ -554,6 +562,13 @@ export const useTracks = create<TracksState>()((set, get, self) => {
         ? selectedTrackId
         : null,
     });
+    const { automation, selectedPoint } = get();
+    if (selectedPoint && automation) {
+      const line = tracks.find((track) => track.id === selectedPoint.trackId)?.automation[
+        automation
+      ];
+      if (!line?.some((point) => point.id === selectedPoint.pointId)) set({ selectedPoint: null });
+    }
     if (armedTrackId !== null && !tracks.some((track) => track.id === armedTrackId)) disarm();
     // An undo can bring back a clip whose take was never needed in this visit.
     for (const id of usedTakes(tracks)) if (!audio.has(id)) void loadAudio(id);
@@ -1158,6 +1173,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       cursor: 0,
       openClipId: null,
       noteIds: new Set(),
+      selectedPoint: null,
       selectedClipId: null,
       selectedTrackId: null,
       canUndo: false,
@@ -1210,6 +1226,9 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     openClipId: null,
     noteIds: new Set(),
     keyboardOpen: false,
+    automation: null,
+    selectedPoint: null,
+    tuningTracks: new Set(),
     armedTrackId: null,
     microphone: 'closed',
     monitor: false,
@@ -1359,6 +1378,70 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     toggleSolo(id) {
       const track = get().song.tracks.find((each) => each.id === id);
       if (track) change(changeTrack(get().song.tracks, id, { soloed: !track.soloed }));
+    },
+
+    changeEffects(trackId, edit) {
+      const { eq = {}, compressor = {}, ...sends } = edit;
+      const knobs = Object.keys({ ...eq, ...compressor, ...sends }).join();
+      change(changeEffects(get().song.tracks, trackId, edit), `effects ${trackId} ${knobs}`);
+    },
+
+    choosePreset(trackId, presetId) {
+      const preset = EFFECT_PRESETS.find((each) => each.id === presetId);
+      if (preset) change(changeEffects(get().song.tracks, trackId, preset.effects));
+    },
+
+    setTuning(trackId, edit) {
+      const run = `tuning ${trackId} ${Object.keys(edit).join()}`;
+      change(setTuning(get().song.tracks, trackId, edit), run);
+    },
+
+    setSpace(edit) {
+      const { song } = get();
+      set({ song: { ...song, space: { ...song.space, ...edit } } });
+      sync();
+      saveSoon();
+    },
+
+    showAutomation(param) {
+      if (param !== null) get().selectClip(null);
+      set({ automation: param, selectedPoint: null });
+    },
+
+    selectPoint(point) {
+      set({ selectedPoint: point });
+    },
+
+    addPoint(trackId, atBeat, value) {
+      const { song, automation } = get();
+      if (automation === null || !editable()) return false;
+      const id = newId();
+      const place = { beat: atBeat, value };
+      if (!change(addPoint(song.tracks, trackId, automation, place, id))) return false;
+      set({ selectedPoint: { trackId, pointId: id } });
+      return true;
+    },
+
+    previewPoint(trackId, pointId, to) {
+      const { song, automation } = get();
+      if (automation === null || !editable()) return song.tracks;
+      return movePoint(song.tracks, trackId, automation, pointId, to);
+    },
+
+    movePoint(trackId, pointId, to) {
+      change(get().previewPoint(trackId, pointId, to), `point ${pointId}`);
+    },
+
+    removePoint() {
+      const { song, automation, selectedPoint } = get();
+      if (automation === null || selectedPoint === null || !editable()) return;
+      const { trackId, pointId } = selectedPoint;
+      change(removePoint(song.tracks, trackId, automation, pointId));
+    },
+
+    clearLine(trackId) {
+      const { song, automation } = get();
+      if (automation !== null && editable()) change(clearLine(song.tracks, trackId, automation));
     },
 
     previewEdit(clipId, edit) {
@@ -1883,6 +1966,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       return engine && get().playing ? engine.song.positionSec() / playerBeatSec : get().cursor;
     },
     readTrackLevel: (id) => engine?.song.stripLevel(id) ?? 0,
+    readTrackSqueeze: (id) => engine?.song.stripSqueeze(id) ?? 0,
     readMasterLevel: () => engine?.mixer.masterLevel() ?? 0,
     readInputLevel: () => (microphone?.isOpen ? microphone.level() : 0),
     readExportProgress: () => rendering?.progress() ?? 0,

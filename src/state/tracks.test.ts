@@ -69,6 +69,7 @@ async function start(store: MemoryStore = new MemoryStore()) {
     setStrips() {},
     setBuffer() {},
     setKit() {},
+    setSpace() {},
     setCycle() {},
     setClick() {},
     noteOn: vi.fn(),
@@ -84,6 +85,7 @@ async function start(store: MemoryStore = new MemoryStore()) {
     startedAt: 0,
     positionSec: () => song.from + context.currentTime - song.startedAt,
     stripLevel: () => 0,
+    stripSqueeze: () => 0,
   };
   const microphone = {
     isOpen: false,
@@ -1077,5 +1079,50 @@ describe('lasting storage', () => {
     await app.settle();
     await app.record(1);
     expect(persist).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('mixing', () => {
+  it('drags a knob as one step to undo, and each knob as its own', async () => {
+    const app = await start();
+    const id = app.tracks().song.tracks[0]!.id;
+    const eq = () => app.tracks().song.tracks[0]!.effects;
+    for (const lowDb of [1, 2, 3]) app.tracks().changeEffects(id, { eq: { on: true, lowDb } });
+    app.tracks().changeEffects(id, { reverb: 0.5 });
+    expect(eq()).toMatchObject({ eq: { on: true, lowDb: 3 }, reverb: 0.5 });
+    app.tracks().undo();
+    expect(eq()).toMatchObject({ eq: { lowDb: 3 }, reverb: 0 });
+    app.tracks().undo();
+    expect(eq().eq).toMatchObject({ on: false, lowDb: 0 });
+  });
+
+  it('keeps the reverb and delay of the song with it', async () => {
+    const app = await start();
+    app.tracks().setSpace({ reverb: 'hall' });
+    await app.settle();
+    const saved = (await app.store.loadSong(app.tracks().song.id)) as SongDoc;
+    expect(saved.space.reverb).toBe('hall');
+  });
+});
+
+describe('automation', () => {
+  it('draws on the line being shown, and only then', async () => {
+    const app = await start();
+    const id = app.tracks().song.tracks[0]!.id;
+    const line = () =>
+      app.tracks().song.tracks[0]!.automation.volume?.map((p) => [p.beat, p.value]);
+    expect(app.tracks().addPoint(id, 4, 0.5)).toBe(false);
+    app.tracks().showAutomation('volume');
+    expect(app.tracks().addPoint(id, 4, 0.5)).toBe(true);
+    const { selectedPoint } = app.tracks();
+    app.tracks().movePoint(id, selectedPoint!.pointId, { beat: 6, value: 0.25 });
+    expect(line()).toEqual([[6, 0.25]]);
+    app.tracks().removePoint();
+    expect(line()).toBeUndefined();
+    expect(app.tracks().selectedPoint).toBeNull();
+    app.tracks().undo();
+    expect(line()).toEqual([[6, 0.25]]);
+    app.tracks().clearLine(id);
+    expect(line()).toBeUndefined();
   });
 });

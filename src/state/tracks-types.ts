@@ -1,9 +1,11 @@
 import type { WaveformPeaks, DetailPeaks } from '@/analysis/peaks';
+import type { RideParam, SongSpace } from '@/engine/fx/types';
 import type { InstrumentId } from '@/engine/keys/types';
 import type { InputDevice } from '@/engine/recorder/types';
 import type { SongSummary, UnfinishedTake } from '@/library/song-store-types';
+import type { EffectsChange } from '@/studio/tracks/effects';
 import type { NoteChange } from '@/studio/tracks/notes';
-import type { Cycle, Note, Scale, SnapUnit, SongDoc } from '@/studio/tracks/types';
+import type { Cycle, Note, Scale, SnapUnit, SongDoc, Tracks, Tuning } from '@/studio/tracks/types';
 
 export type { WaveformPeaks, DetailPeaks };
 
@@ -13,6 +15,17 @@ export type ClipEdit =
   | { type: 'trim-start'; start: number }
   | { type: 'trim-end'; end: number }
   | { type: 'fade'; fadeInSec?: number; fadeOutSec?: number };
+
+/** A point of the automation line being shown. */
+export interface LinePoint {
+  readonly trackId: string;
+  readonly pointId: string;
+}
+
+export interface PointPlace {
+  readonly beat: number;
+  readonly value: number;
+}
 
 export type RecordingPhase = 'off' | 'starting' | 'count-in' | 'on' | 'finishing';
 
@@ -85,6 +98,29 @@ export interface TracksState {
   setPan: (id: string, pan: number) => void;
   toggleMute: (id: string) => void;
   toggleSolo: (id: string) => void;
+
+  changeEffects: (trackId: string, change: EffectsChange) => void;
+  /** One of EFFECT_PRESETS, by id. */
+  choosePreset: (trackId: string, presetId: string) => void;
+  setTuning: (trackId: string, change: Partial<Tuning>) => void;
+  /** Tracks whose tuned sound is being made. The plain one is heard until then. */
+  tuningTracks: ReadonlySet<string>;
+  /** The song's reverb and delay. */
+  setSpace: (change: Partial<SongSpace>) => void;
+
+  /** The line shown over the tracks, or null while the clips are being worked on. */
+  automation: RideParam | null;
+  showAutomation: (param: RideParam | null) => void;
+  selectedPoint: LinePoint | null;
+  selectPoint: (point: LinePoint | null) => void;
+  /** On the line being shown. The new point is chosen. False when there can be none. */
+  addPoint: (trackId: string, beat: number, value: number) => boolean;
+  previewPoint: (trackId: string, pointId: string, to: PointPlace) => Tracks;
+  movePoint: (trackId: string, pointId: string, to: PointPlace) => void;
+  /** Take the chosen point away. */
+  removePoint: () => void;
+  /** Take the whole line being shown off a track. */
+  clearLine: (trackId: string) => void;
 
   /** What the tracks would be after an edit, for drawing it while the finger is still down. */
   previewEdit: (clipId: string, edit: ClipEdit) => SongDoc['tracks'];
@@ -161,6 +197,8 @@ export interface TracksState {
   /** Where the song is, in beats: the playhead. The cursor when stopped. */
   readPosition: () => number;
   readTrackLevel: (id: string) => number;
+  /** How much a track's compressor is turning it down, in dB. */
+  readTrackSqueeze: (id: string) => number;
   readMasterLevel: () => number;
   readInputLevel: () => number;
   /** 0..1 */
