@@ -5,6 +5,11 @@ const CONTROLS = 'button, input, select, textarea, a[href], [tabindex="0"]';
 const TYPED = 'textarea, input:not([type="range"], [type="checkbox"], [type="radio"])';
 /** Something to be read, not a place to go on from. */
 const SAID = '[role="alert"]';
+/** A question in the place of the button that asked it. */
+const ASKED = '[role="alertdialog"]';
+
+const nameOf = (control: HTMLElement): string =>
+  control.getAttribute('aria-label') ?? control.textContent.trim();
 
 /**
  * Keeps the keyboard in a sheet whose content changes. A button that is gone
@@ -21,6 +26,8 @@ export function useFocusKept(root: RefObject<HTMLElement | null>, open: boolean)
     let before: HTMLElement | null = null;
     let around: HTMLElement[] = [];
     let was: HTMLElement[] = [];
+    /** Whether it was in a question. Looked at in time: React may use the same box again without it. */
+    let inQuestion = false;
     let byKeyboard = false;
     let frame = 0;
 
@@ -34,6 +41,7 @@ export function useFocusKept(root: RefObject<HTMLElement | null>, open: boolean)
       around = [];
       for (let up = held?.parentElement; up && up !== sheet; up = up.parentElement) around.push(up);
       around.push(sheet);
+      inQuestion = held?.closest(ASKED) != null;
     };
     const take = (focused: Element | null) => {
       if (!(focused instanceof HTMLElement) || focused === held || !sheet.contains(focused)) return;
@@ -50,10 +58,13 @@ export function useFocusKept(root: RefObject<HTMLElement | null>, open: boolean)
       const now = all.filter((each) => !each.closest(SAID));
       const part = around.find((each) => isThere(each) && now.some((one) => each.contains(one)));
       const wasSaid = around.some((each) => each.matches(SAID));
+      // After a question, back to what asked it: another button beside it would do something else.
+      const asker = inQuestion && before ? nameOf(before) : null;
       let next =
         wasSaid && before && isThere(before)
           ? before
-          : focusAfter(was, now, lost, (each) => part?.contains(each) ?? false);
+          : (now.find((each) => asker !== null && nameOf(each) === asker) ??
+            focusAfter(was, now, lost, (each) => part?.contains(each) ?? false));
       // Of a row of settings, the one that is chosen.
       if (next && was.includes(next) && next.getAttribute('aria-pressed') === 'false') {
         const row = next.closest('[role="group"]');

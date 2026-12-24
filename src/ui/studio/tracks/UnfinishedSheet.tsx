@@ -34,9 +34,12 @@ export function UnfinishedSheet() {
         <div className={styles.line}>
           {asking ? (
             <>
-              <WordButton onClick={() => setAsking(false)}>Back</WordButton>
               <WordButton strong onClick={() => void discard()}>
                 Discard
+              </WordButton>
+              {/* Where Discard was: a finger that comes down twice changes nothing. */}
+              <WordButton autoFocus onClick={() => setAsking(false)}>
+                Back
               </WordButton>
             </>
           ) : (

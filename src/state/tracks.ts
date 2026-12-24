@@ -635,6 +635,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     return saveDoc(song).then((saved) => {
       // Unless it has been changed again while it was being written.
       if (saved && get().song === song && saveTimer === undefined) unsaved = false;
+      if (saved) letGoOfTheRest();
       return saved;
     });
   };
@@ -672,6 +673,9 @@ export const useTracks = create<TracksState>()((set, get, self) => {
   const saveSoon = (): void => {
     if (!get().ready) return;
     unsaved = true;
+    // What was accepted was to lose what there was then, and not this.
+    leavingUnsaved = null;
+    agreed = null;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => void saveNow(), SAVE_DELAY_MS);
   };
@@ -881,6 +885,25 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     spare = takeId;
   };
 
+  /**
+   * Whoever sings a verse twenty times would fill a tablet's memory with takes
+   * that nothing plays. What is on the device is read again when it is wanted;
+   * only what the next Undo or Redo brings back stays, so that it is heard at once.
+   */
+  const letGoOfTheRest = (): void => {
+    if (!store || atDesk > 0 || recordingNow() || get().exporting) return;
+    const kept = takesInUse();
+    for (const step of [history.past.at(-1), history.future.at(-1)]) {
+      if (step) for (const id of usedTakes(step.tracks)) kept.add(id);
+    }
+    for (const id of [...audio.keys()]) {
+      if (kept.has(id) || id === spare || onTheWay.includes(id) || beatHistoryUses(id)) continue;
+      // Not on the device, or not yet as something that stays there.
+      if (unstored.has(id) || unlisted.has(id)) continue;
+      letGoOf(id);
+    }
+  };
+
   const loadUsedAudio = async (): Promise<void> => {
     const songId = get().song.id;
     let missing = false;
@@ -950,9 +973,12 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       const sound = takeInMemory(id);
       if (!take || !sound) continue;
       try {
+        // The beginning of it may have been kept, before there was no more room.
+        await store?.discardTake(id);
         await storeTake(take, sound.channels);
       } catch {
-        break;
+        // A shorter one may still fit.
+        continue;
       }
       unstored.delete(id);
       unlisted.add(id);
@@ -1554,9 +1580,9 @@ export const useTracks = create<TracksState>()((set, get, self) => {
    * lose something, which the person has been told and has not yet accepted.
    */
   const finishWithSong = async (): Promise<boolean> => {
-    const told = agreed === get().song.id;
-    if ((await putOnDevice()) || told) return true;
+    if (await putOnDevice()) return true;
     const { song } = get();
+    if (agreed === song.id) return true;
     leavingUnsaved = song.id;
     notify(
       `“${song.name}” is not all saved on this device. Export it first, or choose again to leave it as it is.`,
@@ -2999,7 +3025,11 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       const kept = parseSong(known);
       // One that cannot be read was made by a newer version of the app: not to be written over.
       const older = known === null || (kept !== null && kept.updatedAt <= (song?.updatedAt ?? 0));
-      if (song && older) await library.saveSong(song);
+      if (song && older) {
+        await library.saveSong(song);
+        // Its recordings are the song's now, and not what is left of one that was cut short.
+        for (const { id } of song.takes) await library.finishTake(id).catch(() => undefined);
+      }
       forget(UNSAVED_KEY);
     } catch (error) {
       // Left where it is, for the next time.
@@ -3061,6 +3091,10 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       set({ takesClipId: null });
     }
     saveSoon();
+    if (now.project.pads !== before.project.pads) {
+      // One that nothing has played for a while is only on the device.
+      for (const id of padTakes(now.project)) if (!audio.has(id)) void loadAudio(id);
+    }
     if (get().view === 'tracks' || get().playing) beatChanged();
   });
 

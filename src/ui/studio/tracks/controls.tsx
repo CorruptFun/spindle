@@ -111,6 +111,10 @@ export function WordButton({
       className={styles.word}
       data-strong={strong}
       aria-disabled={!enabled}
+      onKeyDown={(event) => {
+        // Enter held down is one press, or it would answer the question it has just asked.
+        if (event.repeat && event.key === 'Enter') event.preventDefault();
+      }}
       onClick={() => {
         if (enabled) onClick();
       }}
