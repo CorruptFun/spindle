@@ -13,8 +13,8 @@ import {
 } from './layers';
 import { FACTORY_LOOPS, factoryLoop } from './loops';
 import { emptyPattern, patternsEqual, setStep } from './pattern';
-import { defaultProject, parseProject, serializeProject } from './project';
-import { LAYER_COUNT, SLOT_COUNT, SONG_MAX, type StudioProject } from './types';
+import { beatToWrite, defaultProject, parseProject, serializeProject } from './project';
+import { LAYER_COUNT, PLAIN_PAD, SLOT_COUNT, SONG_MAX, type StudioProject } from './types';
 
 function expectSameProject(a: StudioProject, b: StudioProject): void {
   expect({ ...a, slots: undefined }).toEqual({ ...b, slots: undefined });
@@ -75,6 +75,23 @@ describe('the banks of own sounds', () => {
     const back = parseProject(serializeProject(beat))!;
     expectSameProject(back, beat);
     expect(back.slots[2]!.layers[1]!.pattern.lanes[17]![3]).toBe(0.6);
+  });
+
+  it('are left out of a beat that is written with its song too', () => {
+    const slots = [...defaultProject().slots];
+    slots[2] = recordIntoLayer(emptyLoop(1), 1, 17, 3, 0.6);
+    const pads = Array.from({ length: PAD_COUNT }, (_, pad) =>
+      pad === 9 ? { ...PLAIN_PAD, takeId: 'a', name: 'Pot', startSec: 0, lengthSec: 1 } : null,
+    );
+    const beat = { ...defaultProject(), slots, pads };
+    const written = beatToWrite(beat);
+    expect(written.pads).toHaveLength(16);
+    expect(written.slots[0]!.layers[0]!.pattern.lanes).toHaveLength(8);
+    expect(written.slots[2]!.layers[1]!.pattern.lanes).toHaveLength(24);
+    expectSameProject(parseProject(JSON.stringify(written))!, beat);
+    // The beat that is played keeps them all.
+    expect(beat.slots[0]!.layers[0]!.pattern.lanes).toHaveLength(PAD_COUNT);
+    expect(beatToWrite(defaultProject())).not.toHaveProperty('pads');
   });
 
   it('fit with every step of every pad set', () => {

@@ -1,285 +1,164 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { formatClock } from '@/lib/format-time';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { stopHearing } from '@/state/hear-sound';
 import { usePads } from '@/state/pads';
+import { useSounds } from '@/state/sounds';
 import { useStudio } from '@/state/studio';
 import { useTracks } from '@/state/tracks';
-import { MAX_PAD_NAME, MAX_PAD_SEC } from '@/studio/pads';
-import { takeSeconds } from '@/studio/tracks/types';
-import type { OwnPad } from '@/studio/types';
-import { LevelMeter } from '@/ui/components/LevelMeter';
 import { Sheet } from '@/ui/components/Sheet';
 import { familyStyle } from '@/ui/theme/family-colors';
+import { ChopPad } from './ChopSheet';
+import { OwnSound } from './OwnSound';
+import { bankOf, placeName } from './pad-names';
 import { PadChoice } from './PadChoice';
 import styles from './PadSoundSheet.module.css';
-import { PadTrimmer } from './PadTrimmer';
+import { useSamplerView } from './sampler-view';
+import { SoundSources } from './SoundSources';
+import { SoundList } from './SoundsSheet';
 import { Cap, WordButton } from './tracks/controls';
-import { NameField } from './tracks/NameField';
-import sheet from './tracks/sheets.module.css';
 import { SheetNotice } from './tracks/SheetNotice';
-import { Slide } from './tracks/Slide';
+import sheet from './tracks/sheets.module.css';
 import { useNamedPads } from './use-named-pads';
 
 interface PadSoundSheetProps {
+  /** Asked for from outside. The pads and the steps ask by themselves: see sampler-view. */
   open: boolean;
   onClose: () => void;
 }
 
-/** What each pad sounds like: the kit's sound, or one of the person's own. */
+/** What a pad sounds like, that sound cut into parts for more pads, and the sounds kept for every song. */
 export function PadSoundSheet({ open, onClose }: PadSoundSheetProps) {
+  const asked = useSamplerView((state) => state.sheet);
+  const show = useSamplerView((state) => state.show);
+  const hide = useSamplerView((state) => state.hide);
+  const pad = useStudio((state) => state.selectedPad);
+  const own = useStudio((state) => state.project.pads?.[pad] ?? null);
+  const named = useNamedPads()[pad];
+  // Nothing of one's own on the pad is nothing to cut up.
+  const page = asked === null || (asked === 'chop' && !own) ? 'pad' : asked;
+  const close = () => {
+    hide();
+    onClose();
+  };
+  /** Another page starts at its top, however far down the last one was left. */
+  const top = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    top.current?.parentElement?.scrollTo(0, 0);
+  }, [page]);
+  if (!named) return null;
+  const headings = { pad: named.name, chop: `Chop ${named.name}`, sounds: 'My sounds' };
+
   return (
-    <Sheet open={open} onClose={onClose} heading="Sounds">
-      <PadSounds />
+    <Sheet
+      open={open || asked !== null}
+      onClose={close}
+      heading={headings[page]}
+      lead={
+        page !== 'sounds' && (
+          <span className={styles.chip} style={familyStyle(named.family)} aria-hidden="true" />
+        )
+      }
+      actions={
+        <>
+          <PlayBeat />
+          {page !== 'pad' && <WordButton onClick={() => show('pad')}>Back</WordButton>}
+        </>
+      }
+    >
+      <Quiet />
+      <div ref={top} className={sheet.stack} style={familyStyle(named.family)}>
+        <SheetNotice />
+        {page === 'pad' && <PadPage key={pad} pad={pad} />}
+        {page === 'chop' && own && <ChopPad key={own.takeId} own={own} onDone={close} />}
+        {page === 'sounds' && (
+          <SoundList
+            verb={
+              own
+                ? `put it on ${placeName(pad)} instead of “${own.name}”`
+                : `put it on ${named.empty ? placeName(pad) : named.name}`
+            }
+            onChoose={(soundId) =>
+              void useSounds
+                .getState()
+                .putOnPad(soundId, pad)
+                .then((there) => {
+                  if (there && useSamplerView.getState().sheet === 'sounds') show('pad');
+                })
+            }
+            onPlayed={close}
+          />
+        )}
+      </div>
     </Sheet>
   );
 }
 
-function PadSounds() {
-  const [pad, setPad] = useState(() => useStudio.getState().selectedPad);
-  const own = useStudio((state) => state.project.pads?.[pad] ?? null);
-  const pads = useNamedPads();
-  const recordingPad = usePads((state) => state.recordingPad);
-  const busyPad = usePads((state) => state.busyPad);
-  const hearPad = usePads((state) => state.hearPad);
-  const free = recordingPad === null && busyPad === null;
-
-  // With the sheet gone there is nothing left on screen that stops them.
+/** With the sheet gone there is nothing left on screen that stops what was started in it. */
+function Quiet() {
   useEffect(
     () => () => {
       void usePads.getState().stopRecordingPad();
       const { auditioning, auditionTake } = useTracks.getState();
       if (auditioning) auditionTake(auditioning);
+      useSounds.getState().stop();
+      stopHearing();
     },
     [],
   );
+  return null;
+}
 
-  const shown = pads[pad];
-  if (!shown) return null;
+/** The beat goes on behind the sheet, and what is changed is heard in it. */
+function PlayBeat() {
+  const playing = useStudio((state) => state.playing);
+  const togglePlay = useStudio((state) => state.togglePlay);
+  const recording = usePads((state) => state.recordingPad !== null);
   return (
-    <div className={sheet.stack} style={familyStyle(shown.family)}>
-      <SheetNotice />
-      <PadChoice
-        label="Pad"
-        chosen={pad}
-        enabled={free}
-        onChoose={(next) => {
-          setPad(next);
-          void hearPad(next);
-        }}
-      />
-      <SoundSources key={`from-${pad}`} pad={pad} isOwn={own !== null} />
-      {own && (
-        <div className={styles.own} data-away={recordingPad !== null} inert={recordingPad !== null}>
-          <OwnSound key={`${pad}-${own.takeId}`} pad={pad} own={own} />
-        </div>
-      )}
-    </div>
+    <Cap
+      icon={playing ? 'stop' : 'play'}
+      label="Play the beat"
+      look="main"
+      pressed={playing}
+      enabled={!recording}
+      onPress={togglePlay}
+    />
   );
 }
 
-/** Where a sound can come from. */
-function SoundSources({ pad, isOwn }: { pad: number; isOwn: boolean }) {
-  const recordingPad = usePads((state) => state.recordingPad);
-  const busyPad = usePads((state) => state.busyPad);
-  const recordPad = usePads((state) => state.recordPad);
-  const stopRecordingPad = usePads((state) => state.stopRecordingPad);
-  const importPad = usePads((state) => state.importPad);
-  const clearPad = usePads((state) => state.clearPad);
-  const hasTakes = useTracks((state) => state.song.takes.length > 0);
-  const [listing, setListing] = useState(false);
-  /** Undo does not reach the pads, so this is asked first. */
-  const [clearing, setClearing] = useState(false);
-  const recording = recordingPad !== null;
-  const free = !recording && busyPad === null;
-
-  return (
-    <div className={styles.sources}>
-      <button
-        type="button"
-        className={styles.record}
-        aria-pressed={recording}
-        aria-disabled={busyPad !== null}
-        onClick={() => {
-          if (recording) void stopRecordingPad();
-          else if (free) {
-            setListing(false);
-            void recordPad(pad);
-          }
-        }}
-      >
-        <span className={styles.lamp} aria-hidden="true" />
-        {recording ? 'Stop' : 'Record'}
-      </button>
-      <div className={styles.others}>
-        {recording && <Listening />}
-        <div className={sheet.line} data-away={recording}>
-          <WordButton enabled={free} onClick={() => void importPad(pad)}>
-            From a file
-          </WordButton>
-          {hasTakes && (
-            <WordButton enabled={free} aria-expanded={listing} onClick={() => setListing(!listing)}>
-              From a recording
-            </WordButton>
-          )}
-          {isOwn && (
-            <WordButton
-              enabled={free}
-              onClick={() => {
-                if (clearing) clearPad(pad);
-                setClearing(!clearing);
-              }}
-              onBlur={() => setClearing(false)}
-            >
-              {clearing ? 'Take mine off' : 'Kit’s sound'}
-            </WordButton>
-          )}
-        </div>
-      </div>
-      {busyPad !== null && (
-        <p className={`${sheet.note} ${styles.wide}`} role="status">
-          Reading the sound…
-        </p>
-      )}
-      {listing && (
-        <div className={styles.wide}>
-          <Recordings pad={pad} onChosen={() => setListing(false)} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** How loud the microphone hears it, and how long it has been. */
-function Listening() {
-  const readInputLevel = usePads((state) => state.readInputLevel);
-  const readRecorded = usePads((state) => state.readRecorded);
-  const count = useRef<HTMLParagraphElement>(null);
-
-  useEffect(() => {
-    let frame = 0;
-    let shown = '';
-    const tick = () => {
-      const seconds = readRecorded();
-      const text =
-        seconds > 0
-          ? `${seconds.toFixed(1)} of ${MAX_PAD_SEC} seconds`
-          : 'Waiting for the microphone';
-      if (text !== shown && count.current) {
-        shown = text;
-        count.current.textContent = text;
-      }
-      frame = requestAnimationFrame(tick);
-    };
-    tick();
-    return () => cancelAnimationFrame(frame);
-  }, [readRecorded]);
-
-  return (
-    <div className={styles.listening}>
-      <LevelMeter read={readInputLevel} label="Microphone level" orientation="horizontal" />
-      <p ref={count} className={styles.count} />
-    </div>
-  );
-}
-
-/** The takes and files of the song, newest first. */
-function Recordings({ pad, onChosen }: { pad: number; onChosen: () => void }) {
-  const takes = useTracks((state) => state.song.takes);
-  const auditioning = useTracks((state) => state.auditioning);
-  const auditionTake = useTracks((state) => state.auditionTake);
-  const padFromTake = usePads((state) => state.padFromTake);
-  return (
-    <ul className={sheet.rows} aria-label="Recordings">
-      {[...takes].reverse().map((take) => (
-        <li key={take.id} className={sheet.row}>
-          <Cap
-            icon={auditioning === take.id ? 'stop' : 'play'}
-            label={`Play ${take.name}`}
-            pressed={auditioning === take.id}
-            onPress={() => {
-              useStudio.getState().stop();
-              auditionTake(take.id);
-            }}
-          />
-          <button
-            type="button"
-            className={sheet.open}
-            aria-label={`Put ${take.name} on the pad`}
-            onClick={() => {
-              if (auditioning) auditionTake(auditioning);
-              onChosen();
-              void padFromTake(pad, take.id, 0, takeSeconds(take));
-            }}
-          >
-            <span className={sheet.title}>{take.name}</span>
-            <span className={sheet.note}>{formatClock(takeSeconds(take))}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-const sayPitch = (value: number): string => {
-  if (value === 0) return 'As it is';
-  const by = Math.abs(value);
-  return `${by} ${by === 1 ? 'semitone' : 'semitones'} ${value > 0 ? 'up' : 'down'}`;
-};
-const sayPercent = (value: number): string => `${Math.round(value * 100)}%`;
-const PITCH_RANGE = 12;
-
-/** The person's own sound: which part of it plays, how high, how loud, and what it is called. */
-function OwnSound({ pad, own }: { pad: number; own: OwnPad }) {
-  const nameId = useId();
-  const changePad = usePads((state) => state.changePad);
+function PadPage({ pad }: { pad: number }) {
+  const own = useStudio((state) => state.project.pads?.[pad] ?? null);
+  const selectPad = useStudio((state) => state.selectPad);
   const hearPad = usePads((state) => state.hearPad);
-  const missing = usePads((state) => state.missing.has(pad));
-  const peaks = useTracks((state) => state.peaks.get(own.takeId) ?? null);
-  const hear = () => void hearPad(pad);
+  const recording = usePads((state) => state.recordingPad !== null);
+  const free = usePads((state) => state.recordingPad === null && state.busyPad === null);
+  const [choosing, setChoosing] = useState(false);
 
   return (
     <>
-      {peaks && !missing ? (
-        <PadTrimmer
-          own={own}
-          peaks={peaks}
-          onChange={(stretch) => changePad(pad, stretch)}
-          onHear={hear}
+      <div className={styles.where}>
+        <span className={sheet.note}>{upperFirst(placeName(pad))}</span>
+        <WordButton enabled={free} aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>
+          Other pads
+        </WordButton>
+      </div>
+      {choosing && (
+        <PadChoice
+          label="Pad"
+          chosen={pad}
+          enabled={free}
+          onChoose={(next) => {
+            selectPad(next);
+            void hearPad(next);
+          }}
         />
-      ) : (
-        <p className={sheet.note} role="status">
-          This sound is not there yet, or cannot be read from this device. Until then the pad has
-          the kit’s sound.
-        </p>
       )}
-      <div className={styles.sliders}>
-        <Slide
-          label="Pitch"
-          value={own.semitones}
-          say={sayPitch}
-          min={-PITCH_RANGE}
-          max={PITCH_RANGE}
-          step={1}
-          middle={0}
-          onChange={(semitones) => changePad(pad, { semitones })}
-        />
-        <Slide
-          label="Level"
-          value={own.level}
-          say={sayPercent}
-          onChange={(level) => changePad(pad, { level })}
-        />
-      </div>
-      <div>
-        <label className={sheet.label} htmlFor={nameId}>
-          Name
-        </label>
-        <NameField
-          id={nameId}
-          name={own.name}
-          maxLength={MAX_PAD_NAME}
-          onRename={(name) => changePad(pad, { name })}
-        />
-      </div>
+      {own && (
+        <div className={styles.own} data-away={recording} inert={recording}>
+          <OwnSound key={own.takeId} pad={pad} own={own} />
+        </div>
+      )}
+      <SoundSources key={`from-${own?.takeId ?? ''}`} pad={pad} own={own} bare={bankOf(pad) > 0} />
     </>
   );
 }
+
+const upperFirst = (words: string): string => words[0]!.toUpperCase() + words.slice(1);

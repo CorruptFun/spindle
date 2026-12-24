@@ -17,6 +17,7 @@ const MOST_OFF_DB = 12;
 const FALL_DB_PER_SEC = 24;
 /** The figures and the screen reader get them at a pace that can be read. */
 const SAY_EVERY_MS = 300;
+const SILENT = { shortTerm: -Infinity, limiting: 0 };
 
 const shareOf = (lufs: number) =>
   Math.min(1, Math.max(0, (lufs - QUIETEST) / (LOUDEST - QUIETEST)));
@@ -64,8 +65,11 @@ function Running({ target }: { target: number | null }) {
       meter.setAttribute('aria-valuetext', words);
     };
     const tick = (now: number) => {
-      const { shortTerm, limiting } = readMasterMeter();
-      taken = Math.max(limiting, taken - (FALL_DB_PER_SEC * (now - last)) / 1000, 0);
+      const { playing, recording } = useTracks.getState();
+      // Standing still, the meter has nothing to measure and says nothing.
+      const going = playing || recording !== 'off';
+      const { shortTerm, limiting } = going ? readMasterMeter() : SILENT;
+      taken = going ? Math.max(limiting, taken - (FALL_DB_PER_SEC * (now - last)) / 1000, 0) : 0;
       last = now;
       draw(shortFill.current, shareOf(shortTerm));
       draw(limitFill.current, Math.min(1, taken / MOST_OFF_DB));

@@ -39,6 +39,7 @@
 
 /* The whole cell (pad and its printed name) is the touch target. */
 .cell {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -97,6 +98,53 @@
   transition: none;
 }
 
+/* A pad waiting for a sound: a place cut into the panel, not a block that can be hit. */
+.cell[data-empty] {
+  /* A finger that rests on it may still move the page on. */
+  touch-action: manipulation;
+}
+
+.cell[data-empty] .pad,
+.frame[data-compact] .cell[data-empty] .pad {
+  border-style: dashed;
+  border-color: var(--ink-faint);
+  background: var(--well);
+  box-shadow: none;
+}
+
+@media (hover: hover) {
+  .cell[data-empty]:hover .pad,
+  .frame[data-compact] .cell[data-empty]:hover .pad {
+    border-color: var(--family);
+    background: var(--well);
+  }
+}
+
+.add {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--family);
+  pointer-events: none;
+}
+
+.add > * {
+  width: var(--space-5);
+  height: var(--space-5);
+}
+
+/* Listening: lit by what the microphone hears, in the recorder's red. */
+.cell[data-recording] .pad,
+.frame[data-compact] .cell[data-recording] .pad {
+  border-style: solid;
+  border-color: var(--record);
+}
+
+.cell[data-recording] .light {
+  background: var(--record);
+}
+
 /* The pad whose steps are open below: an ink ring around it, a light cap on its name. */
 .cell[data-selected='true'] .pad::after {
   content: '';
@@ -130,6 +178,34 @@
 .cell[data-selected='true'] .name {
   background: var(--ink);
   color: var(--chassis);
+}
+
+/*
+ * With little height to share, as on a phone with the step keys under it, the
+ * name is printed on the pad: the whole of it is there to be hit.
+ */
+@container (max-height: 200px) {
+  .name {
+    position: absolute;
+    inset: auto var(--space-1) calc(50% - 0.75em);
+    padding: 0;
+    color: var(--ink);
+    pointer-events: none;
+  }
+
+  .cell[data-selected='true'] .name {
+    background: transparent;
+    color: var(--ink);
+  }
+
+  /* The place of the sign to add one. */
+  .cell[data-empty] .name {
+    display: none;
+  }
+
+  .cell[data-down] .name {
+    transform: translateY(var(--pad-lip));
+  }
 }
 
 /*

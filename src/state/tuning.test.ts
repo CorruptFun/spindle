@@ -4,6 +4,8 @@ import type { AudioEvent, SongScore } from '@/engine/tracks/types';
 import {
   addAudioTrack,
   addBacking,
+  changeBacking,
+  changeTrack,
   deleteClip,
   newSong,
   NO_TUNING,
@@ -161,7 +163,13 @@ function setUp() {
   ]);
   const given = new Map<string, AudioBuffer>();
   const seen = { working: [] as string[], changes: 0, failed: [] as Unmade[] };
+  /** Seconds of one channel that there is room for: "a" is 0.1 of them. */
+  const room = { sec: 1000 };
+  /** The takes there was said to be no room for, each time. */
+  const crowded: string[][] = [];
   const tuner = createTuner({
+    roomSec: () => room.sec,
+    onNoRoom: (takeIds) => void crowded.push([...takeIds]),
     audioOf: (takeId) => audio.get(takeId),
     give: (id, buffer) => void (buffer ? given.set(id, buffer) : given.delete(id)),
     onChange: () => void (seen.changes += 1),
@@ -172,7 +180,7 @@ function setUp() {
   /** What a track would play for a take. */
   const heard = (tracks: Tracks, takeId: string, row = 0) =>
     tuner.standIn(plainScore([trackIds(tracks)[row]!, takeId])).events[0]!.bufferId;
-  return { tuner, audio, given, seen, update, heard };
+  return { tuner, audio, given, seen, room, crowded, update, heard };
 }
 
 const pause = () => vi.advanceTimersByTimeAsync(1000);
@@ -394,6 +402,227 @@ describe('memory', () => {
     expect(given.size).toBe(0);
     expect(seen.changes).toBe(changes);
   });
+});
+
+describe('a budget for what is made', () => {
+  /** A tenth of a second in one channel, and what adding tenths makes of it. */
+  const FEW = 0.0001;
+  const mute = (tracks: Tracks, row: number, muted = true) =>
+    changeTrack(tracks, trackIds(tracks)[row]!, { muted });
+  const clean = (tracks: Tracks, amount = 0.6) =>
+    trackIds(tracks).reduce((all, id) => setClean(all, id, { on: true, amount }), tracks);
+
+  it('keeps a voice in one channel when all that is added to it is in the middle', async () => {
+    const { update, given } = setUp();
+    const plain = withTakes('a');
+    const [id] = trackIds(plain);
+    const middle = addBacking(plain, id!, 0, null);
+    update(middle);
+    await pause();
+    await finishAll();
+    expect(given.get(versionOf(middle, 'a')!)).toMatchObject({ numberOfChannels: 1, length: 100 });
+
+    const voice = (middle.find((track) => track.id === id) as AudioTrack).backing[0]!;
+    const aside = changeBacking(middle, id!, voice.id, { pan: 0.2 });
+    update(aside);
+    await pause();
+    await finishAll();
+    expect(given.get(versionOf(aside, 'a')!)!.numberOfChannels).toBe(2);
+    // One that is turned all the way down is on no side.
+    const silent = changeBacking(aside, id!, voice.id, { level: 0 });
+    update(silent);
+    await pause();
+    await finishAll();
+    expect(given.get(versionOf(silent, 'a')!)!.numberOfChannels).toBe(1);
+  });
+
+  it('plays a take as it was recorded when there is no room for more, and says so once', async () => {
+    const { tuner, audio, update, given, heard, room, crowded, seen } = setUp();
+    audio.set('c', recording());
+    room.sec = 0.2 + FEW;
+    // "b" is in stereo: it would need all of it.
+    const tracks = tune(withTakes('a', 'b', 'c'));
+    update(tracks);
+    expect(crowded).toEqual([['b']]);
+    expect(seen.working).toEqual([trackIds(tracks)[0], trackIds(tracks)[2]]);
+    await pause();
+    await finishAll();
+    expect([...given.keys()]).toEqual([nameOf('a'), nameOf('c')]);
+    expect(heard(tracks, 'b', 1)).toBe('b');
+    expect(await tuner.settled(trackIds(tracks))).toBeNull();
+    expect(tuner.withoutRoom(trackIds(tracks))).toEqual(['b']);
+    expect(tuner.withoutRoom([trackIds(tracks)[0]!])).toEqual([]);
+    update(tune(tracks, { strength: 0.5 }));
+    await pause();
+    await finishAll();
+    expect(crowded).toHaveLength(1);
+    expect(seen.failed).toEqual([]);
+  });
+
+  it('makes it as soon as there is room', async () => {
+    const { update, given, room, crowded } = setUp();
+    room.sec = 0.1 + FEW;
+    const tracks = tune(withTakes('b'));
+    update(tracks);
+    await pause();
+    expect(jobs).toHaveLength(0);
+    room.sec = 0.2 + FEW;
+    update(tracks);
+    await finishAll();
+    expect([...given.keys()]).toEqual([nameOf('b')]);
+    // And lets go of it when there is none any more, which is worth saying again.
+    room.sec = 0;
+    update(tracks);
+    expect(given.size).toBe(0);
+    expect(crowded).toEqual([['b'], ['b']]);
+  });
+
+  it('counts a version once however many tracks play it', async () => {
+    const { update, given, room, crowded } = setUp();
+    room.sec = 0.1 + FEW;
+    update(tune(withTakes('a', 'a')));
+    await pause();
+    await finishAll();
+    expect(given.size).toBe(1);
+    expect(crowded).toEqual([]);
+  });
+
+  it('lets go of what nobody hears first, and not of what was there first', async () => {
+    const { audio, update, given, room, crowded } = setUp();
+    for (const id of ['c', 'd']) audio.set(id, recording());
+    room.sec = 0.2 + FEW;
+    let tracks = tune(withTakes('d', 'a', 'c'));
+    const [first] = trackIds(tracks);
+    const off = setTuning(tracks, first!, { on: false });
+    update(off);
+    await pause();
+    await finishAll();
+    expect([...given.keys()]).toEqual([nameOf('a'), nameOf('c')]);
+    // Higher up in the song, but later: the others stay.
+    update(tracks);
+    await pause();
+    await finishAll();
+    expect([...given.keys()]).toEqual([nameOf('a'), nameOf('c')]);
+    expect(crowded).toEqual([['d']]);
+    tracks = mute(tracks, 2);
+    update(tracks);
+    await pause();
+    await finishAll();
+    expect([...given.keys()]).toEqual([nameOf('a'), nameOf('d')]);
+    // Nobody hears it, so there is nothing to say about it.
+    expect(crowded).toHaveLength(1);
+  });
+
+  it('keeps what is only muted while there is room', async () => {
+    const { update, given } = setUp();
+    const tracks = tune(withTakes('a', 'b'));
+    update(tracks);
+    await pause();
+    await finishAll();
+    update(mute(tracks, 0));
+    await pause();
+    expect(given.size).toBe(2);
+    expect(jobs).toHaveLength(0);
+  });
+
+  it('lets go of the last version first when there is no room for two', async () => {
+    const { update, given, heard, room } = setUp();
+    room.sec = 0.1 + FEW;
+    const first = tune(withTakes('a'));
+    update(first);
+    await pause();
+    await finishAll();
+    const second = tune(first, { speedMs: 200 });
+    update(second);
+    expect(heard(second, 'a')).toBe(nameOf('a'));
+    await pause();
+    expect(given.size).toBe(0);
+    expect(heard(second, 'a')).toBe('a');
+    await finishAll();
+    expect(heard(second, 'a')).toBe(nameOf('a', { speedMs: 200 }));
+  });
+
+  it('stops making what there is no room for any more', async () => {
+    const { update, given, room } = setUp();
+    const tracks = clean(tune(withTakes('a')));
+    update(tracks);
+    await pause();
+    room.sec = 0;
+    update(tracks);
+    expect(jobs.shift()!.stopped()).toBe(true);
+    await pause();
+    expect(jobs).toHaveLength(0);
+    expect(given.size).toBe(0);
+  });
+
+  it('keeps cleaned sound only where it leaves room for the rest', async () => {
+    const { update, room } = setUp();
+    room.sec = 0.15;
+    const tracks = clean(withTakes('a'));
+    update(tracks);
+    await pause();
+    await finishAll();
+    update(clean(tracks, 0.3));
+    await pause();
+    expect(jobs[0]!.known!.bare).toBeUndefined();
+    room.sec = 0.2 + FEW;
+    update(clean(tracks, 0.3));
+    await finishAll();
+    update(clean(tracks, 0.4));
+    await pause();
+    expect(isBare(jobs[0]!.known!.bare![0]!)).toBe(true);
+  });
+
+  it('lets go of cleaned sound when nothing was made for a while', async () => {
+    const { update } = setUp();
+    const tracks = clean(withTakes('a'));
+    update(tracks);
+    await pause();
+    await finishAll();
+    await vi.advanceTimersByTimeAsync(50_000);
+    update(clean(tracks, 0.3));
+    await pause();
+    expect(jobs[0]!.known!.bare).toBeDefined();
+    // However long it takes to make, nothing is let go of meanwhile.
+    await vi.advanceTimersByTimeAsync(100_000);
+    await finishAll();
+    await vi.advanceTimersByTimeAsync(50_000);
+    update(clean(tracks, 0.4));
+    await pause();
+    expect(jobs[0]!.known!.bare).toBeDefined();
+    await finishAll();
+    await vi.advanceTimersByTimeAsync(70_000);
+    update(clean(tracks, 0.5));
+    await pause();
+    expect(jobs[0]!.known!.bare).toBeUndefined();
+  });
+});
+
+it('goes on with the next one after something unforeseen', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const given = new Map<string, AudioBuffer>();
+  let trouble = true;
+  const tuner = createTuner({
+    audioOf: () => recording(),
+    give: (id, buffer) => void (buffer ? given.set(id, buffer) : given.delete(id)),
+    onChange: () => {
+      if (trouble) throw new Error('no memory');
+    },
+    onWorking: () => {},
+    onFailed: () => {},
+    roomSec: () => 1000,
+    onNoRoom: () => {},
+  });
+  const tracks = tune(withTakes('a'));
+  tuner.update({ tracks, scale: null });
+  await pause();
+  await jobs.shift()!.fail();
+  trouble = false;
+  tuner.update({ tracks: tune(tracks, { strength: 0.5 }), scale: null });
+  await pause();
+  await finishAll();
+  expect([...given.keys()]).toEqual([nameOf('a', { strength: 0.5 })]);
+  warn.mockRestore();
 });
 
 describe('a take that cannot be tuned', () => {

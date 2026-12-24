@@ -1,13 +1,18 @@
 import { memo, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { BANK_SIZE } from '@/engine/sampler/types';
 import { STEPS_PER_BAR, STEPS_PER_BEAT } from '@/engine/sequencer/types';
-import type { PadInfo } from '@/studio/types';
 import { familyStyle } from '@/ui/theme/family-colors';
+import type { NamedPad } from './pad-names';
+import { SampleRow } from './SampleRow';
+import { useSamplerView } from './sampler-view';
 import { gridStepLabel, playheadStep, stepState } from './steps';
+import { Icon } from './tracks/icons';
+import { useShownBank } from './use-named-pads';
 import styles from './BeatGrid.module.css';
 
 interface BeatGridProps {
-  /** Exactly 8, in order: one row each, top to bottom. */
-  pads: readonly PadInfo[];
+  /** Those of every bank, in order. The ones of the bank shown have a row each, top to bottom. */
+  pads: readonly NamedPad[];
   /** The chosen layer, one lane per pad, every step of the loop: 0 = off, up to 1 = loudest. */
   lanes: readonly (readonly number[])[];
   /** The same steps as the other layers play them. A key that is off here but on there is outlined. */
@@ -36,7 +41,7 @@ const NO_STEPS: readonly number[] = [];
 
 /**
  * The whole beat at once, like the face of a drum machine: a row for each pad
- * in its family's colour, sixteen keys to the bar in four groups of four, and
+ * of the bank shown in its family's colour, sixteen keys to the bar in four groups of four, and
  * both bars of a loop side by side where there is room (the stylesheet
  * decides; otherwise one bar and a switch). The keys are the step row's keys:
  * dark when off, tinted when on, filled when accented, outlined where another
@@ -57,6 +62,7 @@ export function BeatGrid({
   onHit,
   onToggle,
 }: BeatGridProps) {
+  const first = useShownBank() * BANK_SIZE;
   const grid = useRef<HTMLElement>(null);
   const readStepRef = useRef(readStep);
   // A two-bar view of a loop that has just become one bar long shows the bar there is.
@@ -109,6 +115,7 @@ export function BeatGrid({
     <section ref={grid} className={styles.grid} data-bar={shownBar} aria-label="Steps">
       <header className={styles.header}>
         {headerSlot}
+        <SampleRow />
 
         {bars === 2 && (
           <div className={styles.barSwitch} role="group" aria-label="Bar">
@@ -150,26 +157,30 @@ export function BeatGrid({
       </div>
 
       <div className={styles.rows}>
-        {pads.map((pad, index) => (
-          <BeatRow
-            key={index}
-            pad={pad}
-            index={index}
-            bars={bars}
-            lane={lanes[index] ?? NO_STEPS}
-            other={otherLanes[index] ?? NO_STEPS}
-            selected={selected === index}
-            onHit={onHit}
-            onToggle={onToggle}
-          />
-        ))}
+        {pads.slice(first, first + BANK_SIZE).map((pad, place) => {
+          const index = first + place;
+          return (
+            <BeatRow
+              // A row stays where it is when another bank is shown, so that the playhead finds its keys.
+              key={place}
+              pad={pad}
+              index={index}
+              bars={bars}
+              lane={lanes[index] ?? NO_STEPS}
+              other={otherLanes[index] ?? NO_STEPS}
+              selected={selected === index}
+              onHit={onHit}
+              onToggle={onToggle}
+            />
+          );
+        })}
       </div>
     </section>
   );
 }
 
 interface BeatRowProps {
-  pad: PadInfo;
+  pad: NamedPad;
   index: number;
   bars: 1 | 2;
   lane: readonly number[];
@@ -215,6 +226,7 @@ const BeatRow = memo(function BeatRow({
     <div
       className={styles.row}
       style={familyStyle(pad.family)}
+      data-empty={pad.empty}
       role="group"
       aria-label={`${pad.name} steps`}
     >
@@ -222,19 +234,28 @@ const BeatRow = memo(function BeatRow({
         type="button"
         className={styles.name}
         data-selected={selected}
+        data-empty={pad.empty}
+        aria-label={pad.empty ? `${pad.name}, empty. Put a sound on it` : undefined}
         aria-current={selected ? 'true' : undefined}
         // On the press, like a pad, so the sound does not wait for the finger to lift.
         onPointerDown={(event) => {
-          if (event.pointerType === 'mouse' && event.button !== 0) return;
+          if (pad.empty || (event.pointerType === 'mouse' && event.button !== 0)) return;
           onHit(index);
         }}
         // A click with no pointer behind it comes from the keyboard or assistive technology.
         onClick={(event) => {
-          if (event.detail === 0) onHit(index);
+          if (pad.empty) useSamplerView.getState().show('pad', index);
+          else if (event.detail === 0) onHit(index);
         }}
         onContextMenu={(event) => event.preventDefault()}
       >
-        <span className={styles.chip} aria-hidden="true" />
+        {pad.empty ? (
+          <span className={styles.add} aria-hidden="true">
+            <Icon name="add" />
+          </span>
+        ) : (
+          <span className={styles.chip} aria-hidden="true" />
+        )}
         <span className={styles.label}>{pad.name}</span>
       </button>
 

@@ -18,14 +18,6 @@
   height: calc(var(--space-7) * 2);
 }
 
-.picture {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  color: var(--family);
-}
-
 .shade {
   position: absolute;
   top: 0;

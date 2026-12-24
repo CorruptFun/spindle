@@ -52,9 +52,10 @@ export function useTracksKeys(): void {
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (!key || keepsKey(target, key)) return;
 
-      const { openClipId, takesClipId, keyboardOpen: letters } = useTracks.getState();
+      const { openClipId, takesClipId, voiceClipId } = useTracks.getState();
+      const { keyboardOpen: letters } = useTracks.getState();
       const keyboardOpen = letters && openClipId !== null;
-      if (openClipId !== null || takesClipId !== null) {
+      if (openClipId !== null || takesClipId !== null || voiceClipId !== null) {
         // S and A are notes while the letters are a piano, and only the timeline deletes clips.
         if ((key === 'split' || key === 'automation') && keyboardOpen) return;
         if (

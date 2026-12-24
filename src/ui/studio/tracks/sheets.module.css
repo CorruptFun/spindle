@@ -44,7 +44,12 @@
   font-size: var(--text-s);
 }
 
+/* It stays in sight however far down a long sheet the thing was that it is about. */
 .notice {
+  position: sticky;
+  z-index: 3;
+  /* Over the sheet's own margin too, or what scrolls by shows above it. */
+  top: calc(-1 * var(--space-2));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -52,6 +57,7 @@
   padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
   border: 1px solid var(--ink-faint);
   border-radius: var(--radius-control);
+  background: var(--panel-raised);
   font-size: var(--text-s);
 }
 

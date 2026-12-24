@@ -167,6 +167,15 @@ export class PadBank implements PadBankControl {
     }
   }
 
+  dropAhead(pad: number): void {
+    const target = this.pad(pad);
+    if (!target) return;
+    const now = this.context.currentTime;
+    for (const voice of target.voices) {
+      if (voice.loaded.long && voice.start > now) this.fade(target, voice, now);
+    }
+  }
+
   sounding(pad: number): boolean {
     const now = this.context.currentTime;
     return !!this.pad(pad)?.voices.some(

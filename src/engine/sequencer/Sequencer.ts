@@ -176,7 +176,9 @@ export class Sequencer implements SequencerControl {
   }
 
   recordHit(pad: number, velocity: number): RecordedHit | null {
-    return this.core.recordHit(pad, velocity, this.context.currentTime - this.heardLag());
+    const hit = this.core.recordHit(pad, velocity, this.context.currentTime - this.heardLag());
+    if (hit && this.core.isHeldByFinger(pad)) this.pads.dropAhead(pad);
+    return hit;
   }
 
   recordRelease(pad: number): RecordedTouch | null {

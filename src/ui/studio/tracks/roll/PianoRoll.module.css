@@ -275,6 +275,8 @@
 }
 
 .keyboard {
+  /* Its black keys lie over its white ones, and not over a notice as well. */
+  isolation: isolate;
   flex: 1 1 0;
   min-width: 0;
 }

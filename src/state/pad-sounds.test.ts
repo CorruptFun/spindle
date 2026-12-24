@@ -150,7 +150,7 @@ describe('the sounds on the pads', () => {
 
   it('are made at any other rate for a file', async () => {
     const app = await start();
-    const sounds = app.renderPadsAt(own, RATE / 2);
+    const sounds = await app.renderPadsAt(own, RATE / 2).done;
     expect(sounds[1]).toEqual(cutPad(mine, tone(200), RATE / 2));
     expect(sounds[0]).toEqual(renderKit(plain.kitId, RATE / 2)[0]);
   });
@@ -248,12 +248,125 @@ describe('sounds that fit the beat', () => {
       ...project,
       slots: [recordIntoLayer(project.slots[0]!, 0, 8, 0, 1), ...project.slots.slice(1)],
     });
+    const inFile = async (project: StudioProject, rate = RATE) => {
+      const { done } = app.renderPadsAt(project, rate);
+      await vi.advanceTimersByTimeAsync(100);
+      return done;
+    };
     app.show(lit(at(100)));
     await app.settled();
-    expect(app.renderPadsAt(lit(at(100)), RATE)[8]).toBe(app.bank.sounds[8]);
-    expect(app.renderPadsAt(lit(at(110)), RATE)[8]).toEqual(cutAt(110));
-    expect(app.renderPadsAt(lit(at(100)), RATE / 2)[8]!.audio.sampleRate).toBe(RATE / 2);
+    expect((await inFile(lit(at(100))))[8]).toBe(app.bank.sounds[8]);
+    expect((await inFile(lit(at(110))))[8]).toEqual(cutAt(110));
+    expect((await inFile(lit(at(100)), RATE / 2))[8]!.audio.sampleRate).toBe(RATE / 2);
     // One that the beat never plays is not made for it.
-    expect(app.renderPadsAt(lit(at(100)), RATE)[9]).toBeNull();
+    expect((await inFile(lit(at(100))))[9]).toBeNull();
+  });
+});
+
+describe('making the pads for a file', () => {
+  /** Three pads, of a recording each, cut when the test says so. */
+  async function cutting() {
+    vi.resetModules();
+    const jobs: { pad: OwnPad; rate: number; audio: PcmAudio; finish: () => Promise<void> }[] = [];
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const work = await import('@/studio/pad-work');
+    vi.spyOn(work, 'cutPadAside').mockImplementation(
+      (pad, audio, rate, bpm) =>
+        new Promise((resolve) => {
+          const finish = async () => {
+            resolve(cutPad(pad, audio, rate, bpm));
+            await flush();
+          };
+          jobs.push({ pad, rate, audio, finish });
+        }),
+    );
+    const pads = await import('./pad-sounds');
+    const audio = new Map([1, 2, 3].map((n) => [`take ${n}`, tone(100 * n)]));
+    pads.readPadAudioFrom((id) => audio.get(id) ?? null);
+    const pad = (n: number): OwnPad => ({ ...mine, takeId: `take ${n}`, name: `Pad ${n}` });
+    const project = [1, 2, 3].reduce((all, n) => {
+      const slot = recordIntoLayer(all.slots[0]!, 0, 7 + n, 0, 1);
+      return changePad({ ...all, slots: [slot, ...all.slots.slice(1)] }, 7 + n, pad(n));
+    }, defaultProject());
+    return { pads, jobs, audio, pad, project, flush };
+  }
+  afterEach(() => void vi.restoreAllMocks());
+
+  it('is done aside, one after the other, and says how far it is', async () => {
+    const { pads, jobs, pad, project, flush } = await cutting();
+    const job = pads.renderPadsAt(project, 2 * RATE);
+    const seen: number[] = [];
+    for (let n = 1; n <= 3; n += 1) {
+      await flush();
+      seen.push(job.progress());
+      expect(jobs.map((each) => each.pad.name)).toEqual([`Pad ${n}`]);
+      await jobs.shift()!.finish();
+    }
+    const sounds = await job.done;
+    expect(seen).toEqual([0, 1 / 3, 2 / 3]);
+    expect(job.progress()).toBe(1);
+    for (let n = 1; n <= 3; n += 1) {
+      expect(sounds[7 + n]).toEqual(cutPad(pad(n), tone(100 * n), 2 * RATE));
+    }
+  });
+
+  it('stops when it is cancelled, and fails', async () => {
+    const { pads, jobs, project, flush } = await cutting();
+    const job = pads.renderPadsAt(project, 2 * RATE);
+    const over = job.done.then(
+      () => 'done',
+      () => 'given up',
+    );
+    await flush();
+    job.cancel();
+    await jobs.shift()!.finish();
+    expect(await over).toBe('given up');
+    expect(jobs).toHaveLength(0);
+  });
+
+  it('has the recordings it began with, whatever is opened meanwhile', async () => {
+    const { pads, jobs, audio, pad, project, flush } = await cutting();
+    const job = pads.renderPadsAt(project, 2 * RATE);
+    audio.clear();
+    for (let n = 1; n <= 3; n += 1) {
+      await flush();
+      await jobs.shift()!.finish();
+    }
+    expect((await job.done)[10]).toEqual(cutPad(pad(3), tone(300), 2 * RATE));
+  });
+
+  it('waits for what the pads are getting just now, and takes that', async () => {
+    const { pads, jobs, project, flush } = await cutting();
+    pads.padSounds(project, RATE);
+    const job = pads.renderPadsAt(project, RATE);
+    await flush();
+    expect(jobs).toHaveLength(3);
+    for (const each of jobs.splice(0)) await each.finish();
+    const sounds = await job.done;
+    expect(jobs).toHaveLength(0);
+    expect(sounds[8]).toBe(pads.padSounds(project, RATE)[8]);
+    // And makes nothing that is there.
+    const again = pads.renderPadsAt(project, RATE);
+    expect(again.toMake).toBe(0);
+    expect((await again.done)[9]).toBe(sounds[9]);
+  });
+
+  it('leaves out what a song never strikes', async () => {
+    const { pads, jobs, project, flush } = await cutting();
+    const job = pads.renderPadsAt(project, 2 * RATE, new Set([9]));
+    expect(job.toMake).toBe(1);
+    await flush();
+    expect(jobs.map(({ pad }) => pad.name)).toEqual(['Pad 2']);
+    await jobs.shift()!.finish();
+    const sounds = await job.done;
+    expect(sounds[8]).toBeNull();
+    expect(sounds[9]).not.toBeNull();
+  });
+
+  it('fails when one cannot be made', async () => {
+    const { pads, project } = await cutting();
+    const work = await import('@/studio/pad-work');
+    vi.spyOn(work, 'cutPadAside').mockRejectedValue(new Error('no memory'));
+    await expect(pads.renderPadsAt(project, 2 * RATE).done).rejects.toThrow('no memory');
   });
 });

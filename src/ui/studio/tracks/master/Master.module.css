@@ -47,6 +47,11 @@
   box-shadow: 0 0 0 1px var(--chassis);
 }
 
+/* The export sheet: with nothing to say, the offer stands where the words would. */
+.export > [role='status']:not(:empty) + div {
+  margin-top: var(--space-3);
+}
+
 .hint {
   color: var(--ink-dim);
   font-size: var(--text-s);

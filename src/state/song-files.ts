@@ -7,16 +7,17 @@ import type { AudioEngine } from '@/engine/AudioEngine';
 import type { DeckId } from '@/engine/core/types';
 import { renderSong, type SongRender } from '@/engine/tracks/render';
 import { renderFinished } from '@/engine/tracks/render-finished';
+import { padsRingSec } from '@/engine/tracks/tail';
 import type { SongScore } from '@/engine/tracks/types';
 import { encodeWav } from '@/lib/wav';
 import { zipWriter } from '@/lib/zip';
 import { StoreFullError, type SongStore } from '@/library/song-store-types';
-import type { StudioProject } from '@/studio';
+import { beatToWrite, type StudioProject } from '@/studio';
 import { audibleTracks, freeName, scoreOf, songEnd, type SongDoc } from '@/studio/tracks';
 import type { Take, Tracks } from '@/studio/tracks/types';
 import { MissingAudioError, packProject, unpackProject } from '@/studio/tracks/project-file';
 import { useBooth } from './booth';
-import { renderPadsAt } from './pad-sounds';
+import { renderWith } from './master';
 
 export const PROJECT_EXTENSION = '.spindle';
 
@@ -76,7 +77,8 @@ export function renderStems(
   song: Omit<SongRender, 'limiter'> & { readonly tracks: Tracks },
   render: typeof renderSong = renderSong,
 ): Job<Blob> {
-  const { tracks, score, ...rest } = song;
+  const { tracks, ...rest } = song;
+  const score: SongScore = { ...song.score, padsRingSec: padsRingSec(song.score, song.kit) };
   let current: Job<unknown> | null = null;
   let finished = 0;
   let cancelled = false;
@@ -169,6 +171,8 @@ export interface SoundForRender {
   readonly score: SongScore;
   readonly strips: SongRender['strips'];
   readonly buffers: SongRender['buffers'];
+  /** What to say, once it is done, about recordings in it that are not changed as their tracks ask. */
+  readonly note?: string;
 }
 
 /** What these need from the store that holds the open song. */
@@ -193,6 +197,8 @@ export interface SongFilesHost {
   /** The device was full: it has the beginning of this take at most. */
   notStored(id: string): boolean;
   storeTake(take: Take, channels: readonly Float32Array[]): Promise<void>;
+  /** After whatever else is being done about songs: opened, copied, deleted. */
+  inTurn<T>(work: () => Promise<T>): Promise<T>;
   /** Stop recording and playing, save the open song. False when leaving it would lose something. */
   finishWithSong(): Promise<boolean>;
   settle(): Promise<void>;
@@ -211,7 +217,7 @@ export function songFiles(host: SongFilesHost) {
       // A device with no room left is a good reason to save to a file: carry on if this fails.
       await host.saveAll();
       if (!wanted()) return false;
-      const song: SongDoc = { ...host.song(), beat: host.beat() };
+      const song: SongDoc = { ...host.song(), beat: beatToWrite(host.beat()) };
       const job = packSong(
         song,
         // The device's copy, or the one in memory for a take it would not keep.
@@ -249,8 +255,12 @@ export function songFiles(host: SongFilesHost) {
     }
     // Before anything is waited for: browsers only open the picker straight from a press.
     const file = given ?? (await pickProjectFile());
+    return file ? host.inTurn(() => openFile(file)) : false;
+  }
+
+  async function openFile(file: File): Promise<boolean> {
     const store = host.store();
-    if (!file || !store || !host.free()) return false;
+    if (!store || !host.free()) return false;
     const wanted = host.begin('project');
     const stored: string[] = [];
     let added = false;
@@ -336,18 +346,9 @@ export function songFiles(host: SongFilesHost) {
     try {
       const sound = await host.soundForRender(wanted);
       if (!sound) return false;
-      const { song, project, score, strips, buffers } = sound;
+      const { song, project } = sound;
       const sampleRate = engine.context.sampleRate;
-      const job = renderFinished({
-        score,
-        strips,
-        space: song.space,
-        buffers,
-        kit: renderPadsAt(project, sampleRate),
-        sampleRate,
-        master: song.master,
-      });
-      const { channels } = await host.follow(job);
+      const { channels } = await host.follow(renderWith(sound, sampleRate, renderFinished));
       if (!wanted()) return false;
       const ref = { source: 'local', id: `studio:${song.id}:${Date.now()}` } as const;
       await useBooth.getState().putOnDeck(deck, {
@@ -364,7 +365,8 @@ export function songFiles(host: SongFilesHost) {
       });
       // Something else may have been put on it meanwhile, or it could not be: that has been said.
       if (useBooth.getState().tracks[deck]?.ref.id !== ref.id) return false;
-      host.notify(`“${song.name}” is on deck ${deck}, in Decks. Press play there.`);
+      const note = sound.note ? ` In it, ${sound.note}` : '';
+      host.notify(`“${song.name}” is on deck ${deck}, in Decks. Press play there.${note}`);
       return true;
     } catch {
       if (wanted()) {

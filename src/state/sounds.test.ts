@@ -72,6 +72,7 @@ async function start(store: SongStore = lastingStore(), seconds = 1) {
   const { useBooth } = await import('./booth');
   const { usePads } = await import('./pads');
   const { useSounds } = await import('./sounds');
+  const { giveSound } = await import('./give-sound');
 
   const sources: FakeSource[] = [];
   const context = Object.assign(new EventTarget(), {
@@ -154,6 +155,7 @@ async function start(store: SongStore = lastingStore(), seconds = 1) {
   return {
     tracks,
     sounds: () => useSounds.getState(),
+    giveSound,
     pads: () => usePads.getState(),
     studio: () => useStudio.getState(),
     notice: () => useBooth.getState().notice,
@@ -436,7 +438,9 @@ describe('sounds kept for every song', () => {
     const app = await start(new MemoryStore());
     app.putPad(0);
     await app.sounds().keepPad(0);
-    expect(app.notice()).toMatch(/until the app is closed/);
+    // It may be the browser, or the app being open in another tab: the reason is not known here.
+    expect(app.notice()).toMatch(/until the app is closed.*save that song as a file/);
+    expect(app.notice()).not.toMatch(/browser/);
     app.store.keepSound = async () => Promise.reject(await full());
     await expect(app.sounds().keepPad(0)).resolves.toBe(false);
     expect(app.notice()).toMatch(/no room left on this device/);
@@ -634,5 +638,42 @@ describe('hearing a kept sound', () => {
     await app.sounds().hear(id);
     expect(app.sources).toHaveLength(1);
     expect(app.sounds().hearing).toBeNull();
+  });
+});
+
+describe('another sound for an instrument track', () => {
+  it('is one of a pad, at the key it is heard at, and one step to undo', async () => {
+    const app = await start();
+    app.tracks().addTrack('organ');
+    const { id } = app.keys()[0]!;
+    app.putPad(9);
+    await expect(app.giveSound(id, { pad: 9 })).resolves.toBe(true);
+    expect(app.keys()).toHaveLength(1);
+    expect(app.keys()[0]).toMatchObject({ voice: 'organ', sample: { sound: { name: 'Door' } } });
+    expect(app.keys()[0]!.sample!.rootMidi).toBeCloseTo(57, 1);
+    app.tracks().undo();
+    expect(app.keys()[0]!.sample).toBeNull();
+  });
+
+  it('is one that was kept, copied into the song', async () => {
+    const app = await start();
+    app.putPad(9);
+    await app.sounds().keepPad(9);
+    const kept = app.sounds().list[0]!;
+    app.tracks().addTrack('organ');
+    const { id } = app.keys()[0]!;
+    await expect(app.giveSound(id, { soundId: kept.id })).resolves.toBe(true);
+    const { takeId } = app.keys()[0]!.sample!.sound;
+    expect(app.tracks().song.takes.some((take) => take.id === takeId)).toBe(true);
+    expect(takeId).not.toBe('a');
+  });
+
+  it('changes nothing for a pad of the kit, or a track that is gone', async () => {
+    const app = await start();
+    app.tracks().addTrack('organ');
+    await expect(app.giveSound(app.keys()[0]!.id, { pad: 2 })).resolves.toBe(false);
+    app.putPad(9);
+    await expect(app.giveSound('gone', { pad: 9 })).resolves.toBe(false);
+    expect(app.keys()[0]!.sample).toBeNull();
   });
 });

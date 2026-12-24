@@ -2,6 +2,7 @@ import { useTracks } from '@/state/tracks';
 import { WordButton } from '../controls';
 import sheet from '../sheets.module.css';
 import { chooseLoudness, useRemembered } from './choice';
+import styles from './Master.module.css';
 import { peakWords, readingWords } from './words';
 
 /** What the export sheet says of the master and of loudness. */
@@ -29,7 +30,7 @@ export function ExportLoudness({
   const file = saved ? exported : null;
   const known = file ?? (master.on ? loudness : null);
   return (
-    <div className={sheet.stack}>
+    <div className={styles.export}>
       <div role="status">
         {master.on && <p className={sheet.note}>The master is on: the file is made with it.</p>}
         {known && (

@@ -1,0 +1,53 @@
+.level {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* Under the meter's ladder, whose slot has a border and a little room inside it. */
+.scale {
+  position: relative;
+  height: var(--space-5);
+  margin-inline: var(--space-1);
+}
+
+.good {
+  position: absolute;
+  top: 0;
+  display: flex;
+  justify-content: center;
+  padding-top: var(--space-1);
+  border-top: 2px solid var(--ink-faint);
+  color: var(--ink-dim);
+  font-size: var(--text-xs);
+  font-weight: 650;
+}
+
+.good[data-there='true'] {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+/* Two lines of it, so that nothing below moves when the advice changes. */
+.words {
+  min-height: 3em;
+  margin-top: var(--space-1);
+  color: var(--ink-dim);
+  font-size: var(--text-s);
+}
+
+.word {
+  display: inline-block;
+  margin-right: var(--space-1);
+  color: var(--ink);
+  font-size: var(--text-m);
+  font-weight: 650;
+}
+
+.word[data-word='high'],
+.word[data-word='clipped'] {
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-cap);
+  background: var(--ink);
+  color: var(--chassis);
+}

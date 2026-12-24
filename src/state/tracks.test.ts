@@ -8,7 +8,16 @@ import type { SongRender } from '@/engine/tracks/render';
 import type { SongScore } from '@/engine/tracks/types';
 import { MemoryStore } from '@/library/memory-store';
 import { defaultProject, serializeProject } from '@/studio';
-import type { AudioClip, AudioTrack, SongDoc } from '@/studio/tracks';
+import {
+  addAudioTrack,
+  addBacking,
+  newSong,
+  placeClip,
+  type AudioClip,
+  type AudioTrack,
+  type SongDoc,
+  type Take,
+} from '@/studio/tracks';
 import { unpackProject } from '@/studio/tracks/project-file';
 
 const RATE = 1000;
@@ -909,6 +918,26 @@ describe('songs', () => {
     expect(app.tracks().song.id).not.toBe(id);
   });
 
+  it('is not copied without a take that is only in memory, however often that is asked', async () => {
+    const app = await start();
+    const id = app.tracks().song.id;
+    const append = vi.spyOn(app.store, 'appendTake').mockRejectedValue(await full());
+    app.tracks().toggleRecord();
+    await app.settle();
+    app.hear(5);
+    await app.settle();
+    append.mockRestore();
+    for (let i = 0; i < 2; i += 1) {
+      await app.tracks().duplicateSong();
+      expect(app.tracks().song.id).toBe(id);
+      expect(app.tracks().songs).toHaveLength(1);
+      expect(app.notice()).toMatch(/“My song” was not duplicated: .*not all saved.*as a file/);
+    }
+    // To be asked for a copy is not to be asked to leave it.
+    await app.tracks().newSong();
+    expect(app.tracks().song.id).toBe(id);
+  });
+
   it('keeps an edit made while the next song is on its way', async () => {
     const app = await start();
     const first = app.tracks().song.id;
@@ -935,6 +964,29 @@ describe('songs', () => {
     await app.settle();
     await back;
     expect(app.tracks().song.tracks).toHaveLength(5);
+  });
+
+  it('are written with the banks of pads that are in use, and no more', async () => {
+    const app = await start();
+    const lanes = async () =>
+      ((await app.store.loadSong(app.tracks().song.id)) as SongDoc).beat.slots.map(({ layers }) =>
+        Math.max(...layers.map(({ pattern }) => pattern.lanes.length)),
+      );
+    app.tracks().addTrack();
+    await app.settle();
+    expect(new Set(await lanes())).toEqual(new Set([8]));
+    app.studio().toggleStepAt(17, 0);
+    await app.settle();
+    expect((await lanes())[app.studio().project.activeSlot]).toBe(24);
+    // The beat that is played has every lane, now and when the song is opened again.
+    const id = app.tracks().song.id;
+    const all = () => app.studio().project.slots[0]!.layers[0]!.pattern.lanes.length;
+    expect(all()).toBe(32);
+    await app.tracks().newSong();
+    await app.tracks().openSong(id);
+    expect(all()).toBe(32);
+    const { slots, activeSlot } = app.studio().project;
+    expect(slots[activeSlot]!.layers[0]!.pattern.lanes[17]![0]).toBeGreaterThan(0);
   });
 
   it('says once that a song cannot be saved, not at every edit', async () => {
@@ -1171,19 +1223,28 @@ describe('tuning', () => {
     vi.doUnmock('@/engine/tracks/render');
   });
 
-  /** A song with a recording on a track, and a tuner and an export whose work is over when the test says so. */
-  async function sung() {
+  /**
+   * A song with a recording on a track, and a tuner and an export whose work is over when the test
+   * says so. What is sung: a quarter of a second of each, or without any half a second of an A.
+   * None of it is heard before `quiet` is over.
+   */
+  async function sung(tune: readonly number[] = [], quiet = Promise.resolve()) {
     const held = { finish: () => {}, fail: () => {}, listened: 0, deaf: false };
     const renders: SongRender[] = [];
     vi.doMock('@/analysis/voice-work', () => ({
       listenForPitch: () => {
         held.listened += 1;
-        // Half a second of the A below middle C.
-        const hz = new Float32Array(200).fill(220, 50, 150);
-        const level = new Float32Array(200).fill(0.1, 50, 150);
-        return held.deaf
-          ? Promise.reject(new Error('no memory'))
-          : Promise.resolve({ hopSec: 0.005, hz, level });
+        // The tune begins after the count-in, which is in the take but not in the clip.
+        const hz = new Float32Array(tune.length === 0 ? 200 : 440 + tune.length * 50);
+        if (tune.length === 0) hz.fill(220, 50, 150);
+        tune.forEach((midi, n) => {
+          hz.fill(440 * 2 ** ((midi - 69) / 12), 440 + n * 50 + 4, 440 + n * 50 + 50);
+        });
+        const level = hz.map((there) => (there > 0 ? 0.1 : 0));
+        return quiet.then(() => {
+          if (held.deaf) throw new Error('no memory');
+          return { hopSec: 0.005, hz, level };
+        });
       },
       makeInBackground: (
         channels: readonly Float32Array[],
@@ -1205,7 +1266,7 @@ describe('tuning', () => {
     }));
     const app = await start();
     vi.spyOn(app.song, 'setBuffer');
-    await app.record(2);
+    await app.record(Math.max(2, tune.length / 4 + 0.5));
     app.tracks().toggleRecord();
     await app.settle();
     const track = app.tracks().song.tracks[1]!.id;
@@ -1303,7 +1364,10 @@ describe('tuning', () => {
 
     state().setClean(track, { on: true, amount: 0.4 });
     await heardAs('~clean~0.4');
-    expect(state().addBacking(track, 'double')).toBe(true);
+    const adding = state().addBacking(track, 'double');
+    // At once: there is nothing to find out first.
+    expect(voiceTrack(app).backing).toHaveLength(1);
+    expect(await adding).toBe(true);
     await heardAs('~with~');
     const [double] = voiceTrack(app).backing;
     state().changeBacking(track, double!.id, { level: 0.2 });
@@ -1327,6 +1391,16 @@ describe('tuning', () => {
     expect(voiceTrack(app).pins).toEqual({});
     state().undo();
     state().clearPins(track, take);
+    expect(voiceTrack(app).pins).toEqual({});
+    state().undo();
+    state().pinNote(track, take, { startSec: 1.2, lengthSec: 0.3 }, 60);
+    state().pinNote(track, take, { startSec: 1.6, lengthSec: 0.3 }, 62);
+    const ids = voiceTrack(app).pins[take]!.map(({ id }) => id);
+    state().unpinAll(track, ids.slice(1));
+    expect(voiceTrack(app).pins[take]!.map(({ id }) => id)).toEqual(ids.slice(0, 1));
+    state().undo();
+    expect(voiceTrack(app).pins[take]).toHaveLength(3);
+    state().unpinAll(track, ids);
     expect(voiceTrack(app).pins).toEqual({});
     state().removeBacking(track, double!.id);
     expect(voiceTrack(app).backing).toEqual([]);
@@ -1371,14 +1445,143 @@ describe('tuning', () => {
     const app = await sung();
     const { track } = app;
     const state = app.tracks;
-    expect(state().addBacking(track, 'third-above')).toBe(false);
+    // One note says nothing about a key.
+    state().setTuning(track, { on: false });
+    const [there] = await Promise.all([state().addBacking(track, 'third-above'), app.settle()]);
+    expect(there).toBe(false);
     expect(app.notice()).toMatch(/scale.*Choose the scale/);
+    expect(state().song.scale).toBeNull();
     state().setScale({ root: 0, mode: 'major' });
-    expect(state().addBacking(track, 'choir')).toBe(true);
-    expect(state().addBacking(track, -2)).toBe(false);
+    expect(await state().addBacking(track, 'choir')).toBe(true);
+    expect(await state().addBacking(track, -2)).toBe(false);
     expect(app.notice()).toMatch(/can have 4 others/);
     expect(voiceTrack(app).backing).toHaveLength(4);
-    expect(state().addBacking(state().song.tracks[0]!.id, 'double')).toBe(false);
+    expect(await state().addBacking(state().song.tracks[0]!.id, 'double')).toBe(false);
+    // Taken away together, they come back together.
+    const all = voiceTrack(app).backing;
+    state().removeBacking(
+      track,
+      all.slice(0, 3).map(({ id }) => id),
+    );
+    expect(voiceTrack(app).backing).toEqual(all.slice(3));
+    state().undo();
+    expect(voiceTrack(app).backing).toEqual(all);
+  });
+
+  /** A song with a tune sung in A minor, a third of a semitone flat, as nobody is at 440. */
+  async function sungTune() {
+    const app = await sung([57, 59, 60, 62, 64, 62, 60, 57].map((midi) => midi - 0.3));
+    app.tracks().setTuning(app.track, { on: false });
+    await app.settle();
+    return app;
+  }
+
+  it('works the scale out from what was sung, for voices that need one', async () => {
+    const app = await sungTune();
+    const state = app.tracks;
+    const adding = state().addBacking(app.track, 'third-above');
+    expect(state().findingScale).toBe(true);
+    expect(voiceTrack(app).backing).toEqual([]);
+    // A second tap while it is being worked out is one too many.
+    expect(await state().addBacking(app.track, 'third-above')).toBe(false);
+    const [there] = await Promise.all([adding, app.settle()]);
+    expect(there).toBe(true);
+    expect(state().findingScale).toBe(false);
+    expect(state().song.scale).toEqual({ root: 9, mode: 'minor' });
+    expect(voiceTrack(app).backing).toMatchObject([{ steps: 2 }]);
+    expect(app.notice()).toMatch(/in A minor now, from what you sang\. You can change it under/);
+    // Both in one step.
+    state().undo();
+    expect(state().song.scale).toBeNull();
+    expect(voiceTrack(app).backing).toEqual([]);
+    state().redo();
+    expect(state().song.scale).toEqual({ root: 9, mode: 'minor' });
+    expect(voiceTrack(app).backing).toHaveLength(1);
+  });
+
+  it('leaves a scale alone that was chosen in the meantime', async () => {
+    const app = await sungTune();
+    const state = app.tracks;
+    const adding = state().addBacking(app.track, 'third-above');
+    state().setScale({ root: 4, mode: 'blues' });
+    const [there] = await Promise.all([adding, app.settle()]);
+    expect(there).toBe(true);
+    expect(state().song.scale).toEqual({ root: 4, mode: 'blues' });
+    expect(voiceTrack(app).backing).toHaveLength(1);
+  });
+
+  it('adds nothing to a song that was put away meanwhile', async () => {
+    let sound = () => {};
+    const quiet = new Promise<void>((resolve) => (sound = resolve));
+    const app = await sung([57, 59, 60, 62, 64, 62, 60, 57], quiet);
+    const state = app.tracks;
+    const adding = state().addBacking(app.track, 'third-above');
+    const [there] = await Promise.all([adding, state().newSong(), app.settle()]);
+    sound();
+    await app.settle();
+    expect(there).toBe(false);
+    expect(state().findingScale).toBe(false);
+    expect(state().song.scale).toBeNull();
+  });
+
+  it('finds the scale when it is asked to, and says when it cannot', async () => {
+    const app = await sungTune();
+    const state = app.tracks;
+    state().setScale({ root: 0, mode: 'blues' });
+    const [found] = await Promise.all([state().findScale(), app.settle()]);
+    expect(found).toBe(true);
+    expect(state().song.scale).toEqual({ root: 9, mode: 'minor' });
+    expect(app.notice()).toMatch(/in A minor now/);
+    state().undo();
+    expect(state().song.scale).toEqual({ root: 0, mode: 'blues' });
+
+    const alone = await sung();
+    alone.tracks().setTuning(alone.track, { on: false });
+    const [none] = await Promise.all([alone.tracks().findScale(alone.track), alone.settle()]);
+    expect(none).toBe(false);
+    expect(alone.notice()).toMatch(/could not be told.*choose the scale/i);
+    const empty = await start();
+    expect(await empty.tracks().findScale()).toBe(false);
+    expect(empty.notice()).toMatch(/Nothing has been sung/);
+  });
+
+  it('opens the notes of a voice, and only of a voice', async () => {
+    const app = await sung();
+    const state = app.tracks;
+    const [clip] = app.clips();
+    state().selectClip(null);
+    state().selectTrack(null);
+    state().openVoice();
+    expect(state().voiceClipId).toBeNull();
+    expect(app.notice()).toMatch(/Choose a recording/);
+    state().openVoice(clip!.id);
+    expect(state().voiceClipId).toBe(clip!.id);
+    expect(state().selectedClipId).toBe(clip!.id);
+
+    // One thing at a time in that place.
+    state().showAutomation('volume');
+    expect(state().voiceClipId).toBeNull();
+    state().openVoice(clip!.id);
+    expect(state().automation).toBeNull();
+    state().addTrack('bass');
+    state().openNotes();
+    const { openClipId } = state();
+    expect(openClipId).not.toBeNull();
+    expect(state().voiceClipId).toBeNull();
+    state().openVoice(openClipId!);
+    expect(app.notice()).toMatch(/no voice in it/);
+    expect(state().openClipId).toBe(openClipId);
+    state().openVoice(clip!.id);
+    expect(state().openClipId).toBeNull();
+
+    // It goes with its clip, and with a visit to another room.
+    state().selectClip(clip!.id);
+    state().deleteSelected();
+    expect(state().voiceClipId).toBeNull();
+    state().undo();
+    state().openVoice(clip!.id);
+    state().leave();
+    expect(state().voiceClipId).toBeNull();
   });
 
   it('gives the notes that were sung, and listens once', async () => {
@@ -1536,6 +1739,69 @@ describe('the song as a file', () => {
     fails = true;
     expect(await exportSong()).toBe(false);
     expect(app.tracks().exported).toBeNull();
+  });
+
+  it('has every voice that fits, and says which one does not', async () => {
+    const renders: SongRender[] = [];
+    vi.doMock('@/engine/tracks/render', () => ({
+      renderSong: (render: SongRender) => {
+        renders.push(render);
+        const done = Promise.resolve(madeSong(2).map((side) => side.slice()));
+        return { done, progress: () => 0, cancel() {} };
+      },
+    }));
+    vi.doMock('@/analysis/voice-work', () => ({
+      makeInBackground: (channels: readonly Float32Array[]) => Promise.resolve(channels),
+    }));
+    const store = new MemoryStore();
+    const app = await start(store);
+    vi.doUnmock('@/engine/tracks/render');
+    vi.doUnmock('@/analysis/voice-work');
+    // Twenty-five minutes, which would need fifty more with a voice on either side of it.
+    const takes = [
+      { id: 'short', name: 'Hook', frames: 4 * RATE },
+      { id: 'long', name: 'Jam', frames: 25 * 60 * RATE },
+    ].map((take): Take => ({
+      ...take,
+      ...{ kind: 'recording', sampleRate: RATE, channels: 1, createdAt: 5 },
+    }));
+    let { tracks } = newSong('Full');
+    for (const { id: takeId } of takes) {
+      tracks = addAudioTrack(tracks);
+      const trackId = tracks.at(-1)!.id;
+      const place = { offsetSec: 0, lengthSec: 3, fadeInSec: 0, fadeOutSec: 0 };
+      const clip = { id: `clip ${takeId}`, takeId, start: 0, ...place };
+      tracks = placeClip(tracks, trackId, clip, { bpm: 120, takes });
+      tracks = addBacking(tracks, trackId, 'wide', null);
+    }
+    for (const take of takes) {
+      await store.beginTake(take);
+      await store.appendTake(take.id, [new Float32Array(take.frames).fill(0.1)]);
+      await store.finishTake(take.id);
+    }
+    await store.saveSong({ ...newSong('Full'), id: 'full', takes, tracks });
+    await app.tracks().openSong('full');
+    await app.settle();
+    expect(app.notice()).toMatch(/^“Jam” plays as it was recorded: .* memory .*Switch off/);
+    const played = () => app.song.score!.events.map((event) => event.bufferId);
+    expect(played()).toEqual([expect.stringContaining('short~with'), 'long']);
+
+    const saved = downloads();
+    const done = app.tracks().exportSong({ sampleRate: 48000, bits: 16 });
+    await app.settle();
+    expect(await done).toBe(true);
+    expect(saved).toHaveLength(1);
+    expect([...renders[0]!.buffers.keys()].sort()).toEqual(['long', played()[0]!].sort());
+    expect(app.notice()).toMatch(/^The file is saved\. In it, “Jam” plays as it was recorded/);
+
+    // There is nothing to say when nobody hears it.
+    app.tracks().toggleMute(app.tracks().song.tracks.at(-1)!.id);
+    const { useBooth } = await import('./booth');
+    useBooth.getState().dismissNotice();
+    const again = app.tracks().exportSong({ sampleRate: 48000, bits: 16 });
+    await app.settle();
+    expect(await again).toBe(true);
+    expect(app.notice()).toBeNull();
   });
 
   it('saves everything and opens as a second song with the same sound', async () => {

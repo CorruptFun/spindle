@@ -1,8 +1,7 @@
 /** Where things are in the piano roll: rows and pitches, the grid, and what a drag asks for. Pure, so it can be tested. */
 import { clamp } from '@/lib/audio-math';
-import type { InstrumentId } from '@/engine/keys/types';
 import { HIGHEST_NOTE, LOWEST_NOTE, type NoteChange } from '@/studio/tracks/notes';
-import { MIN_NOTE_BEATS, type Note, type NoteClip } from '@/studio/tracks/types';
+import { MIN_NOTE_BEATS, type Note, type NoteClip, type NoteTrack } from '@/studio/tracks/types';
 import { snapTo } from '../geometry';
 
 /** One pitch, top to bottom. */
@@ -67,7 +66,11 @@ export function changeForDrag(
   return { type: 'length', beats: Math.max(to - start, MIN_NOTE_BEATS) - note.length };
 }
 
-/** The C at the left of the keyboard for a sound: low for the basses, the middle for the rest. */
-export function homeKey(voice: InstrumentId): number {
+/**
+ * The C at the left of the keyboard for a sound: low for the basses, the middle
+ * for the rest. For a sound of one's own it is the C below the key it is at.
+ */
+export function homeKey({ voice, sample }: Pick<NoteTrack, 'voice' | 'sample'>): number {
+  if (sample) return clamp(Math.floor(Math.round(sample.rootMidi) / 12) * 12, 24, 84);
   return voice === 'bass' || voice === 'synth-bass' ? 36 : 48;
 }

@@ -15,6 +15,7 @@ import {
 } from '@/engine/recorder/types';
 import type { PadSound } from '@/engine/sampler/types';
 import { renderFinished } from '@/engine/tracks/render-finished';
+import { playTone } from '@/engine/tracks/tone';
 import type { SongScore } from '@/engine/tracks/types';
 import { clamp } from '@/lib/audio-math';
 import { encodeWav } from '@/lib/wav';
@@ -70,6 +71,8 @@ import {
   EMPTY_HISTORY,
   fadeClip,
   findClip,
+  findVoice,
+  followVoice,
   freeName,
   historyUses,
   maxBeat,
@@ -86,6 +89,7 @@ import {
   redo,
   remember,
   removeTrack,
+  sameScale,
   sampleBufferId,
   secPerBeat,
   shiftTrack,
@@ -99,6 +103,7 @@ import {
   trimClipStart,
   undo,
   usedTakes,
+  voicesRoomSec,
   type Clip,
   type EditContext,
   type History,
@@ -107,10 +112,11 @@ import {
   type Take,
   type Tracks,
 } from '@/studio/tracks';
+import { beatToWrite } from '@/studio/project';
 import type { OwnPad } from '@/studio/types';
 import { useBooth } from './booth';
 import { createInstruments } from './instruments';
-import { renderOf, songMaster } from './master';
+import { renderWith, songMaster } from './master';
 import { onPadSounds, padAudioChanged, padSounds, readPadAudioFrom } from './pad-sounds';
 import type { PadDesk } from './pads';
 import {
@@ -138,7 +144,7 @@ import {
   type Place,
 } from './takes';
 import type { ClipEdit, TracksState } from './tracks-types';
-import { createTuner } from './tuning';
+import { createTuner, sayNoRoom } from './tuning';
 import { songVoices } from './voices';
 
 export type { ClipEdit, RecordingPhase, TracksState } from './tracks-types';
@@ -194,6 +200,9 @@ const NOT_CONNECTED =
   'The input you chose is not connected, so the usual one is used. Plug yours in and choose it again to go back to it.';
 const NOT_MONITORED =
   '“Hear yourself” is off, because the headphones or speakers have changed. Switch it on again once you wear headphones.';
+/** What to do about a song that is not on the device. */
+const AS_A_FILE = 'Save it as a file, in Songs, before you close the app.';
+const MAKE_ROOM = 'Delete a song you do not need, or save this one as a file, in Songs.';
 const NOT_KEPT =
   'This browser is not keeping songs on this device. Export what you want to keep before you close the app.';
 
@@ -272,6 +281,8 @@ let finishing: Promise<void> | null = null;
 /** Counts up whenever a recording that is still starting should be given up. */
 let startToken = 0;
 let audition: AudioBufferSourceNode | null = null;
+/** Ends the tone that was given to hear a pitch by. */
+let hushTone: () => void = () => undefined;
 let rendering: Job<unknown> | null = null;
 let renderToken = 0;
 /** Seconds per beat of the score the player has, which trails the tempo while it is being dragged. */
@@ -412,6 +423,15 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     }
   };
 
+  /** What is under way, and would be lost if the app went away now. */
+  const deeds = new Set<Promise<unknown>>();
+  const hold = <T>(work: Promise<T>): Promise<T> => {
+    const over = (): void => void deeds.delete(work);
+    deeds.add(work);
+    work.then(over, over);
+    return work;
+  };
+
   // ---- Playing -------------------------------------------------------------
 
   let tempoTimer: ReturnType<typeof setTimeout> | undefined;
@@ -425,6 +445,8 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       notify(
         `${nameOfTake(takeId)} could not be ${work}, so it plays as it was recorded. Change one of those settings to try again.`,
       ),
+    roomSec: () => voicesRoomSec(get().song.tracks, get().song.takes, beat()),
+    onNoRoom: (takeIds) => notify(sayNoRoom(takeIds.map(nameOfTake))),
   });
 
   const instruments = createInstruments({
@@ -549,25 +571,38 @@ export const useTracks = create<TracksState>()((set, get, self) => {
   /** What was written down when the app was put away, until the library has it. */
   let jotted: SongDoc | null = null;
 
-  const saveFailed = (error: unknown): void => {
+  /** The open song could not be saved. That is said once, not at every edit. */
+  const saveFailed = (error: unknown, { id, name }: SongDoc): void => {
     if (toldAboutSaving) return;
     toldAboutSaving = true;
+    const isThere = get().songs.some((song) => song.id === id);
+    const what = isThere
+      ? `The latest changes to “${name}” are not saved.`
+      : `“${name}” is not kept.`;
     notify(
       error instanceof StoreFullError
-        ? `${FULL} The latest changes to this song are not saved.`
-        : 'This song could not be saved on this device.',
+        ? `${FULL} ${what} ${MAKE_ROOM}`
+        : `“${name}” could not be saved on this device${isThere ? '' : ', so it is not kept'}. ${AS_A_FILE}`,
     );
   };
 
+  /** Without the banks of pads that nothing is in. */
+  const asWritten = (song: SongDoc): SongDoc => ({ ...song, beat: beatToWrite(song.beat) });
+
   /** Write a song after whatever is being written already. Resolves to whether it worked. */
-  const saveDoc = (song: SongDoc): Promise<boolean> => {
+  const saveDoc = (
+    song: SongDoc,
+    failed: (error: unknown, song: SongDoc) => void = saveFailed,
+  ): Promise<boolean> => {
     const result = saving.then(async () => {
       if (!store) return false;
       try {
-        await store.saveSong(song);
+        await store.saveSong(asWritten(song));
         toldAboutSaving = false;
         leavingUnsaved = null;
-        if (jotted && (jotted === song || jotted.updatedAt < song.updatedAt)) forgetJotted();
+        if (jotted?.id === song.id && (jotted === song || jotted.updatedAt < song.updatedAt)) {
+          forgetJotted();
+        }
         if (hasOwnMusic(song)) askToLast();
         for (const { id } of song.takes) {
           if (!unlisted.delete(id)) continue;
@@ -577,7 +612,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
         set({ songs: await store.songs() });
         return true;
       } catch (error) {
-        saveFailed(error);
+        failed(error, song);
         return false;
       }
     });
@@ -604,12 +639,20 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     });
   };
 
-  /** Save until there is nothing left to save: the song can be changed while it is being written. */
-  const saveAll = async (): Promise<boolean> => {
-    do {
-      if (!(await saveNow())) return false;
-    } while (unsaved);
-    return true;
+  let savingAll: Promise<boolean> | null = null;
+  /**
+   * Save until there is nothing left to save: the song can be changed while it
+   * is being written. Everybody who asks meanwhile waits for the same: each save
+   * makes the song a new one, so two of these would never see the end of it.
+   */
+  const saveAll = (): Promise<boolean> => {
+    savingAll ??= (async () => {
+      do {
+        if (!(await saveNow())) return false;
+      } while (unsaved);
+      return true;
+    })().finally(() => (savingAll = null));
+    return savingAll;
   };
 
   /**
@@ -623,7 +666,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     void saveNow();
     if (!store?.lasting) return;
     jotted = get().song;
-    write(UNSAVED_KEY, JSON.stringify(jotted));
+    write(UNSAVED_KEY, JSON.stringify(asWritten(jotted)));
   };
 
   const saveSoon = (): void => {
@@ -648,6 +691,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       selectedClipId: findClip(tracks, selectedClipId) ? selectedClipId : null,
       openClipId: open ? openClipId : null,
       takesClipId: followTakes(song.tracks, tracks, takesClipId, beat().bpm),
+      voiceClipId: followVoice(song.tracks, tracks, get().voiceClipId, beat().bpm),
       noteIds: new Set(notes.filter((note) => noteIds.has(note.id)).map((note) => note.id)),
       selectedTrackId: tracks.some((track) => track.id === selectedTrackId)
         ? selectedTrackId
@@ -799,6 +843,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
           if (get().song.id !== songId) return false;
           if (!found?.channels[0]?.length) return unreadable(id);
           holdAudio(id, found.channels, found.sampleRate);
+          holdOneSpare(id);
           return true;
         } catch {
           return get().song.id === songId && unreadable(id);
@@ -814,6 +859,27 @@ export const useTracks = create<TracksState>()((set, get, self) => {
   /** The takes that are held in memory: on the pads, which are played first, and on the timeline. */
   const takesInUse = (): Set<string> =>
     new Set([...padTakes(beat()), ...usedTakes(get().song.tracks)]);
+
+  /** Recordings being read for a pad, an instrument or the sounds that are kept. */
+  const onTheWay: string[] = [];
+  /** The last recording that was read although nothing plays it. */
+  let spare: string | null = null;
+
+  const letGoOf = (takeId: string): void => {
+    audio.delete(takeId);
+    engine?.song.setBuffer(takeId, null);
+    const peaks = new Map(get().peaks);
+    peaks.delete(takeId);
+    set({ peaks });
+  };
+
+  /** Of the recordings that are only listened to, one is held: they can be long, and there can be many. */
+  const holdOneSpare = (takeId: string): void => {
+    const inUse = takesInUse();
+    if (inUse.has(takeId) || takeId === spare) return;
+    if (spare !== null && !inUse.has(spare) && !onTheWay.includes(spare)) letGoOf(spare);
+    spare = takeId;
+  };
 
   const loadUsedAudio = async (): Promise<void> => {
     const songId = get().song.id;
@@ -832,6 +898,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     instruments.clear();
     for (const id of audio.keys()) engine?.song.setBuffer(id, null);
     audio.clear();
+    spare = null;
     loadingAudio.clear();
     set({ peaks: new Map() });
   };
@@ -1274,8 +1341,13 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     if (other) {
       const next = withRecording(other, whole, room(other, other.beat.bpm), other.beat.bpm);
       unlisted.add(take.id);
-      if (!(await saveDoc({ ...other, takes: next.takes, tracks: next.tracks }))) return;
-      notify(next.noTrack ? NO_TRACK : `The recording is back in “${other.name}”.`);
+      const back = await saveDoc({ ...other, takes: next.takes, tracks: next.tracks }, (error) =>
+        notify(
+          `${error instanceof StoreFullError ? `${FULL} ` : ''}The recording could not be put back in “${other.name}”. It will be offered again next time.`,
+        ),
+      );
+      if (!back) unlisted.delete(take.id);
+      else notify(next.noTrack ? NO_TRACK : `The recording is back in “${other.name}”.`);
       return;
     }
     holdAudio(take.id, found.channels, found.sampleRate);
@@ -1377,6 +1449,8 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     forgetAudio();
     unstored.clear();
     leavingUnsaved = null;
+    // What was said was about the other one.
+    toldAboutSaving = false;
     unsaved = false;
     clearTimeout(saveTimer);
     saveTimer = undefined;
@@ -1389,6 +1463,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       exported: null,
       cursor: 0,
       takesClipId: null,
+      voiceClipId: null,
       listening: false,
       openClipId: null,
       noteIds: new Set(),
@@ -1406,16 +1481,53 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     void loadUsedAudio();
   };
 
+  /** The last of the wishes below that are waiting or being carried out. */
+  let lastWish: { readonly what: string; readonly done: Promise<unknown> } | null = null;
+  /** The song that the person had agreed to leave unsaved when they made the wish that is being carried out. */
+  let agreed: string | null = null;
+
+  /**
+   * Songs are opened, made, copied and deleted one after another: each of these
+   * saves the open song and puts another in its place, and would not know what
+   * to think if that was done to it at the same time. The last wish once more is
+   * a finger that came down twice, and is one wish.
+   */
+  const inTurn = <T>(what: string, work: () => Promise<T>): Promise<T> => {
+    if (lastWish?.what === what) return lastWish.done as Promise<T>;
+    const had = leavingUnsaved;
+    const begin = (): Promise<T> => {
+      agreed = had;
+      return work();
+    };
+    const done = hold(lastWish ? lastWish.done.then(begin, begin) : begin());
+    const wish = { what, done };
+    const over = (): void => {
+      if (lastWish === wish) lastWish = null;
+    };
+    lastWish = wish;
+    done.then(over, over);
+    return done;
+  };
+
+  /** Stop recording and playing, and save the open song. Whether all of it is on the device then. */
+  const putOnDevice = async (): Promise<boolean> => {
+    let saved: boolean;
+    do {
+      await settle();
+      saved = await saveAll();
+      // Record can be pressed while that is being written.
+    } while (recordingNow());
+    return saved && !get().song.takes.some((take) => unstored.has(take.id));
+  };
+
   /**
    * Finish with the open song before another is shown. False when that would
    * lose something, which the person has been told and has not yet accepted.
    */
   const finishWithSong = async (): Promise<boolean> => {
-    await settle();
-    const told = leavingUnsaved === get().song.id;
-    const saved = await saveAll();
+    const told = agreed === get().song.id;
+    if ((await putOnDevice()) || told) return true;
     const { song } = get();
-    if (told || (saved && !song.takes.some((take) => unstored.has(take.id)))) return true;
     leavingUnsaved = song.id;
     notify(
       `“${song.name}” is not all saved on this device. Export it first, or choose again to leave it as it is.`,
@@ -1424,6 +1536,14 @@ export const useTracks = create<TracksState>()((set, get, self) => {
   };
 
   const songNames = () => get().songs.map((song) => song.name);
+
+  /** Whether another song lists a recording of the open one. One that cannot be read may. */
+  const sharesTakes = async (id: string): Promise<boolean> => {
+    const own = get().song.takes.map((take) => take.id);
+    if (own.length === 0) return false;
+    const other = parseSong(await store?.loadSong(id).catch(() => null));
+    return !other || other.takes.some((take) => own.includes(take.id));
+  };
 
   // ---- Making files ----------------------------------------------------------
 
@@ -1538,7 +1658,9 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       ...score.events.filter(({ stripId }) => heard.has(stripId)).map(({ bufferId }) => bufferId),
       ...played.map(({ sound }) => sampleBufferId(sound)),
     ]);
+    const without = tuner.withoutRoom(heard);
     return {
+      ...(without.length > 0 && { note: sayNoRoom(without.map(nameOfTake)) }),
       song: get().song,
       project: beat(),
       score,
@@ -1567,6 +1689,17 @@ export const useTracks = create<TracksState>()((set, get, self) => {
   const voices = songVoices({
     song: () => get().song,
     change: (tracks, run) => change(tracks, run),
+    changeInScale: (scale, tracks) => {
+      const { song } = get();
+      if (tracks === song.tracks && sameScale(scale, song.scale)) return;
+      rememberNow(null);
+      set({ song: { ...song, scale } });
+      showTracks(tracks);
+    },
+    finding: (now) => {
+      if (now !== undefined) set({ findingScale: now });
+      return get().findingScale;
+    },
     notify,
     loadAudio,
     nameOfTake,
@@ -1589,12 +1722,15 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     takeInMemory,
     notStored: (id) => unstored.has(id),
     storeTake,
+    // Each is a wish of its own.
+    inTurn: (work) => inTurn(`file ${newId()}`, work),
     finishWithSong,
     settle,
     saveAll,
     addSong: async (song) => {
       for (const { id } of song.takes) unlisted.add(id);
-      const saved = await saveDoc(song);
+      // It is said there why the file was not opened.
+      const saved = await saveDoc(song, () => undefined);
       if (!saved) for (const { id } of song.takes) unlisted.delete(id);
       return saved;
     },
@@ -1605,18 +1741,29 @@ export const useTracks = create<TracksState>()((set, get, self) => {
 
   /** The microphone was on already, for a track that is armed: it stays on. */
   let lineWasOpen = false;
+  /** How many sounds are being read or stored at the desk. */
+  let atDesk = 0;
+  const atTheDesk = <T>(work: Promise<T>): Promise<T> => {
+    atDesk += 1;
+    return hold(work).finally(() => (atDesk -= 1));
+  };
 
   const padDesk: PadDesk = {
     audioOf: takeInMemory,
-    loadAudio,
+    loadAudio(takeId) {
+      onTheWay.push(takeId);
+      return atTheDesk(loadAudio(takeId)).finally(
+        () => void onTheWay.splice(onTheWay.indexOf(takeId), 1),
+      );
+    },
     roomSec,
-    readFile,
+    readFile: (file) => atTheDesk(readFile(file)),
 
     holds: (takeId) => takesInUse().has(takeId),
 
     async addTake(take, channels) {
       const songId = get().song.id;
-      await storeTake(take, channels);
+      await atTheDesk(storeTake(take, channels));
       if (get().song.id !== songId) {
         await store?.discardTake(take.id);
         return false;
@@ -1662,12 +1809,9 @@ export const useTracks = create<TracksState>()((set, get, self) => {
   /** Take a recording that nothing plays, or could play again, out of the song. */
   const dropTake = (takeId: string): void => {
     if (get().auditioning === takeId) stopAudition();
-    audio.delete(takeId);
-    engine?.song.setBuffer(takeId, null);
-    const peaks = new Map(get().peaks);
-    peaks.delete(takeId);
+    letGoOf(takeId);
     const { song } = get();
-    set({ peaks, song: { ...song, takes: song.takes.filter((take) => take.id !== takeId) } });
+    set({ song: { ...song, takes: song.takes.filter((take) => take.id !== takeId) } });
     // One that no saved song lists yet would not go away with the next save.
     const listed = !unlisted.delete(takeId);
     void saveNow().then(() => {
@@ -1684,6 +1828,8 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     ready: () => get().ready,
     recording: recordingNow,
     desk: padDesk,
+    deskBusy: () => atDesk > 0,
+    hold,
     dropTake,
     change: (tracks) => change(tracks),
     selectTrack: (id) => get().selectTrack(id),
@@ -1710,6 +1856,8 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     canUndo: false,
     canRedo: false,
     takesClipId: null,
+    voiceClipId: null,
+    findingScale: false,
     listening: false,
     openClipId: null,
     noteIds: new Set(),
@@ -1768,6 +1916,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       set({
         openClipId: null,
         takesClipId: null,
+        voiceClipId: null,
         noteIds: new Set(),
         automation: null,
         selectedPoint: null,
@@ -1842,6 +1991,8 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       // And with the takes open, one that has takes of its own.
       const { takesClipId, song } = get();
       if (takesClipId !== null && hasTakes(song.tracks, id, beat().bpm)) set({ takesClipId: id });
+      // And with a voice open, another recording.
+      if (get().voiceClipId !== null && findVoice(song.tracks, id)) set({ voiceClipId: id });
     },
 
     setSnap(snap) {
@@ -1926,6 +2077,33 @@ export const useTracks = create<TracksState>()((set, get, self) => {
 
     ...voices,
 
+    openVoice(clipId) {
+      const { song, selectedClipId } = get();
+      const id = clipId ?? selectedClipId;
+      if (!findVoice(song.tracks, id)) {
+        notify(
+          id === null
+            ? 'Choose a recording first, then open its notes.'
+            : 'That clip has no voice in it. Choose a recording to move the notes that were sung.',
+        );
+        return;
+      }
+      if (get().openClipId !== null) get().closeNotes();
+      get().selectClip(id);
+      set({ voiceClipId: id, takesClipId: null, automation: null, selectedPoint: null });
+    },
+
+    closeVoice() {
+      set({ voiceClipId: null });
+    },
+
+    hearPitch(midi) {
+      if (!engine || recordingNow()) return;
+      void engine.resume();
+      hushTone();
+      hushTone = playTone(engine.context, engine.mixer.songInput, midi);
+    },
+
     setSpace(edit) {
       const { space } = get().song;
       const keys = Object.keys(edit) as (keyof typeof edit)[];
@@ -1938,6 +2116,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
         get().selectClip(null);
         if (get().openClipId) get().closeNotes();
         if (get().takesClipId) get().closeTakes();
+        get().closeVoice();
       }
       set({ automation: param, selectedPoint: null });
     },
@@ -2210,9 +2389,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     },
 
     setScale(scale) {
-      const now = get().song.scale;
-      if (now?.root === scale?.root && now?.mode === scale?.mode) return;
-      changeSong({ scale }, null);
+      if (!sameScale(scale, get().song.scale)) changeSong({ scale }, null);
     },
 
     playNote(midi, velocity = DEFAULT_VELOCITY) {
@@ -2434,6 +2611,10 @@ export const useTracks = create<TracksState>()((set, get, self) => {
         );
         return;
       }
+      if (onTheWay.includes(takeId)) {
+        notify('That recording is being used just now. Wait a moment, then try again.');
+        return;
+      }
       if (historyUses(history, takeId)) {
         notify(
           'Undo could still bring back a clip or a track that uses that recording. It can be deleted once the app has been closed and opened again.',
@@ -2468,67 +2649,118 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       });
     },
 
-    async newSong() {
-      if (!(await finishWithSong())) return;
-      show(newSong(freeName(NEW_SONG, songNames())));
-      await saveNow();
-    },
+    newSong: () =>
+      inTurn('new', async () => {
+        if (!(await finishWithSong())) return;
+        show(newSong(freeName(NEW_SONG, songNames())));
+        // There is nothing in it to lose: it can be begun, and is said not to be kept if it is not.
+        await saveNow();
+      }),
 
-    async openSong(id) {
-      if (id === get().song.id) return;
-      const song = parseSong(await store?.loadSong(id).catch(() => null));
-      if (!song) {
-        notify('That song could not be opened. It has been left as it is.');
-        return;
-      }
-      // Last, so that nothing can be changed between saving this one and showing the other.
-      if ((await finishWithSong()) && id !== get().song.id) show(song);
-    },
+    openSong: (id) =>
+      inTurn(`open ${id}`, async () => {
+        if (id === get().song.id) return;
+        const found = await store?.loadSong(id).catch(() => undefined);
+        const song = parseSong(found);
+        if (!song) {
+          notify(
+            found === null
+              ? 'That song is not there any more. Choose another one.'
+              : 'That song could not be opened. It has been left as it is.',
+          );
+          return;
+        }
+        // Last, so that nothing can be changed between saving this one and showing the other.
+        if (await finishWithSong()) show(song);
+      }),
 
     renameSong(name) {
       const tidy = tidyName(name);
       if (tidy === null) return;
       set({ song: { ...get().song, name: tidy } });
+      // Done on purpose, and not often: when it is not kept, that is worth saying again.
+      toldAboutSaving = false;
       void saveNow();
     },
 
-    async duplicateSong() {
-      if (!(await finishWithSong())) return;
-      const { song } = get();
-      show(copySong({ ...song, beat: beat() }, freeName(song.name, songNames())));
-      await saveNow();
-    },
-
-    async deleteSong(id) {
-      if (id === get().song.id) {
-        await settle();
-        clearTimeout(saveTimer);
-        saveTimer = undefined;
-        // Open another one first, so that there is always a song. One that cannot be read is passed over.
-        let next: SongDoc | null = null;
-        for (const other of get().songs) {
-          if (other.id === id || next) continue;
-          next = parseSong(await store?.loadSong(other.id).catch(() => null));
+    duplicateSong: () =>
+      inTurn('duplicate', async () => {
+        // A copy has its recordings from the device, so they have to be there.
+        const isWhole = await putOnDevice();
+        const { song } = get();
+        if (!isWhole) {
+          notify(
+            `“${song.name}” was not duplicated: it is not all saved on this device. Save it as a file, in Songs, and open that instead.`,
+          );
+          return;
         }
-        show(next ?? newSong(FIRST_SONG));
-        await saveNow();
-      }
-      if (jotted?.id === id) forgetJotted();
-      try {
-        await saving;
-        await store?.deleteSong(id);
-        if (store) set({ songs: await store.songs() });
-      } catch {
-        notify('That song could not be deleted.');
-      }
-    },
+        const copy = copySong({ ...song, beat: beat() }, freeName(song.name, songNames()));
+        // In the library before it is shown. A copy that is only on the screen would lose its
+        // recordings with the song it has them from.
+        const kept = await saveDoc(copy, (error) =>
+          notify(
+            error instanceof StoreFullError
+              ? `${FULL} “${song.name}” was not duplicated. ${MAKE_ROOM}`
+              : `“${song.name}” could not be duplicated on this device. Try again.`,
+          ),
+        );
+        // The open one may have been touched since.
+        if (!kept) return;
+        if (await putOnDevice()) show(copy);
+        else
+          notify(
+            `“${copy.name}” is in your songs. “${song.name}” is not saved, so it is still open.`,
+          );
+      }),
+
+    deleteSong: (id) =>
+      inTurn(`delete ${id}`, async () => {
+        /** There was no other song, so the one that is open now is not in the library yet. */
+        let isNew = false;
+        let wasSaved = true;
+        if (id === get().song.id) {
+          await settle();
+          clearTimeout(saveTimer);
+          saveTimer = undefined;
+          // Open another one first, so that there is always a song. One that cannot be read is passed over.
+          let next: SongDoc | null = null;
+          for (const other of get().songs) {
+            if (other.id === id || next) continue;
+            next = parseSong(await store?.loadSong(other.id).catch(() => null));
+          }
+          show(next ?? newSong(FIRST_SONG));
+          isNew = next === null;
+        } else if (unsaved) {
+          // The library erases what no song in it lists, and does not know what is on the screen.
+          wasSaved = await saveAll();
+          if (!wasSaved && (await sharesTakes(id))) {
+            const name = get().songs.find((song) => song.id === id)?.name ?? 'That song';
+            notify(
+              `“${name}” was not deleted: “${get().song.name}” plays its recordings and could not be saved. Save “${get().song.name}” as a file, or delete another song, first.`,
+            );
+            return;
+          }
+        }
+        if (jotted?.id === id) forgetJotted();
+        try {
+          await saving;
+          await store?.deleteSong(id);
+          if (store) set({ songs: await store.songs() });
+        } catch {
+          notify('That song could not be deleted. Try again.');
+        }
+        // There may be room for it now.
+        if (isNew) await saveNow();
+        else if (!wasSaved && (await saveAll()))
+          notify(`There is room again: “${get().song.name}” is saved.`);
+      }),
 
     async keepUnfinished() {
       const found = get().unfinished;
       set({ unfinished: [] });
       for (const each of found) {
         try {
-          await recover(each);
+          await inTurn(`recover ${each.take.id}`, () => recover(each));
         } catch {
           notify('A recording could not be recovered. It will be offered again next time.');
         }
@@ -2554,7 +2786,6 @@ export const useTracks = create<TracksState>()((set, get, self) => {
       try {
         const sound = await soundForRender(wanted);
         if (!sound) return false;
-        const whole = renderOf(sound, sampleRate);
         const name = fileName(sound.song.name);
         if (what === 'tracks') {
           const tracks = stemTracks(sound.song.tracks, sound.score);
@@ -2562,12 +2793,15 @@ export const useTracks = create<TracksState>()((set, get, self) => {
             notify('No track that is heard has anything in it. Unmute one and try again.');
             return false;
           }
-          const zip = await follow(renderStems({ ...whole, tracks }));
+          const zip = await follow(
+            renderWith(sound, sampleRate, (whole) => renderStems({ ...whole, tracks })),
+          );
           if (!wanted()) return false;
           download(zip, `${name}.zip`);
+          if (sound.note) notify(`The files are saved. In them, ${sound.note}`);
           return true;
         }
-        const { channels, loudness } = await follow(renderFinished(whole));
+        const { channels, loudness } = await follow(renderWith(sound, sampleRate, renderFinished));
         if (!wanted()) return false;
         download(
           new Blob([encodeWav(channels, sampleRate, bits)], { type: 'audio/wav' }),
@@ -2575,6 +2809,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
         );
         set({ exported: loudness });
         mastering.measuredAs(loudness, sound);
+        if (sound.note) notify(`The file is saved. In it, ${sound.note}`);
         return true;
       } catch {
         if (wanted()) {
@@ -2666,7 +2901,7 @@ export const useTracks = create<TracksState>()((set, get, self) => {
   async function load(nextStore: SongStore): Promise<void> {
     store = nextStore;
     set({ lasting: store.lasting });
-    if (store.lasting) await takeUpJotted(store);
+    await takeUpJotted(store);
     const songs = await store.songs();
     set({ songs });
     const lastId = read(OPEN_SONG_KEY);
@@ -2689,12 +2924,26 @@ export const useTracks = create<TracksState>()((set, get, self) => {
     if (unfinished.length > 0) set({ unfinished });
   }
 
-  /** Put what was written down when the app was last left in the library, if it never got there. */
+  /** Null for what is damaged, or is no song. */
+  function songIn(text: string): SongDoc | null {
+    try {
+      return parseSong(JSON.parse(text));
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Put what was written down when the app was last left in the library, if it
+   * never got there. What nothing needs is cleared away first, to make room.
+   */
   async function takeUpJotted(library: SongStore): Promise<void> {
-    const text = read(UNSAVED_KEY);
+    const text = library.lasting ? read(UNSAVED_KEY) : null;
+    const song = text === null ? null : songIn(text);
+    // That can wait for another day.
+    await library.tidy(new Set(song?.takes.map(({ id }) => id))).catch(() => undefined);
     if (text === null) return;
     try {
-      const song = parseSong(JSON.parse(text));
       const known = song && (await library.loadSong(song.id));
       const kept = parseSong(known);
       // One that cannot be read was made by a newer version of the app: not to be written over.
@@ -2708,15 +2957,21 @@ export const useTracks = create<TracksState>()((set, get, self) => {
   }
 
   /**
-   * Resolves once nothing is being recorded or made into a file, and all of the
-   * song is on the device: then the page may be loaded again. To false when it
-   * could not be saved.
+   * Resolves once nothing is being recorded, read or made into a file, and all
+   * of the song is on the device: then the page may be loaded again. To false
+   * when it could not be saved.
    */
   async function rest(): Promise<boolean> {
-    const busy = () => recordingNow() || get().exporting || get().listening;
+    const busy = () => recordingNow() || get().exporting || get().listening || get().findingScale;
     await until(() => !busy());
+    if (deeds.size > 0) {
+      await Promise.allSettled([...deeds]);
+      // Whoever was waiting for it goes first: a sound that has been read is put on its pad.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return rest();
+    }
     if (!get().ready || !unsaved) return true;
-    return (await saveAll()) && (!busy() || rest());
+    return (await saveAll()) && ((!busy() && deeds.size === 0) || rest());
   }
 
   self.subscribe((now, before) => {
@@ -2737,6 +2992,14 @@ export const useTracks = create<TracksState>()((set, get, self) => {
   self.subscribe((now, before) => {
     if (now.openClipId === null || now.openClipId === before.openClipId) return;
     if (now.takesClipId !== null) set({ takesClipId: null });
+  });
+
+  // And so has a voice whose notes are being moved: whatever is opened after it takes its place.
+  self.subscribe((now, before) => {
+    if (now.voiceClipId === null || now.voiceClipId !== before.voiceClipId) return;
+    const notes = now.openClipId !== null && now.openClipId !== before.openClipId;
+    const takes = now.takesClipId !== null && now.takesClipId !== before.takesClipId;
+    if (notes || takes) set({ voiceClipId: null });
   });
 
   useStudio.subscribe((now, before) => {

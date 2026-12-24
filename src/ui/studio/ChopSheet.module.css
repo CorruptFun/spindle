@@ -1,0 +1,164 @@
+.how {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-5);
+}
+
+/* As tall whatever is in it, so that the wave under it stays where it is. */
+.many {
+  display: grid;
+  flex: 1 1 calc(6 * var(--touch-min));
+  align-content: center;
+  min-width: 0;
+  min-height: calc(var(--touch-min) + var(--space-2));
+}
+
+.many > [role='group'] {
+  justify-self: start;
+}
+
+/* The recording in its recessed window. Seen closer it is wider than that, and is pushed along. */
+.frame {
+  padding: 0 var(--space-2);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior: contain;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--well);
+}
+
+.cuts[data-busy='true'] {
+  opacity: 0.55;
+}
+
+.inner {
+  min-width: 100%;
+}
+
+.wave {
+  position: relative;
+  height: calc(var(--space-7) * 2 + var(--space-5));
+}
+
+/* Before the first cut and after the last: not on any pad. */
+.out {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--well);
+  opacity: 0.72;
+}
+
+/* Every other part a little lighter, so that they are told apart between two lines. */
+.part {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--ink-faint);
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.part:nth-of-type(even) {
+  background: color-mix(in oklab, var(--ink) 5%, transparent);
+}
+
+.part[aria-pressed='true'] {
+  background: color-mix(in oklab, var(--family) 24%, transparent);
+}
+
+.part[data-heard='true'] {
+  background: color-mix(in oklab, var(--ink) 28%, transparent);
+}
+
+.part:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The cuts are held here. A finger anywhere in it has the nearest. */
+.strip {
+  position: relative;
+  height: var(--touch-min);
+  border-top: 1px solid var(--hairline);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.grip {
+  position: absolute;
+  top: 0;
+  bottom: var(--space-2);
+  width: var(--space-3);
+  margin-left: calc(-1 * var(--space-3) / 2);
+  border-radius: 0 0 var(--radius-cap) var(--radius-cap);
+  background:
+    linear-gradient(var(--chassis), var(--chassis)) center / 2px 40% no-repeat,
+    var(--ink-dim);
+}
+
+.grip[data-chosen='true'] {
+  background:
+    linear-gradient(var(--chassis), var(--chassis)) center / 2px 40% no-repeat,
+    var(--ink);
+}
+
+/* The line of the cut that is held goes up through the wave. */
+.grip[data-chosen='true']::before {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  left: calc(50% - 1px);
+  width: 2px;
+  height: calc(var(--space-7) * 2 + var(--space-5));
+  background: var(--ink);
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  margin-top: var(--space-2);
+}
+
+.about {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-s);
+  font-variant-numeric: tabular-nums;
+}
+
+.pads {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.goes {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.goes > button {
+  flex: none;
+}
+
+/* A block, for its first letter. */
+.where {
+  display: block;
+  font-weight: 650;
+}
+
+.where::first-letter {
+  text-transform: uppercase;
+}
+
+.put > * {
+  width: 100%;
+}

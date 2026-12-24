@@ -196,6 +196,24 @@
   background: var(--family);
 }
 
+/* No sound on the pad: a place to put one. */
+.name[data-empty] {
+  border-style: dashed;
+  background: transparent;
+}
+
+.name[data-empty][data-selected='true'] {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.add {
+  flex: none;
+  width: var(--space-3);
+  height: var(--space-3);
+  color: var(--family);
+}
+
 .label {
   min-width: 0;
   overflow: hidden;
@@ -243,6 +261,11 @@
 .key[data-other='true'] {
   border-width: 2px;
   border-color: var(--family);
+}
+
+/* The steps of a pad without a sound play nothing yet. */
+.row[data-empty] .key {
+  opacity: 0.55;
 }
 
 /* The playhead lamp. Dark until the loop reaches this step. */

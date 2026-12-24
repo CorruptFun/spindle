@@ -8,6 +8,7 @@ import {
 } from '@/analysis';
 import type { SongScore } from '@/engine/tracks/types';
 import {
+  audibleTracks,
   voiceBufferId,
   voiceRecipe,
   type AudioTrack,
@@ -19,9 +20,11 @@ import {
 const PAUSE_MS = 250;
 /**
  * Cleaned recordings that are kept so that a change of the tuning does not
- * clean them again, in samples of one channel: about six minutes.
+ * clean them again, in seconds of one channel,
  */
-const MOST_KEPT = 6 * 60 * 48_000;
+const MOST_KEPT_SEC = 6 * 60;
+/** and for how long after the last thing was made: a while longer than it takes to try a knob. */
+const KEPT_FOR_MS = 60_000;
 
 /** A take that could not be made into what was asked for. */
 export interface Unmade {
@@ -41,6 +44,10 @@ interface TunerHost {
   onWorking: (trackIds: ReadonlySet<string>) => void;
   /** It could not be made. Said once, until it is asked for afresh. */
   onFailed: (unmade: Unmade) => void;
+  /** How much may be held besides the recordings themselves, in seconds of one channel. */
+  roomSec: () => number;
+  /** These takes, which are heard, play as they were recorded from now on: there is no room for more. */
+  onNoRoom: (takeIds: readonly string[]) => void;
 }
 
 /**
@@ -59,6 +66,8 @@ export interface Tuner {
    * theirs that could not be made, or to null when all is well.
    */
   settled: (trackIds: Iterable<string>) => Promise<Unmade | null>;
+  /** The takes on these tracks that play as they were recorded because there is no room for more. */
+  withoutRoom: (trackIds: Iterable<string>) => string[];
   /**
    * What is sung in a take. Heard once, for this and for the tuning. Null when
    * its audio is not there or the song was put away; fails when it cannot be
@@ -95,6 +104,17 @@ interface Question {
   readonly fail: (error: unknown) => void;
 }
 
+const MAKE_ROOM = 'Switch off cleaning, tuning or added voices on another track to make room.';
+/** What to say of takes there is no room for, given their names. */
+export function sayNoRoom(names: readonly string[]): string {
+  const last = names[names.length - 1] ?? 'A recording';
+  if (names.length < 2) {
+    return `${last} plays as it was recorded: there is not enough memory to change it as well. ${MAKE_ROOM}`;
+  }
+  const all = `${names.slice(0, -1).join(', ')} and ${last}`;
+  return `${all} play as they were recorded: there is not enough memory to change them as well. ${MAKE_ROOM}`;
+}
+
 const placeOf = (trackId: string, takeId: string) => `${trackId} ${takeId}`;
 const cleans = ({ clean }: AudioTrack) => clean.on && clean.amount > 0;
 /** Whether what is sung has to be known to make it. */
@@ -114,6 +134,15 @@ function usesOf({ tracks, scale }: Pick<SongDoc, 'tracks' | 'scale'>): Map<strin
   return uses;
 }
 
+const secondsOf = ({ length, sampleRate }: { length: number; sampleRate: number }) =>
+  length / sampleRate;
+
+/** How many channels a version has. Voices added in the middle are the same on both sides: one will do. */
+function sidesOf({ track }: Use, plain: AudioBuffer): number {
+  const isWide = track.backing.some(({ level, pan }) => level > 0 && pan !== 0);
+  return isWide ? 2 : plain.numberOfChannels;
+}
+
 /** In the words of the person who asked for it. */
 function workOf({ track, takeId, scale }: Use): string {
   const alone = { ...track, clean: { on: false, amount: 0 }, backing: [] };
@@ -128,6 +157,14 @@ function workOf({ track, takeId, scale }: Use): string {
 
 export function createTuner(host: TunerHost): Tuner {
   let uses = new Map<string, Use>();
+  /** The same without the ones there is no room for, in the order in which they are made. */
+  let granted = new Map<string, Use>();
+  /** The places of the others. */
+  let crowded = new Set<string>();
+  /** Of those, the ones that were heard, which has been said. */
+  let toldOf = new Set<string>();
+  /** What is left when all that is granted has been made, in seconds of one channel. */
+  let spareSec = 0;
   /** Takes on a track that is cleaned, whatever else becomes of them. */
   let cleaned = new Set<string>();
   /** The settings `uses` was made with. */
@@ -144,19 +181,57 @@ export function createTuner(host: TunerHost): Tuner {
   /** What is being worked on now: a version, or a question. */
   let current: { readonly use: Use | null; readonly stop: AbortController } | null = null;
   let pause: ReturnType<typeof setTimeout> | undefined;
+  /** Runs while cleaned sound is kept and nothing is being made. */
+  let idle: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
 
   const isMissing = ({ bufferId, takeId }: Use) =>
     !versions.has(bufferId) && !failed.has(bufferId) && host.audioOf(takeId) !== undefined;
   const isWanted = (bufferId: string) =>
-    [...uses.values()].some((use) => use.bufferId === bufferId);
+    [...granted.values()].some((use) => use.bufferId === bufferId);
+  const nextUse = () => [...granted.values()].find(isMissing);
+
+  /**
+   * See what there is room for: first the voices that are heard, and of those
+   * the ones that have had it, so that nothing that plays is taken away by
+   * something new.
+   */
+  const share = (heard: ReadonlySet<string>): void => {
+    const rank = ([place, { track }]: [string, Use]) =>
+      (heard.has(track.id) ? 0 : 2) + (granted.has(place) ? 0 : 1);
+    const order = [...uses].sort((a, b) => rank(a) - rank(b));
+    const counted = new Set<string>();
+    granted = new Map();
+    crowded = new Set();
+    spareSec = host.roomSec();
+    for (const [place, use] of order) {
+      const plain = host.audioOf(use.takeId);
+      // How much one takes that is not there yet, or will not be, is seen when it is.
+      if (plain && !failed.has(use.bufferId) && !counted.has(use.bufferId)) {
+        const needsSec = secondsOf(plain) * sidesOf(use, plain);
+        if (needsSec > spareSec) {
+          crowded.add(place);
+          continue;
+        }
+        spareSec -= needsSec;
+        counted.add(use.bufferId);
+      }
+      granted.set(place, use);
+    }
+    const without = [...crowded].filter((place) => heard.has(uses.get(place)!.track.id));
+    const news = without.filter((place) => !toldOf.has(place));
+    toldOf = new Set(without);
+    if (news.length > 0) {
+      host.onNoRoom([...new Set(news.map((place) => uses.get(place)!.takeId))]);
+    }
+  };
 
   /** Take up the versions that are there, and give back the ones nobody plays any more. */
   const settle = (): void => {
     for (const [place, { bufferId }] of uses) {
-      if (versions.has(bufferId)) playing.set(place, bufferId);
       // Its last version is not what was asked for, and nothing better is coming.
-      else if (failed.has(bufferId)) playing.delete(place);
+      if (failed.has(bufferId) || crowded.has(place)) playing.delete(place);
+      else if (versions.has(bufferId)) playing.set(place, bufferId);
     }
     for (const place of playing.keys()) if (!uses.has(place)) playing.delete(place);
     const kept = new Set(playing.values());
@@ -167,9 +242,22 @@ export function createTuner(host: TunerHost): Tuner {
     }
   };
 
+  /** The last versions stand in while there is room for them beside the one that is made now. */
+  const makeRoomFor = (use: Use, plain: AudioBuffer): void => {
+    const heldSec = [...versions.values()].reduce(
+      (sum, buffer) => sum + secondsOf(buffer) * buffer.numberOfChannels,
+      secondsOf(plain) * sidesOf(use, plain),
+    );
+    if (heldSec <= host.roomSec()) return;
+    const held = versions.size;
+    for (const [place, bufferId] of playing) if (!isWanted(bufferId)) playing.delete(place);
+    settle();
+    if (versions.size < held) host.onChange();
+  };
+
   /** Let everyone know who is waiting for something. */
   const tell = (): void => {
-    const now = new Set([...uses.values()].filter(isMissing).map(({ track }) => track.id));
+    const now = new Set([...granted.values()].filter(isMissing).map(({ track }) => track.id));
     const same = now.size === working.size && [...now].every((id) => working.has(id));
     working = now;
     if (!same) host.onWorking(now);
@@ -194,12 +282,25 @@ export function createTuner(host: TunerHost): Tuner {
 
   /** What was heard is small and stays. Cleaned sound is not: only what is in use, and not too much. */
   const tidy = (): void => {
-    let room = MOST_KEPT;
+    let roomSec = Math.min(MOST_KEPT_SEC, spareSec);
     for (const [takeId, facts] of [...known].reverse()) {
-      const size = (facts.bare ?? []).reduce((sum, { length }) => sum + length, 0);
-      if (size <= room && cleaned.has(takeId)) room -= size;
+      if (!facts.bare) continue;
+      const sampleRate = host.audioOf(takeId)?.sampleRate ?? 0;
+      const sizeSec = facts.bare.reduce((sum, { length }) => sum + length / sampleRate, 0);
+      if (sizeSec <= roomSec && cleaned.has(takeId)) roomSec -= sizeSec;
       else delete facts.bare;
     }
+  };
+
+  /** Nobody is turning a knob any more: the next time it is cleaned again. */
+  const letGoLater = (): void => {
+    clearTimeout(idle);
+    if (![...known.values()].some(({ bare }) => bare)) return;
+    idle = setTimeout(() => {
+      // Something is being made, and this is seen to again after it.
+      if (current) return;
+      for (const facts of known.values()) delete facts.bare;
+    }, KEPT_FOR_MS);
   };
 
   const learn = (takeId: string, clean: boolean, { bare, pitch }: Learned): void => {
@@ -233,6 +334,7 @@ export function createTuner(host: TunerHost): Tuner {
     const plain = host.audioOf(takeId);
     const recipe = voiceRecipe(track, takeId, scale);
     if (!plain || !recipe) return;
+    makeRoomFor(use, plain);
     const { sampleRate, length } = plain;
     const clean = recipe.clean > 0;
     const { bare, pitch, cleanPitch } = factsOf(takeId);
@@ -250,8 +352,9 @@ export function createTuner(host: TunerHost): Tuner {
         signal: stop.signal,
       });
       if (!isWanted(bufferId)) return;
-      const buffer = new AudioBuffer({ length, numberOfChannels: made.length, sampleRate });
-      made.forEach((samples, c) => buffer.getChannelData(c).set(samples));
+      const sides = made.slice(0, sidesOf(use, plain));
+      const buffer = new AudioBuffer({ length, numberOfChannels: sides.length, sampleRate });
+      sides.forEach((samples, c) => buffer.getChannelData(c).set(samples));
       versions.set(bufferId, buffer);
       host.give(bufferId, buffer);
       settle();
@@ -277,7 +380,7 @@ export function createTuner(host: TunerHost): Tuner {
     const { use, stop } = current;
     const clean = cleans(use.track);
     const facts = known.get(use.takeId);
-    const others = [...uses.values()].filter(
+    const others = [...granted.values()].filter(
       ({ takeId, track }) => takeId === use.takeId && cleans(track) === clean,
     );
     const finding =
@@ -333,15 +436,21 @@ export function createTuner(host: TunerHost): Tuner {
   const work = async (): Promise<void> => {
     if (busy) return;
     busy = true;
-    for (;;) {
-      const [question] = questions;
-      const next = pause === undefined ? [...uses.values()].find(isMissing) : undefined;
-      if (question) await listen(question);
-      else if (next) await make(next);
-      else break;
-      tell();
+    try {
+      for (;;) {
+        const [question] = questions;
+        const next = pause === undefined ? nextUse() : undefined;
+        if (question) await listen(question);
+        else if (next) await make(next);
+        else break;
+        letGoLater();
+        tell();
+      }
+    } catch (error) {
+      console.warn('Making voices was broken off:', error);
+    } finally {
+      busy = false;
     }
-    busy = false;
   };
 
   const update: Tuner['update'] = (song) => {
@@ -352,7 +461,9 @@ export function createTuner(host: TunerHost): Tuner {
       ),
     );
     // Asked for afresh once it has not been asked for: another try.
-    for (const bufferId of failed) if (!isWanted(bufferId)) failed.delete(bufferId);
+    const asked = new Set([...uses.values()].map(({ bufferId }) => bufferId));
+    for (const bufferId of failed) if (!asked.has(bufferId)) failed.delete(bufferId);
+    share(audibleTracks(song.tracks));
     settle();
     tidy();
     tell();
@@ -394,6 +505,13 @@ export function createTuner(host: TunerHost): Tuner {
         waiting.push({ trackIds: new Set(trackIds), resolve });
         tell();
       }),
+    withoutRoom(trackIds) {
+      const asked = new Set(trackIds);
+      const places = [...crowded].map((place) => uses.get(place)!);
+      return [
+        ...new Set(places.filter(({ track }) => asked.has(track.id)).map(({ takeId }) => takeId)),
+      ];
+    },
     hear: (takeId) =>
       new Promise((resolve, reject) => {
         questions.push({ takeId, answer: resolve, fail: reject });
@@ -402,9 +520,13 @@ export function createTuner(host: TunerHost): Tuner {
       }),
     clear() {
       clearTimeout(pause);
+      clearTimeout(idle);
       pause = undefined;
       settings = '';
       uses = new Map();
+      granted = new Map();
+      crowded = new Set();
+      toldOf = new Set();
       cleaned = new Set();
       failed.clear();
       known.clear();

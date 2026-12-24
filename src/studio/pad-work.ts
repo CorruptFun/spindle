@@ -65,6 +65,14 @@ function partFor(pad: OwnPad, audio: PcmAudio): Pick<PadRequest, 'pad' | 'audio'
   };
 }
 
+/**
+ * Between one pad and the next, where many are cut one after another: without a
+ * worker that happens on this thread, and the screen has to have its turn.
+ */
+export async function catchBreath(): Promise<void> {
+  if (unusable) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 /** The same as cutPad. The recording is only read. */
 export async function cutPadAside(
   pad: OwnPad,

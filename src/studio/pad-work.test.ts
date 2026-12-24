@@ -113,7 +113,12 @@ describe('cutting a pad aside', () => {
 
   it('does it here where there are no workers', async () => {
     vi.stubGlobal('Worker', undefined);
-    const { cutPadAside } = await load();
+    const { cutPadAside, catchBreath } = await load();
     expect(await cutPadAside(PAD, AUDIO, RATE)).toEqual(cutPad(PAD, AUDIO, RATE));
+    // Then the screen has its turn between one and the next.
+    let turns = 0;
+    setTimeout(() => (turns += 1), 0);
+    await catchBreath();
+    expect(turns).toBe(1);
   });
 });

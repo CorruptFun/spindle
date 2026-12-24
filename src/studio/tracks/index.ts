@@ -16,4 +16,6 @@ export * from './history';
 export * from './notes';
 export * from './sample';
 export * from './voice';
+export * from './sung';
+export * from './scale-names';
 export * from './master';

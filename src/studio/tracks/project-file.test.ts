@@ -194,8 +194,21 @@ describe('project files', () => {
     });
     expect(Object.keys(audioTrack(out).pins)).toEqual([first]);
     expect(audioTrack(out).pins[first!]).toMatchObject([{ midi: 60 }]);
+    // Only the voices beside it keep their names: how each of them sings comes from that.
+    expect(audioTrack(out).backing).toEqual([{ id: 'backing-1', steps: 2, level: 0.5, pan: 0 }]);
     const before = new Set(ids(own));
-    expect(ids(out).filter((id) => before.has(id))).toEqual([]);
+    expect(ids(out).filter((id) => before.has(id))).toEqual(['backing-1']);
+  });
+
+  it('gives two voices of one name a name each', async () => {
+    const doc = song();
+    const [drums, voice, keys] = doc.tracks as [Track, AudioTrack, NoteTrack];
+    const twin = { id: 'same', steps: 0, level: 0.5, pan: 0 };
+    const own = { ...doc, tracks: [drums, { ...voice, backing: [twin, twin] }, keys] };
+    const { backing } = audioTrack(unpackProject(await packed(own))!.song);
+    expect(backing).toHaveLength(2);
+    expect(backing[0]!.id).toBe('same');
+    expect(backing[1]!.id).not.toBe('same');
   });
 
   it('keeps the pieces of one part together: a layer has one new name in all of them', async () => {

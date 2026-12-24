@@ -28,6 +28,10 @@ export interface SongSoundsHost {
   ready(): boolean;
   recording(): boolean;
   desk: Pick<PadDesk, 'audioOf' | 'loadAudio' | 'holds' | 'roomSec' | 'addTake' | 'save'>;
+  /** A sound is on its way to a pad. */
+  deskBusy(): boolean;
+  /** Have the app wait for this before it goes to a new version of itself. */
+  hold<T>(work: Promise<T>): Promise<T>;
   /** Take a recording that nothing uses out of the song, and off the device. */
   dropTake(takeId: string): void;
   /** One edit of the song, to be undone as one. */
@@ -55,6 +59,8 @@ export interface SoundDesk {
    * work, and the person has been told.
    */
   work: (task: () => Promise<boolean>) => Promise<boolean>;
+  /** Such a thing is going on. */
+  busy: () => boolean;
   /** A sound that is kept, with its audio. Null when it cannot be read, which has been said. */
   fetch: (soundId: string) => Promise<KeptAudio | null>;
   /**
@@ -70,6 +76,8 @@ export interface SoundDesk {
 
 const NOT_READY = 'The songs on this device are still being read. Try again in a moment.';
 const RECORDING = 'The song is being recorded. Stop that first.';
+/** Two sounds could be meant for one pad, and the later one would take the place of the other. */
+export const NOT_YET = 'Another sound is still on its way. Try again in a moment.';
 const NO_ROOM = 'That is as many tracks as a song can have. Remove one, then try again.';
 const LEFT =
   'The sound was not added, because another song was opened meanwhile. Choose it again to have it in this one.';
@@ -94,7 +102,7 @@ function isCopy(take: Take, sound: KeptSound): boolean {
 }
 
 /** The key a sound is at, to the cent. */
-async function rootOf(sound: OwnPad, audio: PcmAudio): Promise<number> {
+export async function rootOf(sound: OwnPad, audio: PcmAudio): Promise<number> {
   try {
     const plain: OwnPad = { ...sound, mode: 'once', fitBeats: null };
     const { channels, sampleRate } = (await cutPadAside(plain, audio, audio.sampleRate)).audio;
@@ -113,13 +121,13 @@ export function songSounds(host: SongSoundsHost) {
 
   const work: SoundDesk['work'] = async (task) => {
     if (busy) return false;
-    if (!host.ready() || host.recording()) {
-      host.notify(host.ready() ? RECORDING : NOT_READY);
+    if (!host.ready() || host.recording() || host.deskBusy()) {
+      host.notify(!host.ready() ? NOT_READY : host.recording() ? RECORDING : NOT_YET);
       return false;
     }
     busy = true;
     try {
-      return await task();
+      return await host.hold(task());
     } finally {
       busy = false;
     }
@@ -231,6 +239,7 @@ export function songSounds(host: SongSoundsHost) {
       store: () => host.store(),
       onStore: (listener) => void listeners.add(listener),
       work,
+      busy: () => busy,
       fetch,
       copyIn,
       read,

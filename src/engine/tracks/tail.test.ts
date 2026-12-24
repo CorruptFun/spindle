@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SPACE, NO_EFFECTS, type StripRides, type TrackEffects } from '../fx/types';
-import { MAX_TAIL_SEC, songTailSec } from './tail';
-import type { StripSettings } from './types';
+import type { PadSound } from '../sampler/types';
+import { MAX_TAIL_SEC, padsRingSec, songTailSec } from './tail';
+import type { DrumHit, StripSettings } from './types';
 
 const strip = (effects: Partial<TrackEffects>, audible = true): StripSettings => ({
   volume: 0.7,
@@ -53,5 +54,63 @@ describe('songTailSec', () => {
     expect(songTailSec(hall, strips(strip({})), 0.5, up)).toBeGreaterThan(3);
     expect(songTailSec(hall, strips(strip({ reverb: 1 })), 0.5, down)).toBe(2);
     expect(songTailSec(hall, strips(strip({ reverb: 1 })), 0.5, rides([]))).toBeGreaterThan(3);
+  });
+});
+
+describe('pads that are still ringing at the end', () => {
+  const RATE = 100;
+  const sound = (seconds: number, more: Partial<PadSound> = {}): PadSound => ({
+    audio: { sampleRate: RATE, channels: [new Float32Array(seconds * RATE)] },
+    ...more,
+  });
+  const hit = (pad: number, atSec: number, durationSec?: number): DrumHit => ({
+    pad,
+    velocity: 1,
+    atSec,
+    ...(durationSec !== undefined && { durationSec }),
+  });
+  /** A song of eight seconds at 120. */
+  const ring = (hits: readonly DrumHit[], ...sounds: (PadSound | null)[]) =>
+    padsRingSec({ hits, endSec: 8, secPerBeat: 0.5 }, sounds);
+
+  it('are waited for to the end of the longest', () => {
+    expect(ring([hit(0, 1), hit(0, 7.5)], sound(12))).toBeCloseTo(11.5);
+    expect(ring([hit(1, 2), hit(0, 7)], sound(3), sound(9))).toBeCloseTo(3);
+    expect(ring([hit(0, 1)], sound(3))).toBe(0);
+    expect(ring([hit(0, 7), hit(3, 7)], null)).toBe(0);
+    expect(ring([])).toBe(0);
+  });
+
+  it('are over when another of their group cuts them off, or they are let go', () => {
+    const cut = { chokeGroup: 2 };
+    expect(ring([hit(0, 7), hit(1, 7.5)], sound(9, cut), sound(1, cut))).toBeCloseTo(0.5);
+    expect(ring([hit(0, 7), hit(1, 7.5)], sound(9, cut), sound(1))).toBeCloseTo(8);
+    expect(ring([hit(0, 7, 1)], sound(9, { held: true }))).toBe(0);
+    expect(ring([hit(0, 7, 1)], sound(9, { loop: true }))).toBe(0);
+  });
+
+  it('last as long as they are played at another tempo than they were made for', () => {
+    expect(ring([hit(0, 7)], sound(4, { bpm: 60 }))).toBeCloseTo(1);
+  });
+
+  it('are heard out however long that is, and so is their reverb', () => {
+    const tail = (ringSec: number, reverb = 0) =>
+      songTailSec(hall, strips(strip({ reverb }), strip({})), 0.5, undefined, 0, {
+        stripId: 't0',
+        ringSec,
+      });
+    expect([0, 1, 5, 12, 15].map((sec) => tail(sec))).toEqual([2, 2, 5, 12, 15]);
+    expect(tail(5, 0.3)).toBeCloseTo(5 + songTailSec(hall, strips(strip({ reverb: 0.3 })), 0.5));
+    // Someone else's reverb is not theirs.
+    const other = songTailSec(hall, strips(strip({}), strip({ reverb: 1 })), 0.5, undefined, 0, {
+      stripId: 't0',
+      ringSec: 5,
+    });
+    expect(other).toBe(5);
+    const muted = songTailSec(hall, strips(strip({}, false)), 0.5, undefined, 0, {
+      stripId: 't0',
+      ringSec: 5,
+    });
+    expect(muted).toBe(2);
   });
 });

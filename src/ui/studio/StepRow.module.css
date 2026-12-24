@@ -1,8 +1,9 @@
 /*
  * A row of step keys. The row lays itself out by the room it is given, not the
- * window: four beats across when a key per step fits at full touch size, two
- * beats a line when it does not, and one beat a line on a phone, so a key is
- * never narrower than a fingertip.
+ * window: four beats across when a key per step fits at full touch size, and
+ * two beats a line when it does not. On a phone the keys are a little narrower
+ * than a fingertip, and taller than they are wide, as in the grid on a desk: in
+ * four lines they would leave the pads no room.
  */
 .row {
   display: flex;
@@ -136,45 +137,28 @@
   color: var(--chassis);
 }
 
-/* One beat a line (phone), the beat's number at its left. */
+/* Two beats a line: eight keys across. */
 .keys {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-2) var(--space-3);
 }
 
 .beat {
   display: grid;
-  grid-template-columns: var(--space-4) minmax(0, 1fr);
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto;
   gap: var(--space-2);
 }
 
 .beatNumber {
-  text-align: center;
+  padding-inline-start: var(--space-1);
 }
 
 .beatKeys {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-1);
-}
-
-/* Two beats a line: eight keys across. 8 keys at --touch-min, their gaps and the beat gap. */
-@container (min-width: 440px) {
-  .keys {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .beat {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto;
-  }
-
-  .beatNumber {
-    text-align: start;
-    padding-inline-start: var(--space-1);
-  }
 }
 
 /* All sixteen in one row. */
@@ -226,6 +210,11 @@
   border-color: var(--family);
 }
 
+/* The steps of a pad without a sound play nothing yet. */
+.keys[data-empty] .key {
+  opacity: 0.55;
+}
+
 /* The playhead lamp. Dark until the loop reaches this step. */
 .lamp {
   position: absolute;
@@ -250,10 +239,22 @@
   }
 }
 
-/* A phone: the four lines of keys sit closer, to leave the pads more room. */
+/* A phone: the parts sit closer, and the gap between the beats counts them, to leave the pads more room. */
 @media (max-width: 480px) {
+  .row {
+    gap: var(--space-2);
+  }
+
   .keys {
     gap: var(--space-1) var(--space-3);
+  }
+
+  .beat {
+    grid-template-rows: auto;
+  }
+
+  .beatNumber {
+    display: none;
   }
 }
 

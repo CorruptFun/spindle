@@ -23,8 +23,8 @@ export function ToolRow({ size, onOpen, onZoom }: ToolRowProps) {
   const duplicateSelected = useTracks((state) => state.duplicateSelected);
   const deleteSelected = useTracks((state) => state.deleteSelected);
   const rollOpen = useTracks((state) => state.openClipId !== null);
-  const openNotes = useTracks((state) => state.openNotes);
-  const closeNotes = useTracks((state) => state.closeNotes);
+  const voiceOpen = useTracks((state) => state.voiceClipId !== null);
+  const { openNotes, closeNotes, openVoice, closeVoice } = useTracks.getState();
   const recording = useChosenRecording() !== null && !still;
   const words = size !== 'phone';
   const roomy = useRoomy();
@@ -81,9 +81,15 @@ export function ToolRow({ size, onOpen, onZoom }: ToolRowProps) {
           icon="notes"
           label="Notes"
           word={words ? 'Notes' : undefined}
-          pressed={rollOpen}
-          enabled={rollOpen || !still}
-          onPress={() => (rollOpen ? closeNotes() : openNotes())}
+          pressed={rollOpen || voiceOpen}
+          enabled={rollOpen || voiceOpen || !still}
+          onPress={() => {
+            if (rollOpen) closeNotes();
+            else if (voiceOpen) closeVoice();
+            // Of a recording, the notes that were sung in it.
+            else if (recording) openVoice();
+            else openNotes();
+          }}
         />
         <Cap
           icon="clip"
@@ -130,9 +136,16 @@ export function SnapPicker() {
   return <Pick label="Snap" options={SNAPS} value={snap} onChange={setSnap} />;
 }
 
+interface PickOption<T extends string> {
+  readonly value: T;
+  readonly name: string;
+}
+
 interface PickProps<T extends string> {
   label: string;
-  options: readonly { readonly value: T; readonly name: string }[];
+  options: readonly PickOption<T>[];
+  /** More of them, under a name for each lot. */
+  groups?: readonly { readonly name: string; readonly options: readonly PickOption<T>[] }[];
   value: T;
   onChange: (value: T) => void;
   /** Room for a name rather than a word. */
@@ -144,6 +157,7 @@ interface PickProps<T extends string> {
 export function Pick<T extends string>({
   label,
   options,
+  groups = [],
   value,
   onChange,
   wide = false,
@@ -166,6 +180,15 @@ export function Pick<T extends string>({
           <option key={option.value} value={option.value}>
             {option.name}
           </option>
+        ))}
+        {groups.map((group) => (
+          <optgroup key={group.name} label={group.name}>
+            {group.options.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.name}
+              </option>
+            ))}
+          </optgroup>
         ))}
       </select>
     </label>

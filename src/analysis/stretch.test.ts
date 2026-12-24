@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createRng } from '@/synth/rng';
+import { findHits } from './hits';
 import { stretch } from './stretch';
 
 const RATE = 44_100;
@@ -70,6 +71,24 @@ describe('stretch', () => {
     }
   });
 
+  it.each([41.2, 55, 65.4])('keeps a low buzzing bass steady, %f Hz', (hz) => {
+    let y = 0;
+    const x = Float32Array.from({ length: 2 * RATE }, (_, i) => {
+      y += 0.3 * (0.6 * ((hz * i) / RATE - Math.floor((hz * i) / RATE)) - 0.3 - y);
+      return y;
+    });
+    for (const ratio of RATIOS) {
+      const [made] = stretch([x], RATE, ratio);
+      const levels: number[] = [];
+      const two = Math.round((2 * RATE) / hz);
+      for (let at = 0.2 * RATE; at + two < made!.length - 0.2 * RATE; at += two / 2) {
+        const part = made!.subarray(Math.round(at), Math.round(at) + two);
+        levels.push(10 * Math.log10(part.reduce((sum, v) => sum + v * v, 0) / two));
+      }
+      expect(Math.max(...levels) - Math.min(...levels)).toBeLessThan(1);
+    }
+  });
+
   it.each(RATIOS)('keeps hits sharp, in their place, and single, x%f', (ratio) => {
     for (const gap of [0.06, 0.125, 0.4]) {
       const x = new Float32Array(Math.round(1.5 * RATE));
@@ -87,6 +106,61 @@ describe('stretch', () => {
       // Nothing is left of them anywhere else.
       expect(y.reduce((most, v) => Math.max(most, Math.abs(v)), 0)).toBeLessThan(0.01);
     }
+  });
+
+  describe('small hits behind a big drum', () => {
+    const rng = createRng(4);
+    const tick = Float32Array.from({ length: 900 }, (_, i) => rng.bipolar() * Math.exp(-i / 230));
+    const KICK = 9000;
+    /** A bass drum, and a tick this long after it. */
+    const flam = (gapSec: number, db: number): Float32Array => {
+      const x = new Float32Array(1.2 * RATE);
+      for (let i = 0; i < 0.6 * RATE; i += 1) {
+        const turns = (50 * i) / RATE + 5 * (1 - Math.exp((-i / RATE) * 32));
+        x[KICK + i] = 0.8 * Math.sin(2 * Math.PI * turns) * Math.exp((-i / RATE) * 8);
+      }
+      const at = KICK + Math.round(gapSec * RATE);
+      tick.forEach((v, i) => (x[at + i]! += 0.8 * 10 ** (db / 20) * v));
+      return x;
+    };
+    /** How far from its place the tick is heard, in ms: where the highs are most like its own. */
+    const missesBy = (y: Float32Array, place: number): number => {
+      const highs = (samples: Float32Array, i: number) => (samples[i] ?? 0) - (samples[i - 1] ?? 0);
+      const own = Float32Array.from({ length: 250 }, (_, i) => highs(tick, i + 1));
+      let best = { lag: 0, like: -1 };
+      for (let lag = -2000; lag <= 2000; lag += 1) {
+        let [xy, yy] = [0, 1e-12];
+        own.forEach((v, i) => {
+          const here = highs(y, place + lag + i + 1);
+          xy += v * here;
+          yy += here * here;
+        });
+        const like = xy / Math.sqrt(yy);
+        if (like > best.like) best = { lag, like };
+      }
+      return (1000 * best.lag) / RATE;
+    };
+
+    it.each(RATIOS)('stay in their place close behind it, x%f', (ratio) => {
+      for (const [gapSec, db] of [
+        [0.025, -18],
+        [0.03, -18],
+        [0.03, -30],
+        [0.045, -24],
+      ] as const) {
+        const y = stretch([flam(gapSec, db)], RATE, ratio)[0]!;
+        const place = Math.round((KICK + gapSec * RATE) * ratio);
+        expect(Math.abs(missesBy(y, place))).toBeLessThan(ratio > 0.9 && ratio < 1.1 ? 4 : 0.5);
+      }
+    });
+
+    it.each(RATIOS)('do so further on, too soft to be found, x%f', (ratio) => {
+      const x = flam(0.1, -52);
+      expect(findHits([x], RATE, 0.7)).toHaveLength(1);
+      const y = stretch([x], RATE, ratio)[0]!;
+      const place = Math.round((KICK + 0.1 * RATE) * ratio);
+      expect(Math.abs(missesBy(y, place))).toBeLessThan(8);
+    });
   });
 
   it('leaves a drum as it was recorded for as long as it is loud', () => {

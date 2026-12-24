@@ -6,7 +6,7 @@ import { Sheet } from '@/ui/components/Sheet';
 import { PadSection } from './PadSection';
 import { SheetNotice } from './SheetNotice';
 import styles from './sheets.module.css';
-import { NotesSection, RecordingName, TakesSection } from './takes/ClipSections';
+import { NotesSection, RecordingName, SungSection, TakesSection } from './takes/ClipSections';
 
 interface ClipSheetProps {
   open: boolean;
@@ -31,8 +31,9 @@ export function ClipSheet({ open, onClose }: ClipSheetProps) {
           <SheetNotice />
           <RecordingName key={clip.takeId} clip={clip} />
           <TakesSection clip={clip} onClose={onClose} />
+          <SungSection clip={clip} onClose={onClose} />
           <NotesSection clip={clip} onClose={onClose} />
-          <PadSection key={clip.id} clip={clip} />
+          <PadSection key={clip.id} clip={clip} onClose={onClose} />
         </div>
       )}
     </Sheet>

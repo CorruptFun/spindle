@@ -91,8 +91,6 @@ export class IndexedStore implements SongStore {
     const store = new IndexedStore();
     await store.connect();
     await holdLock(lockName(store.session));
-    // Tidying can wait for another day.
-    await store.tidy().catch(() => {});
     return store;
   }
 
@@ -294,11 +292,7 @@ export class IndexedStore implements SongStore {
     });
   }
 
-  /**
-   * Clear up after visits that ended badly. Audio that no song lists is erased,
-   * unless it is a recording that can be recovered.
-   */
-  private async tidy(): Promise<void> {
+  async tidy(spared: ReadonlySet<string>): Promise<void> {
     const live = await liveSessions();
     // Without a way to ask, another tab may still be busy with it. Leave everything.
     if (!live) return;
@@ -306,6 +300,7 @@ export class IndexedStore implements SongStore {
       const takes = tx.objectStore(TAKES);
       for (const record of await result<TakeRecord[]>(takes.getAll())) {
         if (record.session === this.session || live.has(lockName(record.session))) continue;
+        if (spared.has(record.id)) continue;
         if (await isListed(tx, record.id)) {
           if (!record.finished) takes.put({ ...record, finished: true } satisfies TakeRecord);
         } else if (record.finished || !record.place || record.frames === 0) {

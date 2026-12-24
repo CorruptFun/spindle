@@ -6,6 +6,7 @@ import { LevelMeter } from '@/ui/components/LevelMeter';
 import { Fader } from './Fader';
 import { ROW_HEIGHT } from './geometry';
 import { Icon } from './icons';
+import { useInputClip } from './input-clip';
 import { FOLLOWS } from './Slide';
 import { sayPan, sayPercent } from './tapers';
 import { trackStyle } from './track-colors';
@@ -24,9 +25,9 @@ interface TrackHeadProps {
 function isTreated(track: Track): boolean {
   const { effects, automation } = track;
   return (
-    presetOf(effects) !== 'clean' ||
+    presetOf(effects, track.kind === 'audio' ? track.clean : undefined) !== 'clean' ||
     Boolean(automation.reverb?.length || automation.delay?.length) ||
-    (track.kind === 'audio' && track.tuning.on)
+    (track.kind === 'audio' && (track.tuning.on || track.backing.length > 0))
   );
 }
 
@@ -159,7 +160,23 @@ export function TrackMeter({
     // An armed instrument has no microphone, and that reads as nothing.
     return armedTrackId === id ? Math.max(level, readInputLevel()) : level;
   }, [id]);
-  return <LevelMeter read={read} label={`${name} level`} orientation={orientation} />;
+  const clipped = useInputClip((state) => state.trackId === id);
+  return (
+    <>
+      <LevelMeter read={read} label={`${name} level`} orientation={orientation} />
+      {clipped && (
+        <span
+          className={styles.clipped}
+          data-orientation={orientation}
+          role="img"
+          aria-label="Too loud: part of the recording was cut off"
+          title="Too loud: part of the recording was cut off"
+        >
+          {orientation === 'vertical' ? '!' : 'Too loud'}
+        </span>
+      )}
+    </>
+  );
 }
 
 export function VolumeSlider({ track }: { track: Track }) {

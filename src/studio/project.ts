@@ -44,6 +44,21 @@ export function defaultProject(): StudioProject {
   };
 }
 
+/** The same beat without the banks of pads that nothing is in: for writing it down, not for playing it. */
+export function beatToWrite(project: StudioProject): StudioProject {
+  return {
+    ...project,
+    slots: project.slots.map((loop) => ({
+      ...loop,
+      layers: loop.layers.map((layer) => ({
+        ...layer,
+        pattern: { ...layer.pattern, lanes: lanesToWrite(layer.pattern) },
+      })),
+    })),
+    ...(project.pads && { pads: padsToWrite(project.pads) }),
+  };
+}
+
 export function serializeProject(project: StudioProject): string {
   // Fields listed one by one, so nothing but the project itself is ever saved.
   return JSON.stringify({

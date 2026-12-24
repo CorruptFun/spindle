@@ -21,7 +21,9 @@ export type IconName =
   | 'minus'
   | 'more'
   | 'notes'
+  | 'pad'
   | 'keyboard'
+  | 'keep'
   | 'midi'
   | 'tidy'
   | 'close'
@@ -86,7 +88,13 @@ const ICONS: Record<IconName, ReactNode> = {
   more: <path d="M7 10l5 5 5-5" />,
   // Notes of a piano roll, one after another.
   notes: <path d="M4 17.5h5M9.5 12h5M15 6.5h5M4 7h2M18 17.5h2" />,
+  // A pad with a sound on it.
+  pad: (
+    <path d="M7 3.5h10a3.5 3.5 0 0 1 3.5 3.5v10a3.5 3.5 0 0 1-3.5 3.5H7A3.5 3.5 0 0 1 3.5 17V7A3.5 3.5 0 0 1 7 3.5zM8 11v2M12 8.5v7M16 10.5v3" />
+  ),
   keyboard: <path d="M4 5.5h16v13H4zM9.3 5.5v7M14.7 5.5v7M9.3 12.5v6M14.7 12.5v6" />,
+  // A shelf with things put on it.
+  keep: <path d="M4 19.5h16M6.5 15.5v-11M11 15.5v-11M14.8 5.2l3.4 10" />,
   // The round plug of a MIDI lead, with its pins.
   midi: (
     <>

@@ -235,7 +235,17 @@ const TIPS: Readonly<Record<Workspace, readonly Tip[]>> = {
     },
     {
       mark: DOT,
-      text: 'Sounds puts a sound of your own on a pad: record it, or take it from a file or a recording. Drag its two ends to trim it.',
+      text: 'Hear a sound you like? Tap Sample, let it in, and tap again: it is on a pad. It stops by itself after 12 seconds.',
+      beyondPlay: true,
+    },
+    {
+      mark: PADS,
+      text: 'There are four banks of eight pads, and Sample goes to the next free one. A pad with a plus is empty: tap it to put a sound on it.',
+      beyondPlay: true,
+    },
+    {
+      mark: WAVE,
+      text: 'The key beside Sample opens the pad you tapped last. Drag the two ends to trim its sound, let it loop, or Chop it into parts for more pads. Keep has it ready in all your songs, and Play as notes puts it on the keys.',
       beyondPlay: true,
     },
     {
@@ -316,7 +326,7 @@ const TIMELINE_TIPS: readonly Tip[] = [
   },
   {
     mark: SONG,
-    text: 'Press Track to add a bass, keys, a lead or a pad, then Notes to open its piano roll. Tap an empty place for a note, drag it to move it, and drag its right end to change its length. Pick a scale and new notes stay in it.',
+    text: 'Press Track to add a bass, keys, a lead, a pad or a sound of your own, then Notes to open its piano roll. Tap an empty place for a note, drag it to move it, and drag its right end to change its length. Pick a scale and new notes stay in it.',
   },
   {
     mark: KEY,
@@ -336,7 +346,23 @@ const TIMELINE_TIPS: readonly Tip[] = [
   },
   {
     mark: LAYERS,
-    text: 'Press a track’s name for its effects. The buttons are quick starts: Voice for singing, Drums for drums. Tuning pulls a voice onto the notes of the scale.',
+    text: 'Press a track’s name for its effects. The buttons are quick starts: Drums for drums, Bass for a bass. For a voice, press Clean vocal or Radio-ready first.',
+  },
+  {
+    mark: DOT,
+    text: 'A voice sounds best sung close to the microphone, in a room with soft things in it, with headphones on. Input says whether you are too soft or too loud.',
+  },
+  {
+    mark: LEVELS,
+    text: 'On a voice’s track, Tuning pulls it onto the notes of the scale: Natural is hard to hear, Robot is meant to be heard. Backing voices sing along with it, a third above or an octave below.',
+  },
+  {
+    mark: SONG,
+    text: 'One wrong note? Choose the recording, press Notes, and drag what was sung to where it should be. Put back undoes it.',
+  },
+  {
+    mark: LEVELS,
+    text: 'Master, in the bar, finishes the whole song: pick a style, then Streaming to make its file as loud as streaming services play songs. Pro has every knob.',
   },
   {
     mark: LINE,
