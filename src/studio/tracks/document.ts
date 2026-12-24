@@ -3,6 +3,20 @@ import { clamp } from '@/lib/audio-math';
 import { defaultProject, parseProject } from '../project';
 import { SLOT_COUNT, type StudioProject } from '../types';
 import { tidyName } from './edit';
+import {
+  COMPRESSOR_RANGE,
+  DEFAULT_SPACE,
+  EQ_DB,
+  EQ_LOW_CUT_HZ,
+  EQ_MID_HZ,
+  MAX_REPEATS,
+  NO_EFFECTS,
+  REVERBS,
+  RIDE_PARAMS,
+  type RideParam,
+  type SongSpace,
+  type TrackEffects,
+} from '@/engine/fx/types';
 import { DEFAULT_VELOCITY, INSTRUMENT_IDS } from '@/engine/keys/types';
 import { newId } from './ids';
 import { HIGHEST_NOTE, LOWEST_NOTE, sortNotes } from './notes';
@@ -11,7 +25,13 @@ import {
   DEFAULT_VOLUME,
   MAX_ADDED_TRACKS,
   MAX_CLIP_NOTES,
+  MAX_LINE_POINTS,
   MIN_NOTE_BEATS,
+  NO_TUNING,
+  type Automation,
+  type AutomationPoint,
+  type ClipLayer,
+  type Tuning,
   type Note,
   type NoteClip,
   type NoteTrack,
@@ -38,6 +58,8 @@ function drumTrack(clips: readonly DrumClip[]): DrumTrack {
     pan: 0,
     muted: false,
     soloed: false,
+    effects: NO_EFFECTS,
+    automation: {},
     clips,
   };
 }
@@ -45,7 +67,7 @@ function drumTrack(clips: readonly DrumClip[]): DrumTrack {
 function songWith(name: string, beat: StudioProject, clips: readonly DrumClip[]): SongDoc {
   const now = Date.now();
   return {
-    version: 2,
+    version: 3,
     id: newId(),
     name,
     createdAt: now,
@@ -54,6 +76,7 @@ function songWith(name: string, beat: StudioProject, clips: readonly DrumClip[])
     tracks: [drumTrack(clips)],
     cycle: DEFAULT_CYCLE,
     scale: null,
+    space: DEFAULT_SPACE,
     takes: [],
   };
 }
@@ -145,6 +168,23 @@ function readDrumClip(value: Fields): DrumClip | null {
   };
 }
 
+/** A clip's layers, if there is still a choice among them. The one that is heard has to be there. */
+function readLayers(
+  value: unknown,
+  heard: string,
+  takes: ReadonlyMap<string, Take>,
+): ClipLayer[] | null {
+  const layers = list(value).flatMap((entry): ClipLayer[] => {
+    const takeId = text(entry['takeId']);
+    if (takeId === null || !takes.has(takeId)) return [];
+    const shiftSec = number(entry['shiftSec'], 0, -1e6, 1e6);
+    return [{ id: text(entry['id']) ?? newId(), takeId, shiftSec }];
+  });
+  if (layers.length < 2) return null;
+  const known = layers.some((layer) => layer.takeId === heard && Math.abs(layer.shiftSec) < 1e-6);
+  return known ? layers : [{ id: newId(), takeId: heard, shiftSec: 0 }, ...layers];
+}
+
 function readAudioClip(value: Fields, takes: ReadonlyMap<string, Take>): AudioClip | null {
   const take = takes.get(text(value['takeId']) ?? '');
   if (!take) return null;
@@ -153,6 +193,7 @@ function readAudioClip(value: Fields, takes: ReadonlyMap<string, Take>): AudioCl
   const lengthSec = number(value['lengthSec'], 0, 0, whole - offsetSec);
   if (lengthSec <= 0) return null;
   const fadeInSec = number(value['fadeInSec'], 0, 0, lengthSec);
+  const layers = readLayers(value['layers'], take.id, takes);
   return {
     id: text(value['id']) ?? newId(),
     start: number(value['start'], 0, 0, 1e6),
@@ -161,6 +202,7 @@ function readAudioClip(value: Fields, takes: ReadonlyMap<string, Take>): AudioCl
     lengthSec,
     fadeInSec,
     fadeOutSec: number(value['fadeOutSec'], 0, 0, lengthSec - fadeInSec),
+    ...(layers && { layers }),
   };
 }
 
@@ -207,6 +249,72 @@ function readScale(value: unknown): Scale | null {
   return { root, mode: scale?.['mode'] === 'minor' ? 'minor' : 'major' };
 }
 
+function readEffects(value: unknown): TrackEffects {
+  const saved = fields(value);
+  const eq = fields(saved?.['eq']) ?? {};
+  const squeeze = fields(saved?.['compressor']) ?? {};
+  const was = NO_EFFECTS;
+  const inRange = (key: keyof typeof COMPRESSOR_RANGE) =>
+    number(squeeze[key], was.compressor[key], COMPRESSOR_RANGE[key].min, COMPRESSOR_RANGE[key].max);
+  const lowCutHz = number(eq['lowCutHz'], 0, 0, EQ_LOW_CUT_HZ.max);
+  return {
+    eq: {
+      on: eq['on'] === true,
+      lowCutHz: lowCutHz < EQ_LOW_CUT_HZ.min ? 0 : lowCutHz,
+      lowDb: number(eq['lowDb'], 0, -EQ_DB, EQ_DB),
+      midDb: number(eq['midDb'], 0, -EQ_DB, EQ_DB),
+      midHz: number(eq['midHz'], was.eq.midHz, EQ_MID_HZ.min, EQ_MID_HZ.max),
+      highDb: number(eq['highDb'], 0, -EQ_DB, EQ_DB),
+    },
+    compressor: {
+      on: squeeze['on'] === true,
+      thresholdDb: inRange('thresholdDb'),
+      ratio: inRange('ratio'),
+      attackMs: inRange('attackMs'),
+      releaseMs: inRange('releaseMs'),
+      makeupDb: inRange('makeupDb'),
+    },
+    reverb: number(saved?.['reverb'], 0, 0, 1),
+    delay: number(saved?.['delay'], 0, 0, 1),
+  };
+}
+
+function readAutomation(value: unknown): Automation {
+  const saved = fields(value);
+  const lines: Partial<Record<RideParam, AutomationPoint[]>> = {};
+  for (const param of RIDE_PARAMS) {
+    const points = list(saved?.[param])
+      .flatMap((point): AutomationPoint[] => {
+        const beat = number(point['beat'], -1, -1, 1e6);
+        if (beat < 0 || typeof point['value'] !== 'number') return [];
+        const height = number(point['value'], 0, param === 'pan' ? -1 : 0, 1);
+        return [{ id: text(point['id']) ?? newId(), beat, value: height }];
+      })
+      .sort((a, b) => a.beat - b.beat)
+      .slice(0, MAX_LINE_POINTS);
+    if (points.length > 0) lines[param] = points;
+  }
+  return lines;
+}
+
+function readTuning(value: unknown): Tuning {
+  const saved = fields(value);
+  return {
+    on: saved?.['on'] === true,
+    strength: number(saved?.['strength'], NO_TUNING.strength, 0, 1),
+    speedMs: number(saved?.['speedMs'], NO_TUNING.speedMs, 0, 1000),
+  };
+}
+
+function readSpace(value: unknown): SongSpace {
+  const saved = fields(value);
+  return {
+    reverb: REVERBS.find((kind) => kind === saved?.['reverb']) ?? DEFAULT_SPACE.reverb,
+    delayBeats: number(saved?.['delayBeats'], DEFAULT_SPACE.delayBeats, 0.125, 4),
+    delayRepeats: number(saved?.['delayRepeats'], DEFAULT_SPACE.delayRepeats, 0, MAX_REPEATS),
+  };
+}
+
 function readSettings(value: Fields, fallbackName: string) {
   return {
     id: text(value['id']) ?? newId(),
@@ -215,6 +323,8 @@ function readSettings(value: Fields, fallbackName: string) {
     pan: number(value['pan'], 0, -1, 1),
     muted: value['muted'] === true,
     soloed: value['soloed'] === true,
+    effects: readEffects(value['effects']),
+    automation: readAutomation(value['automation']),
   };
 }
 
@@ -229,7 +339,7 @@ const inOrder = (a: { start: number }, b: { start: number }) => a.start - b.star
 export function parseSong(value: unknown): SongDoc | null {
   const record = fields(value);
   const id = text(record?.['id']);
-  if (!record || (record['version'] !== 1 && record['version'] !== 2) || id === null) return null;
+  if (!record || ![1, 2, 3].includes(record['version'] as number) || id === null) return null;
 
   const beat = parseProject(JSON.stringify(record['beat'] ?? null)) ?? defaultProject();
   const takes = list(record['takes']).flatMap((entry) => readTake(entry) ?? []);
@@ -261,6 +371,7 @@ export function parseSong(value: unknown): SongDoc | null {
           }
         : {
             kind: 'audio',
+            tuning: readTuning(track['tuning']),
             ...readSettings(track, `Audio ${index + 1}`),
             clips: list(track['clips'])
               .flatMap((clip) => readAudioClip(clip, known) ?? [])
@@ -273,7 +384,7 @@ export function parseSong(value: unknown): SongDoc | null {
   const end = number(cycle?.['end'], DEFAULT_CYCLE.end, 0, 1e6);
   const createdAt = number(record['createdAt'], 0, 0, Number.MAX_SAFE_INTEGER);
   return {
-    version: 2,
+    version: 3,
     id,
     name: tidyName(String(record['name'] ?? '')) ?? 'My song',
     createdAt,
@@ -281,6 +392,7 @@ export function parseSong(value: unknown): SongDoc | null {
     beat: { ...beat, song: [] },
     tracks: [drums, ...added],
     scale: readScale(record['scale']),
+    space: readSpace(record['space']),
     cycle: end > start ? { on: cycle?.['on'] === true, start, end } : DEFAULT_CYCLE,
     takes,
   };

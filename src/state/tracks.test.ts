@@ -214,7 +214,7 @@ describe('the first visit', () => {
   it('does not overwrite a song it cannot read', async () => {
     const store = new MemoryStore();
     const app = await start(store);
-    const future = { ...app.tracks().song, id: 'future', version: 3 } as unknown as SongDoc;
+    const future = { ...app.tracks().song, id: 'future', version: 4 } as unknown as SongDoc;
     await store.saveSong(future);
     localStorage.setItem('spindle.studio.song', 'future');
     const again = await start(store);

@@ -116,6 +116,7 @@ export function buildScore(tracks: Tracks, beat: StudioProject): SongScore {
     notes: instruments
       .flatMap((track) => noteEvents(track, beatSec))
       .sort((a, b) => a.atSec - b.atSec),
+    rides: new Map(),
     secPerBeat: beatSec,
     beatsPerBar: BEATS_PER_BAR,
     endSec: songEnd(tracks, beat.bpm) * beatSec,
@@ -136,7 +137,12 @@ export function stripSettings(tracks: Tracks): Map<string, StripSettings> {
   return new Map(
     tracks.map((track) => [
       track.id,
-      { volume: track.volume, pan: track.pan, audible: audible.has(track.id) },
+      {
+        volume: track.volume,
+        pan: track.pan,
+        audible: audible.has(track.id),
+        effects: track.effects,
+      },
     ]),
   );
 }

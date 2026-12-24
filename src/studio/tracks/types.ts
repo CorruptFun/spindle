@@ -5,6 +5,7 @@
  * bar 1), so they follow the tempo. How much of a recording a clip plays is in
  * seconds, so a recording always sounds at the speed it was made.
  */
+import type { RideParam, SongSpace, TrackEffects } from '@/engine/fx/types';
 import type { InstrumentId } from '@/engine/keys/types';
 import type { StudioProject } from '../types';
 
@@ -36,6 +37,14 @@ export interface DrumClip {
   readonly slot: number;
 }
 
+/** A recording that lines up with a clip: another try at the same part, or the one that is heard. */
+export interface ClipLayer {
+  readonly id: string;
+  readonly takeId: string;
+  /** Where its audio for the clip's start is, in seconds from the clip's own `offsetSec`. 0 for the one heard. */
+  readonly shiftSec: number;
+}
+
 /** A stretch of a recording or an imported file. */
 export interface AudioClip {
   readonly id: string;
@@ -46,6 +55,8 @@ export interface AudioClip {
   readonly lengthSec: number;
   readonly fadeInSec: number;
   readonly fadeOutSec: number;
+  /** Everything that could be heard here, what is heard included. Missing when there is only that. */
+  readonly layers?: readonly ClipLayer[];
 }
 
 export interface Note {
@@ -70,6 +81,29 @@ export interface NoteClip {
   readonly notes: readonly Note[];
 }
 
+export interface AutomationPoint {
+  readonly id: string;
+  readonly beat: number;
+  /** See StripRides. */
+  readonly value: number;
+}
+
+/** Lines along the song, their points in order. No points, no line. */
+export type Automation = Partial<Record<RideParam, readonly AutomationPoint[]>>;
+
+/** Pulls a voice onto the notes of the song's scale. */
+export interface Tuning {
+  readonly on: boolean;
+  /** How far towards the note, 0..1. */
+  readonly strength: number;
+  /** How long it takes to get there. 0 is the hard, robotic sound. */
+  readonly speedMs: number;
+}
+
+export const NO_TUNING: Tuning = { on: false, strength: 0.8, speedMs: 80 };
+/** Far more than anyone draws. */
+export const MAX_LINE_POINTS = 1000;
+
 interface TrackSettings {
   readonly id: string;
   readonly name: string;
@@ -79,6 +113,8 @@ interface TrackSettings {
   readonly pan: number;
   readonly muted: boolean;
   readonly soloed: boolean;
+  readonly effects: TrackEffects;
+  readonly automation: Automation;
 }
 
 export interface DrumTrack extends TrackSettings {
@@ -88,6 +124,7 @@ export interface DrumTrack extends TrackSettings {
 
 export interface AudioTrack extends TrackSettings {
   readonly kind: 'audio';
+  readonly tuning: Tuning;
   readonly clips: readonly AudioClip[];
 }
 
@@ -132,8 +169,8 @@ export interface Scale {
 }
 
 export interface SongDoc {
-  /** 1 had no instrument tracks and no scale. */
-  readonly version: 2;
+  /** 1 had no instrument tracks and no scale; 2 no effects, automation, tuning or layers. */
+  readonly version: 3;
   readonly id: string;
   readonly name: string;
   readonly createdAt: number;
@@ -143,6 +180,7 @@ export interface SongDoc {
   readonly tracks: Tracks;
   readonly cycle: Cycle;
   readonly scale: Scale | null;
+  readonly space: SongSpace;
   /** Every take made or imported in this song, used by a clip or not. Newest last. */
   readonly takes: readonly Take[];
 }

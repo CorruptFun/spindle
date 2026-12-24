@@ -3,6 +3,7 @@ import { KeysSynth } from '../keys/KeysSynth';
 import { KEYS_PATCHES } from '../keys/patches';
 import { Room } from '../keys/room';
 import type { StruckNote } from '../keys/types';
+import type { SongSpace } from '../fx/types';
 import { peakOf } from '../mixer/levels';
 import { PadBank } from '../sampler/PadBank';
 import type { PadSound } from '../sampler/types';
@@ -100,6 +101,7 @@ const SILENCE: SongScore = {
   drumStripId: '',
   instruments: new Map(),
   notes: [],
+  rides: new Map(),
   secPerBeat: 0.5,
   beatsPerBar: 4,
   endSec: 0,
@@ -226,6 +228,8 @@ export class SongPlayer implements SongPlayerControl {
     this.tuneSynths();
   }
 
+  setSpace(_space: SongSpace): void {}
+
   setBuffer(id: string, buffer: AudioBuffer | null): void {
     if (buffer) this.buffers.set(id, buffer);
     else this.buffers.delete(id);
@@ -309,6 +313,10 @@ export class SongPlayer implements SongPlayerControl {
     if (!strip) return 0;
     strip.analyser.getFloatTimeDomainData(strip.buffer);
     return peakOf(strip.buffer);
+  }
+
+  stripSqueeze(_id: string): number {
+    return 0;
   }
 
   dispose(): void {

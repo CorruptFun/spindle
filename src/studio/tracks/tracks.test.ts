@@ -295,7 +295,7 @@ describe('songs on the device', () => {
 
   it('repairs what it can and refuses what it cannot', () => {
     const song = { ...newSong('Song'), takes: [TAKE], tracks: withVoice(clip('a', 0, 2)) };
-    for (const bad of [null, 1, 'x', [], {}, { ...song, version: 3 }, { ...song, id: 3 }]) {
+    for (const bad of [null, 1, 'x', [], {}, { ...song, version: 4 }, { ...song, id: 3 }]) {
       expect(parseSong(bad)).toBeNull();
     }
     const damaged = parseSong({
@@ -464,7 +464,7 @@ describe('notes', () => {
     };
     expect(parseSong(JSON.parse(JSON.stringify(song)))).toEqual(song);
     const old = { ...newSong('Old'), version: 1, scale: undefined };
-    expect(parseSong(old)).toMatchObject({ version: 2, scale: null });
+    expect(parseSong(old)).toMatchObject({ version: 3, scale: null });
     const broken = JSON.parse(JSON.stringify(song)) as {
       tracks: { voice: string; clips: { notes: unknown[] }[] }[];
     };

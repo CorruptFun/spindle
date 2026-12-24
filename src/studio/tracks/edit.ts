@@ -7,6 +7,7 @@
  * underneath is trimmed, split or removed to make room.
  */
 import { clamp } from '@/lib/audio-math';
+import { NO_EFFECTS } from '@/engine/fx/types';
 import type { InstrumentId } from '@/engine/keys/types';
 import { newId } from './ids';
 import {
@@ -25,6 +26,7 @@ import {
   MIN_AUDIO_CLIP_SEC,
   MIN_DRUM_CLIP_BEATS,
   MIN_NOTE_BEATS,
+  NO_TUNING,
   takeSeconds,
   type AudioClip,
   type AudioTrack,
@@ -420,6 +422,8 @@ export function addNoteTrack(tracks: Tracks, voice: InstrumentId = 'piano', id =
     pan: 0,
     muted: false,
     soloed: false,
+    effects: NO_EFFECTS,
+    automation: {},
     clips: [],
   };
   return [...tracks, track];
@@ -443,12 +447,15 @@ export function addAudioTrack(tracks: Tracks, id = newId(), name?: string): Trac
   while (names.has(`Audio ${number}`)) number += 1;
   const track: AudioTrack = {
     kind: 'audio',
+    tuning: NO_TUNING,
     id,
     name: name ?? `Audio ${number}`,
     volume: DEFAULT_VOLUME,
     pan: 0,
     muted: false,
     soloed: false,
+    effects: NO_EFFECTS,
+    automation: {},
     clips: [],
   };
   return [...tracks, track];

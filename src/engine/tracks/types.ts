@@ -1,3 +1,4 @@
+import type { SongSpace, StripRides, TrackEffects } from '../fx/types';
 import type { InstrumentId } from '../keys/types';
 import type { PadSound } from '../sampler/types';
 
@@ -39,6 +40,8 @@ export interface SongScore {
   readonly instruments: ReadonlyMap<string, InstrumentId>;
   /** In order of time. */
   readonly notes: readonly NoteEvent[];
+  /** The lines that change along the song, for the tracks that have any. */
+  readonly rides: ReadonlyMap<string, StripRides>;
   readonly secPerBeat: number;
   readonly beatsPerBar: number;
   /** Where the last clip ends. */
@@ -52,6 +55,7 @@ export interface StripSettings {
   readonly pan: number;
   /** False when it is muted, or another track is soloed. */
   readonly audible: boolean;
+  readonly effects: TrackEffects;
 }
 
 export interface SongCycle {
@@ -65,6 +69,8 @@ export interface PlayOptions {
   readonly countInBeats?: number;
   /** Play straight through: ignore the cycle and do not stop at the end. */
   readonly recording?: boolean;
+  /** With `recording`: go round the cycle all the same, for take after take. */
+  readonly round?: boolean;
 }
 
 /** Everything the rest of the app may do to the player of songs. */
@@ -72,6 +78,8 @@ export interface SongPlayerControl {
   /** Change what plays. While playing, whatever did not change carries on undisturbed. */
   setScore(score: SongScore): void;
   setStrips(strips: ReadonlyMap<string, StripSettings>): void;
+  /** The reverb and delay that every track can send to. */
+  setSpace(space: SongSpace): void;
   setBuffer(id: string, buffer: AudioBuffer | null): void;
   setKit(sounds: readonly PadSound[]): void;
   setCycle(cycle: SongCycle | null): void;
@@ -93,6 +101,8 @@ export interface SongPlayerControl {
   positionSec(): number;
   /** Peak level of a track after its fader. For meters: call every frame. */
   stripLevel(id: string): number;
+  /** How much a track's compressor is turning it down just now, in dB from 0 up. */
+  stripSqueeze(id: string): number;
   /** The song played out and stopped by itself. */
   onEnded: (() => void) | null;
   dispose(): void;
