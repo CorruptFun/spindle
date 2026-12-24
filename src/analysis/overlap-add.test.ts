@@ -3,6 +3,7 @@ import { findMarks, type Marks } from './marks';
 import { toMidi } from './note-path';
 import { layPeriods } from './overlap-add';
 import { detectPitch } from './pitch';
+import { finish } from './steps';
 import { AH, EE, sing, strengthAt, type Mouth } from './test-voice';
 import { keepLowVoice, toVoiceBand } from './voice-band';
 
@@ -12,13 +13,15 @@ const hzOf = (midi: number): number => 440 * 2 ** ((midi - 69) / 12);
 function marksOf(voice: Float32Array, midi: number, from: number, to: number): Marks {
   const band = toVoiceBand(voice, RATE);
   const period = band.sampleRate / hzOf(midi);
-  const marks = findMarks(
-    keepLowVoice(band.samples, band.sampleRate),
-    from * band.sampleRate,
-    to * band.sampleRate,
-    ((from + to) / 2) * band.sampleRate,
-    () => period,
-    0.003 * band.sampleRate,
+  const marks = finish(
+    findMarks(
+      keepLowVoice(band.samples, band.sampleRate),
+      from * band.sampleRate,
+      to * band.sampleRate,
+      ((from + to) / 2) * band.sampleRate,
+      () => period,
+      0.003 * band.sampleRate,
+    ),
   );
   return { at: marks.at.map((at) => at * band.step), alike: marks.alike };
 }
@@ -48,7 +51,7 @@ describe('layPeriods', () => {
     const marks = marksOf(voice, midi, 0.1, 1.1);
     const out = [voice.slice()];
     const ratios = new Float64Array(marks.at.length - 1).fill(2 ** (by / 12));
-    layPeriods([voice], out, marks, ratios, RATE);
+    finish(layPeriods([voice], out, marks, ratios, RATE));
 
     const pitch = detectPitch(out[0]!, RATE);
     const got = pitch.hz[Math.round(0.6 / pitch.hopSec)]!;
@@ -82,7 +85,7 @@ describe('layPeriods', () => {
     const voice = sing({ sampleRate: RATE, seconds: 0.6, midi: () => 52, jitter: 0.01 });
     const marks = marksOf(voice, 52, 0.1, 0.5);
     const out = [voice.slice()];
-    layPeriods([voice], out, marks, new Float64Array(marks.at.length - 1).fill(1), RATE);
+    finish(layPeriods([voice], out, marks, new Float64Array(marks.at.length - 1).fill(1), RATE));
     let off = 0;
     voice.forEach((x, i) => (off = Math.max(off, Math.abs(out[0]![i]! - x))));
     expect(off).toBeLessThan(1e-5);

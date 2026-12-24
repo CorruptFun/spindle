@@ -3,7 +3,7 @@ import { PAD_COUNT } from '../sampler/types';
 import { Click } from './click';
 import { SequencerCore } from './core';
 import { STEPS_PER_BAR } from './types';
-import type { DrumPattern, RecordedHit, SequencerControl } from './types';
+import type { DrumPattern, RecordedHit, RecordedTouch, SequencerControl, StepMode } from './types';
 
 /** How often the scheduler wakes while the page is visible. */
 const TICK_MS = 25;
@@ -53,6 +53,10 @@ export class Sequencer implements SequencerControl {
     this.pads.trigger(pad, velocity, time);
   };
 
+  private readonly emitRelease = (pad: number, time: number): void => {
+    this.pads.release(pad, time);
+  };
+
   private readonly emitBar = (time: number): void => {
     const delayMs = Math.max(0, (time - this.context.currentTime) * 1000);
     const id = setTimeout(() => {
@@ -73,6 +77,7 @@ export class Sequencer implements SequencerControl {
       this.emitHit,
       this.emitBar,
       this.emitBeat,
+      this.emitRelease,
     );
   };
 
@@ -138,7 +143,9 @@ export class Sequencer implements SequencerControl {
   }
 
   setTempo(bpm: number): void {
-    this.core.setTempo(bpm);
+    const from = this.core.setTempo(bpm);
+    // What was stretched to fit the beat goes with it, from the very same moment.
+    this.pads.setTempo(this.core.bpm, from);
   }
 
   setSwing(amount: number): void {
@@ -164,8 +171,16 @@ export class Sequencer implements SequencerControl {
     if (!on) this.click?.silence();
   }
 
+  setPadModes(modes: readonly StepMode[]): void {
+    this.core.setPadModes(modes);
+  }
+
   recordHit(pad: number, velocity: number): RecordedHit | null {
     return this.core.recordHit(pad, velocity, this.context.currentTime - this.heardLag());
+  }
+
+  recordRelease(pad: number): RecordedTouch | null {
+    return this.core.recordRelease(pad, this.context.currentTime - this.heardLag());
   }
 
   /**

@@ -22,8 +22,9 @@ import {
   scoreOf,
   setTuning,
   splitClip,
-  tunedBufferId,
+  voiceBufferId,
   type AudioClip,
+  type AudioTrack,
   type Scale,
   type Take,
   type Tracks,
@@ -204,7 +205,7 @@ describe('tuned tracks', () => {
     const plain = buildScore(tracks, beat);
     expect(plain.events[0]!.bufferId).toBe('A');
     expect(buildScore(tracks, beat, { scale, ready: () => false }).events).toEqual(plain.events);
-    const id = tunedBufferId('A', on, scale);
+    const id = voiceBufferId(tracks[1] as AudioTrack, 'A', scale)!;
     const asked: string[] = [];
     const ready = (bufferId: string) => {
       asked.push(bufferId);
@@ -221,18 +222,23 @@ describe('tuned tracks', () => {
   });
 
   it('have a name for every setting that sounds different, and only those', () => {
+    const nameOf = (takeId: string, tuning: Tuning, songScale: Scale | null) => {
+      const tracks = setTuning(withClips(tried()), 'voice', tuning);
+      return voiceBufferId(tracks[1] as AudioTrack, takeId, songScale);
+    };
     const names = [
-      tunedBufferId('A', on, scale),
-      tunedBufferId('B', on, scale),
-      tunedBufferId('A', { ...on, strength: 0.81 }, scale),
-      tunedBufferId('A', { ...on, speedMs: 0 }, scale),
-      tunedBufferId('A', on, null),
-      tunedBufferId('A', on, { ...scale, root: 0 }),
-      tunedBufferId('A', on, { ...scale, mode: 'major' }),
+      nameOf('A', on, scale),
+      nameOf('B', on, scale),
+      nameOf('A', { ...on, strength: 0.81 }, scale),
+      nameOf('A', { ...on, speedMs: 0 }, scale),
+      nameOf('A', on, null),
+      nameOf('A', on, { ...scale, root: 0 }),
+      nameOf('A', on, { ...scale, mode: 'major' }),
       'A',
     ];
     expect(new Set(names).size).toBe(names.length);
-    expect(tunedBufferId('A', { ...on, on: false }, { ...scale })).toBe(names[0]);
+    expect(nameOf('A', on, { ...scale })).toBe(names[0]);
+    expect(nameOf('A', { ...on, on: false }, scale)).toBeNull();
   });
 });
 

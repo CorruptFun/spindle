@@ -5,8 +5,9 @@
  * playhead, motor and inertia, scratch, reverse, throw, seek, loop. Its maths
  * lives in `engine/deck/kernel.ts`; `protocol.ts` types the messages.
  * The capture processor (`capture.worklet.ts`) records a microphone, and the
- * compressor processor (`compressor.worklet.ts`) runs `engine/fx/compressor.ts`
- * on a track of a song.
+ * dynamics processor (`dynamics.worklet.ts`) runs a track's gate, de-esser,
+ * compressor and drive (`engine/fx/dynamics.ts`). The master processor
+ * (`master.worklet.ts`) runs a whole song through `engine/master/MasterChain.ts`.
  * Milestone 2: the meter processor. Milestone 3: time-stretch for key lock
  * (WebAssembly).
  *

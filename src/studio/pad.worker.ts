@@ -8,9 +8,9 @@ const scope = self as unknown as {
   postMessage(message: PadReply, transfer: Transferable[]): void;
 };
 
-scope.onmessage = ({ data: { request, pad, audio, sampleRate } }) => {
+scope.onmessage = ({ data: { request, pad, audio, sampleRate, bpm } }) => {
   try {
-    const sound = cutPad(pad, audio, sampleRate);
+    const sound = cutPad(pad, audio, sampleRate, bpm);
     // Moved, not copied: the page takes the samples over.
     const samples = sound.audio.channels.map((channel) => channel.buffer as ArrayBuffer);
     scope.postMessage({ request, sound }, samples);

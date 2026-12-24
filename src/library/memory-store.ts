@@ -1,5 +1,11 @@
 import type { SongDoc, Take } from '@/studio/tracks/types';
-import type { SongStore, SongSummary, TakePlace, UnfinishedTake } from './song-store-types';
+import type {
+  KeptSound,
+  SongStore,
+  SongSummary,
+  TakePlace,
+  UnfinishedTake,
+} from './song-store-types';
 
 interface StoredTake {
   readonly take: Take;
@@ -18,6 +24,7 @@ export class MemoryStore implements SongStore {
   readonly lasting = false;
   private readonly docs = new Map<string, SongDoc>();
   private readonly takes = new Map<string, StoredTake>();
+  private readonly kept = new Map<string, { sound: KeptSound; channels: Float32Array[] }>();
 
   async songs(): Promise<SongSummary[]> {
     return [...this.docs.values()]
@@ -84,6 +91,34 @@ export class MemoryStore implements SongStore {
     return [];
   }
 
+  async sounds(): Promise<KeptSound[]> {
+    return [...this.kept.values()]
+      .map(({ sound }) => sound)
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  async keepSound(sound: KeptSound, channels: readonly Float32Array[]): Promise<void> {
+    checkSound(sound, channels);
+    if (this.kept.has(sound.id)) throw new Error(`Sound ${sound.id} is already there`);
+    this.kept.set(sound.id, { sound, channels: channels.map((samples) => samples.slice()) });
+  }
+
+  async renameSound(id: string, name: string): Promise<void> {
+    const kept = this.kept.get(id);
+    if (kept) kept.sound = { ...kept.sound, name };
+  }
+
+  async deleteSound(id: string): Promise<void> {
+    this.kept.delete(id);
+  }
+
+  async loadSound(id: string): Promise<{ sampleRate: number; channels: Float32Array[] } | null> {
+    const kept = this.kept.get(id);
+    if (!kept) return null;
+    const channels = kept.channels.map((samples) => samples.slice());
+    return { sampleRate: kept.sound.sampleRate, channels };
+  }
+
   private isListed(takeId: string): boolean {
     return [...this.docs.values()].some((song) => song.takes.some((take) => take.id === takeId));
   }
@@ -102,4 +137,11 @@ export function checkPiece(channels: readonly Float32Array[], expected: number):
     throw new RangeError(`A piece of this take needs ${expected} channels of the same length`);
   }
   return frames;
+}
+
+/** Throws when a sound's audio is not what the sound says it is. */
+export function checkSound(sound: KeptSound, channels: readonly Float32Array[]): void {
+  if (checkPiece(channels, sound.channels) !== sound.frames) {
+    throw new RangeError(`That is not the audio of sound ${sound.id}`);
+  }
 }

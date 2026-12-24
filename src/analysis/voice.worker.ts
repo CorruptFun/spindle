@@ -1,9 +1,9 @@
 /**
- * Listens to voices and tunes them off the main thread: a second or two for a
- * song on a laptop, several times that on a tablet.
+ * Listens to voices, cleans and tunes them and adds others to them, off the
+ * main thread: some seconds for a song on a laptop, several times that on a
+ * tablet.
  */
-import { buffersOf, doVoiceJob } from './voice-job';
-import type { VoiceReply, VoiceRequest } from './voice-work';
+import { voiceServer, type VoiceReply, type VoiceRequest } from './voice-job';
 
 // This file is type-checked with the page's types, where `self` is a Window.
 const scope = self as unknown as {
@@ -11,13 +11,5 @@ const scope = self as unknown as {
   postMessage(message: VoiceReply, transfer: Transferable[]): void;
 };
 
-scope.onmessage = (event) => {
-  const { request, job } = event.data;
-  try {
-    const result = doVoiceJob(job);
-    // Moved, not copied: the page takes the samples over.
-    scope.postMessage({ request, result }, buffersOf(result));
-  } catch (error) {
-    scope.postMessage({ request, error: String(error) }, []);
-  }
-};
+const serve = voiceServer((reply, transfer) => scope.postMessage(reply, transfer));
+scope.onmessage = (event) => serve(event.data);

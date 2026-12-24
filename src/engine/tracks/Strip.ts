@@ -1,6 +1,7 @@
 import { clamp, faderToGain } from '@/lib/audio-math';
 import { isFresh, Switch, SWITCH_LEAD_SEC, SWITCH_SECONDS } from '../fx/Switch';
-import { hasCompressorWorklet, TrackCompressor } from '../fx/TrackCompressor';
+import { dynamicsOf, needsDynamics } from '../fx/protocol';
+import { hasDynamicsWorklet, TrackDynamics } from '../fx/TrackDynamics';
 import { eqIsHeard, TrackEq } from '../fx/TrackEq';
 import { RIDE_UNITY, rideGain, type StripRides } from '../fx/types';
 import { peakOf } from '../mixer/levels';
@@ -24,12 +25,13 @@ export interface StripPlace {
 interface Chain {
   readonly eq: TrackEq;
   readonly afterEq: GainNode;
-  readonly compressorSwitch: Switch;
+  readonly dynamicsSwitch: Switch;
   readonly volumeLine: GainNode;
   readonly volumeRide: Ride;
-  compressor: TrackCompressor | null;
-  /** It failed once. It is not tried again until it is switched off and on. */
-  compressorFailed: boolean;
+  /** Gate, de-esser, compressor and drive. */
+  dynamics: TrackDynamics | null;
+  /** It failed once. It is not tried again until all of it is switched off and some of it on. */
+  dynamicsFailed: boolean;
 }
 
 interface Send {
@@ -48,10 +50,10 @@ function balance(pan: number): [number, number] {
 }
 
 /**
- * One track's way through the mix: EQ, compressor, volume line, fader, pan,
- * and from there to the mix, a meter and the song's reverb and delay. It
- * starts with no more than a fader, pan and meter, and grows the rest when it
- * is first needed.
+ * One track's way through the mix: gate, EQ, de-esser, compressor, drive,
+ * volume line, fader, pan, and from there to the mix, a meter and the song's
+ * reverb and delay. It starts with no more than a fader, pan and meter, and
+ * grows the rest when it is first needed.
  */
 export class Strip {
   readonly input: GainNode;
@@ -144,17 +146,19 @@ export class Strip {
   }
 
   squeezeDb(): number {
-    return this.chain?.compressor?.squeezeDb() ?? 0;
+    return this.chain?.dynamics?.squeezeDb() ?? 0;
   }
 
   /** Give the strip whatever its settings and lines need that it does not have. */
   fit(): void {
-    const { eq, compressor } = this.settings.effects;
+    const { effects } = this.settings;
+    const { eq } = effects;
     const volume = this.rides.volume ?? null;
-    if (!this.chain && (eqIsHeard(eq) || compressor.on || volume?.length)) this.chain = this.grow();
+    if (!this.chain && (eqIsHeard(eq) || needsDynamics(effects) || volume?.length))
+      this.chain = this.grow();
     if (this.chain) {
       this.chain.eq.set(eq);
-      this.fitCompressor(this.chain);
+      this.fitDynamics(this.chain);
       this.chain.volumeRide.setLine(volume, this.context.currentTime, this.place.runs());
     }
     this.fitSend('reverb');
@@ -168,9 +172,9 @@ export class Strip {
     }
     const { chain } = this;
     if (chain) {
-      chain.compressorSwitch.dispose();
+      chain.dynamicsSwitch.dispose();
       chain.eq.dispose();
-      chain.compressor?.dispose();
+      chain.dynamics?.dispose();
       chain.afterEq.disconnect();
       chain.volumeLine.disconnect();
       this.chain = null;
@@ -196,8 +200,8 @@ export class Strip {
     const afterEq = gain(1);
     const volumeLine = gain(1);
     const eq = new TrackEq(context, input, afterEq);
-    const compressorSwitch = new Switch(context, volumeLine);
-    compressorSwitch.to(afterEq);
+    const dynamicsSwitch = new Switch(context, volumeLine);
+    dynamicsSwitch.to(afterEq);
 
     const fades = !isFresh(context);
     this.fader = gain(fades ? 0 : this.faderGain);
@@ -219,51 +223,58 @@ export class Strip {
     return {
       eq,
       afterEq,
-      compressorSwitch,
+      dynamicsSwitch,
       volumeLine,
       volumeRide: new Ride([volumeLine.gain], (value) => [rideGain(value)], RIDE_UNITY),
-      compressor: null,
-      compressorFailed: false,
+      dynamics: null,
+      dynamicsFailed: false,
     };
   }
 
-  /** The compressor is only there while it is switched on: it is the one thing here that costs something. */
-  private fitCompressor(chain: Chain): void {
+  /**
+   * Only there while any of it is switched on: it is the one thing here that
+   * costs something. While it is there, each of the four comes and goes inside it.
+   */
+  private fitDynamics(chain: Chain): void {
     const { context } = this;
-    const settings = this.settings.effects.compressor;
-    if (!settings.on) {
-      chain.compressorFailed = false;
-      this.dropCompressor(chain);
+    const { effects } = this.settings;
+    if (!needsDynamics(effects)) {
+      chain.dynamicsFailed = false;
+      this.dropDynamics(chain);
       return;
     }
-    if (chain.compressor) {
-      chain.compressor.set(settings);
+    if (chain.dynamics) {
+      chain.dynamics.set(dynamicsOf(effects));
       return;
     }
-    if (chain.compressorFailed || !hasCompressorWorklet(context)) return;
+    if (chain.dynamicsFailed || !hasDynamicsWorklet(context)) return;
     const toFile = context instanceof OfflineAudioContext;
-    const compressor = new TrackCompressor(context, settings, !toFile);
-    chain.compressor = compressor;
-    chain.afterEq.connect(compressor.node);
-    compressor.onFailed = () => {
-      chain.compressorFailed = true;
-      this.dropCompressor(chain);
+    const dynamics = new TrackDynamics(context, dynamicsOf(effects), !toFile);
+    chain.dynamics = dynamics;
+    chain.afterEq.connect(dynamics.node);
+    // The gate comes before the equaliser. It only turns the sound up and down, so where that is
+    // done makes no difference: what counts is what it listens to.
+    this.input.connect(dynamics.node, 0, 1);
+    dynamics.onFailed = () => {
+      chain.dynamicsFailed = true;
+      this.dropDynamics(chain);
     };
     // Live, it takes a moment to come to life. A file waits for it.
-    if (toFile) chain.compressorSwitch.to(compressor.node);
-    else compressor.onReady = () => chain.compressorSwitch.to(compressor.node);
+    if (toFile) chain.dynamicsSwitch.to(dynamics.node);
+    else dynamics.onReady = () => chain.dynamicsSwitch.to(dynamics.node);
   }
 
-  private dropCompressor(chain: Chain): void {
-    const { compressor } = chain;
-    if (!compressor) return;
-    chain.compressor = null;
+  private dropDynamics(chain: Chain): void {
+    const { dynamics } = chain;
+    if (!dynamics) return;
+    chain.dynamics = null;
     const gone = () => {
-      chain.afterEq.disconnect(compressor.node);
-      compressor.dispose();
+      chain.afterEq.disconnect(dynamics.node);
+      this.input.disconnect(dynamics.node);
+      dynamics.dispose();
     };
-    if (!chain.compressorSwitch.has(compressor.node)) gone();
-    else chain.compressorSwitch.to(chain.afterEq, gone);
+    if (!chain.dynamicsSwitch.has(dynamics.node)) gone();
+    else chain.dynamicsSwitch.to(chain.afterEq, gone);
   }
 
   private fitSend(name: SendName): void {

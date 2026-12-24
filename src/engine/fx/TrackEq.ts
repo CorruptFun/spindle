@@ -1,6 +1,8 @@
 import { clamp } from '@/lib/audio-math';
 import { isFresh, Switch } from './Switch';
 import {
+  EQ_BODY_HZ,
+  EQ_BODY_Q,
   EQ_DB,
   EQ_HIGH_HZ,
   EQ_LOW_CUT_HZ,
@@ -16,12 +18,18 @@ const NO_BUMP_DB = 20 * Math.log10(Math.SQRT1_2);
 const SMOOTHING_SECONDS = 0.008;
 
 /** In the order the sound goes through them. */
-const BANDS = ['lowCut', 'low', 'mid', 'high'] as const;
+const BANDS = ['lowCut', 'low', 'body', 'mid', 'high'] as const;
 type Band = (typeof BANDS)[number];
 
 /** Which filters it takes. A filter costs the same whether or not it changes anything. */
-function bandsOf({ on, lowCutHz, lowDb, midDb, highDb }: Equaliser): Band[] {
-  const used = { lowCut: lowCutHz > 0, low: lowDb !== 0, mid: midDb !== 0, high: highDb !== 0 };
+function bandsOf({ on, lowCutHz, lowDb, bodyDb, midDb, highDb }: Equaliser): Band[] {
+  const used = {
+    lowCut: lowCutHz > 0,
+    low: lowDb !== 0,
+    body: bodyDb !== 0,
+    mid: midDb !== 0,
+    high: highDb !== 0,
+  };
   return on ? BANDS.filter((band) => used[band]) : [];
 }
 
@@ -32,7 +40,7 @@ export function eqIsHeard(eq: Equaliser): boolean {
 
 /**
  * A track's equaliser, between `input` and `output`: a low cut, two shelves
- * and a bell, the browser's own filters. Only those that do something are
+ * and two bells, the browser's own filters. Only those that do something are
  * there, and with none the sound passes as it is, to the bit.
  */
 export class TrackEq {
@@ -78,6 +86,7 @@ export class TrackEq {
     for (const [band, filter] of this.filters) {
       filter.type = TYPES[band];
       if (band === 'lowCut') filter.Q.value = NO_BUMP_DB;
+      if (band === 'body') filter.Q.value = EQ_BODY_Q;
       if (band === 'mid') filter.Q.value = EQ_MID_Q;
       for (const [param, value] of valuesOf(band, filter, eq)) {
         param.value = value;
@@ -107,6 +116,7 @@ export class TrackEq {
 const TYPES: Readonly<Record<Band, BiquadFilterType>> = {
   lowCut: 'highpass',
   low: 'lowshelf',
+  body: 'peaking',
   mid: 'peaking',
   high: 'highshelf',
 };
@@ -124,6 +134,11 @@ function valuesOf(
       return [
         [frequency, EQ_LOW_HZ],
         [gain, db(eq.lowDb)],
+      ];
+    case 'body':
+      return [
+        [frequency, clamp(eq.bodyHz, EQ_BODY_HZ.min, EQ_BODY_HZ.max)],
+        [gain, db(eq.bodyDb)],
       ];
     case 'mid':
       return [

@@ -3,7 +3,7 @@ import { encodeWav } from '@/lib/wav';
 import { readZip, zipStored } from '@/lib/zip';
 import { newSong } from './document';
 import { MissingAudioError, packProject, unpackProject } from './project-file';
-import type { AudioTrack, NoteTrack, SongDoc, Take } from './types';
+import type { AudioTrack, NoteTrack, SongDoc, Take, Track } from './types';
 import { NO_CLEAN, NO_TUNING } from './types';
 import { PLAIN_PAD } from '../types';
 
@@ -167,6 +167,35 @@ describe('project files', () => {
     expect(new Set(after).size).toBe(after.length);
     // song, 2 takes, 3 tracks, 2 clips, 2 layers, 1 note, 1 point
     expect(after).toHaveLength(12);
+  });
+
+  it('brings the sound of an instrument along, and what was done to a voice', async () => {
+    const doc = song();
+    const [drums, voice, keys] = doc.tracks as [Track, AudioTrack, NoteTrack];
+    const sound = { ...PLAIN_PAD, takeId: '../two', name: 'Door', startSec: 0, lengthSec: 0.01 };
+    const pin = { id: 'pin-1', startSec: 0, lengthSec: 2 / 8000, midi: 60 };
+    const own: SongDoc = {
+      ...doc,
+      tracks: [
+        drums,
+        {
+          ...voice,
+          backing: [{ id: 'backing-1', steps: 2, level: 0.5, pan: 0 }],
+          pins: { one: [pin] },
+        },
+        { ...keys, sample: { sound, rootMidi: 57.2 } },
+      ],
+    };
+    const out = unpackProject(await packed(own))!.song;
+    const [first, second] = out.takes.map((each) => each.id);
+    expect((out.tracks[2] as NoteTrack).sample).toEqual({
+      sound: { ...sound, takeId: second },
+      rootMidi: 57.2,
+    });
+    expect(Object.keys(audioTrack(out).pins)).toEqual([first]);
+    expect(audioTrack(out).pins[first!]).toMatchObject([{ midi: 60 }]);
+    const before = new Set(ids(own));
+    expect(ids(out).filter((id) => before.has(id))).toEqual([]);
   });
 
   it('keeps the pieces of one part together: a layer has one new name in all of them', async () => {

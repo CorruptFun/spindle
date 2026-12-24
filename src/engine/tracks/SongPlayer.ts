@@ -1,20 +1,23 @@
 import { clamp } from '@/lib/audio-math';
 import { Echo } from '../fx/Echo';
 import { Reverb } from '../fx/Reverb';
-import { hasCompressorWorklet, loadCompressorWorklet } from '../fx/TrackCompressor';
+import { needsDynamics } from '../fx/protocol';
+import { hasDynamicsWorklet, loadDynamicsWorklet } from '../fx/TrackDynamics';
 import { DEFAULT_SPACE, type SongSpace, type StripRides } from '../fx/types';
-import { KeysSynth } from '../keys/KeysSynth';
-import { KEYS_PATCHES } from '../keys/patches';
-import { Room } from '../keys/room';
 import type { StruckNote } from '../keys/types';
+import { MasterBus } from '../master/MasterBus';
+import type { Master, MasterMeter } from '../master/types';
 import { PadBank } from '../sampler/PadBank';
 import type { PadSound } from '../sampler/types';
 import { Click } from '../sequencer/click';
+import { DrumTouches } from './DrumTouches';
+import { Instruments, isHeldSound } from './Instruments';
 import { Strip, type StripPlace } from './Strip';
 import { songTailSec } from './tail';
 import { firstAtOrAfter, Transport, type Run } from './transport';
 import type {
   AudioEvent,
+  InstrumentSound,
   NoteEvent,
   PlayOptions,
   SongCycle,
@@ -104,22 +107,19 @@ export class SongPlayer implements SongPlayerControl {
   onEnded: (() => void) | null = null;
 
   private readonly context: BaseAudioContext;
+  /** Where the whole song comes together: the way into its master. */
   private readonly output: AudioNode;
+  private readonly master: MasterBus;
   /** A bank of its own: the pads under the fingers keep their own level and are not muted with the track. */
   private readonly pads: PadBank;
+  private readonly drums: DrumTouches;
   private readonly click: Click;
   private readonly transport = new Transport();
   private readonly strips = new Map<string, Strip>();
   private settings: ReadonlyMap<string, StripSettings> = new Map();
   /** The track the drums are plugged into. */
   private drumStrip: Strip | null = null;
-  /** One instrument for each instrument track, playing into its strip. */
-  private readonly synths = new Map<string, KeysSynth>();
-  /**
-   * The room all the instruments stand in, which costs more than their notes do.
-   * It hears them after their faders, so each one's share of it is as loud as it is.
-   */
-  private room: Room | null = null;
+  private readonly instruments: Instruments;
   private space: SongSpace = DEFAULT_SPACE;
   /** Shared by every track that sends to them, and not there until one does. */
   private reverb: Reverb | null = null;
@@ -147,7 +147,7 @@ export class SongPlayer implements SongPlayerControl {
     const { transport } = this;
     if (this.recording || transport.comesRound || transport.runs.length !== 1) return;
     const { score, settings, space } = this;
-    const tail = songTailSec(space, settings, score.secPerBeat, score.rides);
+    const tail = songTailSec(space, settings, score.secPerBeat, score.rides, score.ringSec);
     const end = Math.max(score.endSec, this.startedFrom) + tail;
     if (transport.position(now) < end) return;
     this.stop();
@@ -161,9 +161,13 @@ export class SongPlayer implements SongPlayerControl {
 
   constructor(context: BaseAudioContext, output: AudioNode) {
     this.context = context;
-    this.output = output;
+    this.master = new MasterBus(context, output);
+    this.output = this.master.input;
     this.pads = new PadBank(context);
+    this.drums = new DrumTouches(this.pads);
+    // Not part of the song: it goes round the master, and is told to come as much later.
     this.click = new Click(context, output);
+    this.instruments = new Instruments(context, this.output);
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', this.onVisibility);
       if (document.hidden) this.lookahead = LOOKAHEAD_HIDDEN_SEC;
@@ -176,11 +180,13 @@ export class SongPlayer implements SongPlayerControl {
 
   setScore(score: SongScore): void {
     if (score.drumStripId !== this.score.drumStripId) this.plugDrums(score.drumStripId);
+    this.pads.setTempo(60 / score.secPerBeat);
+    this.drums.setHits(score.hits, this.transport.runs, this.context.currentTime);
     this.score = score;
     this.keys = score.events.map(keyOf);
     this.echo?.setSeconds(this.echoSec());
     for (const [id, strip] of this.strips) strip.setRides(score.rides.get(id) ?? NO_RIDES);
-    this.tuneSynths();
+    this.tuneInstruments();
     if (!this.playing) return;
     const now = this.context.currentTime;
     const wanted = new Set(this.keys);
@@ -195,7 +201,7 @@ export class SongPlayer implements SongPlayerControl {
       }
       for (const [key, { event, until, struck }] of progress.notes) {
         if (until > now && wantedNotes.has(key)) continue;
-        if (until > now) this.synths.get(event.stripId)?.endNote(struck, now);
+        if (until > now) this.instruments.endNote(event.stripId, struck, now);
         progress.notes.delete(key);
       }
     }
@@ -209,10 +215,9 @@ export class SongPlayer implements SongPlayerControl {
       if (strip === this.drumStrip) this.drumStrip = null;
       strip.dispose();
       this.strips.delete(id);
-      this.synths.get(id)?.dispose();
-      this.synths.delete(id);
+      this.instruments.remove(id);
     }
-    if ([...settings.values()].some(({ effects }) => effects.compressor.on)) this.getCompressors();
+    if ([...settings.values()].some(({ effects }) => needsDynamics(effects))) this.getDynamics();
     const place: StripPlace = {
       output: this.output,
       sendTo: (name) => (name === 'reverb' ? this.theReverb() : this.theEcho()).input,
@@ -229,7 +234,7 @@ export class SongPlayer implements SongPlayerControl {
       }
     }
     this.plugDrums(this.score.drumStripId);
-    this.tuneSynths();
+    this.tuneInstruments();
   }
 
   setSpace(space: SongSpace): void {
@@ -239,12 +244,18 @@ export class SongPlayer implements SongPlayerControl {
     this.echo?.setRepeats(space.delayRepeats);
   }
 
+  setMaster(master: Master): void {
+    this.master.set(master);
+  }
+
   setBuffer(id: string, buffer: AudioBuffer | null): void {
     if (buffer) this.buffers.set(id, buffer);
     else this.buffers.delete(id);
+    const plays = (sound: InstrumentSound) => typeof sound !== 'string' && sound.bufferId === id;
+    if ([...this.score.instruments.values()].some(plays)) this.tuneInstruments();
   }
 
-  setKit(sounds: readonly PadSound[]): void {
+  setKit(sounds: readonly (PadSound | null)[]): void {
     sounds.forEach((sound, pad) => this.pads.setSound(pad, sound));
   }
 
@@ -264,11 +275,11 @@ export class SongPlayer implements SongPlayerControl {
   }
 
   noteOn(stripId: string, midi: number, velocity?: number): void {
-    this.synths.get(stripId)?.noteOn(midi, velocity);
+    this.instruments.noteOn(stripId, midi, velocity);
   }
 
   noteOff(stripId: string, midi: number): void {
-    this.synths.get(stripId)?.noteOff(midi);
+    this.instruments.noteOff(stripId, midi);
   }
 
   setClick(on: boolean): void {
@@ -280,7 +291,9 @@ export class SongPlayer implements SongPlayerControl {
     if (this.playing) this.stop();
     this.recording = recording;
     this.goesRound = round || !recording;
-    return this.begin(this.context.currentTime + START_DELAY_SEC, fromSec, countInBeats);
+    this.master.hold(recording);
+    const at = this.context.currentTime + START_DELAY_SEC;
+    return this.begin(at, fromSec, countInBeats) + this.master.delaySec;
   }
 
   /**
@@ -311,16 +324,17 @@ export class SongPlayer implements SongPlayerControl {
     this.transport.stop();
     this.progress = new WeakMap();
     this.pads.silence();
-    for (const synth of this.synths.values()) synth.silence();
+    this.instruments.silence();
     this.click.silence();
+    this.master.hold(false);
   }
 
   positionSec(): number {
     if (!this.playing) return this.lastPosition;
-    // What is heard trails the clock by the device's output delay.
+    // What is heard trails the clock by the device's output delay, and by the master's.
     const { outputLatency = 0 } = this.context as BaseAudioContext & { outputLatency?: number };
-    const heard = this.context.currentTime - (Number.isFinite(outputLatency) ? outputLatency : 0);
-    return this.transport.position(heard);
+    const late = (Number.isFinite(outputLatency) ? outputLatency : 0) + this.master.delaySec;
+    return this.transport.position(this.context.currentTime - late);
   }
 
   stripLevel(id: string): number {
@@ -329,6 +343,10 @@ export class SongPlayer implements SongPlayerControl {
 
   stripSqueeze(id: string): number {
     return this.strips.get(id)?.squeezeDb() ?? 0;
+  }
+
+  masterMeter(): MasterMeter {
+    return this.master.meter();
   }
 
   clear(): void {
@@ -345,8 +363,9 @@ export class SongPlayer implements SongPlayerControl {
     this.stop();
     this.onEnded = null;
     this.setStrips(new Map());
-    this.room?.dispose();
+    this.instruments.dispose();
     this.takeWet()();
+    this.master.dispose();
     this.pads.dispose();
     this.buffers.clear();
     if (typeof document !== 'undefined') {
@@ -400,27 +419,22 @@ export class SongPlayer implements SongPlayerControl {
       if (!progress.ended) {
         progress.ended = true;
         for (const { event, until, struck } of progress.notes.values()) {
-          if (until > run.endsAt) this.synths.get(event.stripId)?.endNote(struck, run.endsAt);
+          if (until > run.endsAt) this.instruments.endNote(event.stripId, struck, run.endsAt);
         }
       }
     }
 
+    // Also with nothing new to lay down: a pad may be held down over the end.
+    this.drums.fill(run, from, to, now);
     if (to <= from) return;
-    const { hits, secPerBeat, beatsPerBar } = this.score;
-    const audible = Math.max(from, run.audibleFrom) - EPSILON;
-    for (let i = firstAtOrAfter(hits, audible, (hit) => hit.atSec); i < hits.length; i += 1) {
-      const hit = hits[i]!;
-      if (hit.atSec >= to - EPSILON) break;
-      this.pads.trigger(hit.pad, hit.velocity, clockAt(hit.atSec));
-    }
-
     this.fillNotes(run, progress, from, to);
 
+    const { secPerBeat, beatsPerBar } = this.score;
     const lastBeat = to === Infinity ? -1 : Math.ceil((to - EPSILON) / secPerBeat) - 1;
     for (let beat = Math.ceil((from - EPSILON) / secPerBeat); beat <= lastBeat; beat += 1) {
       const place = beat * secPerBeat;
       if (this.clickOn || place < run.audibleFrom - EPSILON) {
-        this.click.at(clockAt(place), beat % beatsPerBar === 0);
+        this.click.at(clockAt(place) + this.master.delaySec, beat % beatsPerBar === 0);
       }
     }
     progress.upTo = to;
@@ -429,13 +443,12 @@ export class SongPlayer implements SongPlayerControl {
   private fillNotes(run: Run, progress: Progress, from: number, to: number): void {
     const { notes } = this.score;
     const start = (event: NoteEvent, place: number) => {
-      const synth = this.synths.get(event.stripId);
-      if (!synth) return;
+      const { stripId, midi, velocity } = event;
       const at = run.startsAt + (place - run.from);
       const until = Math.min(at + event.atSec + event.durationSec - place, run.endsAt);
-      const struck = synth.noteOn(event.midi, event.velocity, at);
+      const struck = this.instruments.noteOn(stripId, midi, velocity, at, place - event.atSec);
       if (!struck) return;
-      synth.noteOff(event.midi, until);
+      this.instruments.noteOff(stripId, midi, until);
       progress.notes.set(noteKey(event), { event, until, struck });
     };
 
@@ -445,10 +458,8 @@ export class SongPlayer implements SongPlayerControl {
       for (const event of notes) {
         if (event.atSec >= run.audibleFrom - EPSILON) break;
         if (event.atSec + event.durationSec < run.audibleFrom + LEAST_REST_SEC) continue;
-        const voice = this.score.instruments.get(event.stripId);
-        if (voice && KEYS_PATCHES[voice].layers.some((layer) => layer.sustain > 0)) {
-          start(event, run.audibleFrom);
-        }
+        const sound = this.score.instruments.get(event.stripId);
+        if (sound && isHeldSound(sound)) start(event, run.audibleFrom);
       }
     }
 
@@ -460,24 +471,8 @@ export class SongPlayer implements SongPlayerControl {
     }
   }
 
-  /** Give every instrument track its instrument, with the sound it should have. */
-  private tuneSynths(): void {
-    for (const [stripId, voice] of this.score.instruments) {
-      const strip = this.strips.get(stripId);
-      if (!strip) continue;
-      let synth = this.synths.get(stripId);
-      if (!synth) {
-        synth = new KeysSynth(this.context, false);
-        synth.output.connect(strip.input);
-        if (!this.room) {
-          this.room = new Room(this.context);
-          this.room.output.connect(this.output);
-        }
-        strip.output.connect(this.room.input);
-        this.synths.set(stripId, synth);
-      }
-      synth.setVoice(voice);
-    }
+  private tuneInstruments(): void {
+    this.instruments.tune(this.score.instruments, this.strips, this.buffers);
   }
 
   /** Start a recording `into` seconds after its beginning, at `when` on the audio clock. */
@@ -545,10 +540,10 @@ export class SongPlayer implements SongPlayerControl {
   }
 
   /** Until they are here, and where they cannot be had, the song plays without. */
-  private getCompressors(): void {
+  private getDynamics(): void {
     const { context } = this;
-    if (hasCompressorWorklet(context)) return;
-    loadCompressorWorklet(context).then(
+    if (hasDynamicsWorklet(context)) return;
+    loadDynamicsWorklet(context).then(
       () => this.strips.forEach((strip) => strip.fit()),
       () => undefined,
     );

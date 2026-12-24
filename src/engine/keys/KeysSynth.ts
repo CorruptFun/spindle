@@ -1,4 +1,5 @@
 import { clamp, midiToFrequency } from '@/lib/audio-math';
+import { isKey, NoteKeeper } from './note-keeper';
 import { decayAt, KEYS_PATCHES, layerPeak, panOf, ringsOutAfter } from './patches';
 import type { KeysPatch, PatchLayer } from './patches';
 import { Room } from './room';
@@ -7,28 +8,6 @@ import type { InstrumentId, KeysControl, StruckNote } from './types';
 
 /** Most notes that may ring at once; the oldest is faded out to make room. */
 const MAX_VOICES = 24;
-/** A stolen voice, a note struck again, or silence() fades this fast: short, but not a click. */
-const CUT_SEC = 0.03;
-/** The lowest and highest notes a piano has. Anything outside is not a key. */
-const LOWEST_NOTE = 21;
-const HIGHEST_NOTE = 108;
-
-interface Voice {
-  readonly midi: number;
-  readonly patch: KeysPatch;
-  /** When the note starts on the audio clock. */
-  readonly start: number;
-  /** When a fade-out begins; Infinity while none is planned. */
-  releaseAt: number;
-  /** When the voice is silent by itself or by its fade. Infinity for a held, sustaining note. */
-  endsAt: number;
-  /** Its key is up, and only the pedal is keeping it. */
-  pedalHeld: boolean;
-  /** 1 while the note lives; faded to 0 to end it. Nothing else automates it. */
-  readonly gate: GainNode;
-  readonly sources: OscillatorNode[];
-  readonly nodes: AudioNode[];
-}
 
 /**
  * The keyboard instrument: every note is a few oscillators built as the key
@@ -43,14 +22,13 @@ export class KeysSynth implements KeysControl {
   private readonly dry: GainNode;
   private readonly room: Room | null;
   private readonly waves = new Map<readonly number[], PeriodicWave>();
-  /** Oldest first. Voices leave the list when they end. */
-  private readonly voices: Voice[] = [];
+  private readonly notes: NoteKeeper;
   private patch: KeysPatch = KEYS_PATCHES.piano;
-  private sustain = false;
 
   /** An instrument that is given a room elsewhere brings none of its own (`ownRoom` false). */
   constructor(context: BaseAudioContext, ownRoom = true) {
     this.context = context;
+    this.notes = new NoteKeeper(context, MAX_VOICES);
 
     this.output = context.createGain();
     this.output.gain.value = 1;
@@ -77,137 +55,37 @@ export class KeysSynth implements KeysControl {
   }
 
   noteOn(midi: number, velocity = DEFAULT_VELOCITY, when?: number): StruckNote | null {
-    if (!Number.isInteger(midi) || midi < LOWEST_NOTE || midi > HIGHEST_NOTE) return null;
-    if (!(velocity > 0)) return null;
-    const now = this.context.currentTime;
-    const start = when !== undefined && Number.isFinite(when) ? Math.max(when, now) : now;
-
-    // The same key struck again: the string is hit afresh, not doubled.
-    for (const voice of this.voices) {
-      if (voice.midi === midi && voice.start <= start && voice.endsAt > start) {
-        this.cut(voice, start);
-      }
-    }
-
-    let ringing = 0;
-    let oldest: Voice | null = null;
-    for (const voice of this.voices) {
-      if (voice.start > start || voice.endsAt <= start || voice.releaseAt <= start) continue;
-      ringing += 1;
-      if (!oldest || voice.start < oldest.start) oldest = voice;
-    }
-    if (oldest && ringing >= MAX_VOICES) this.cut(oldest, start);
-
-    const voice = this.build(midi, clamp(velocity, 0, 1), start);
-    this.voices.push(voice);
-    return voice;
+    if (!isKey(midi) || !(velocity > 0)) return null;
+    const start = this.notes.timeOf(when);
+    this.notes.makeRoom(midi, start);
+    return this.build(midi, clamp(velocity, 0, 1), start);
   }
 
   noteOff(midi: number, when?: number): void {
-    const now = this.context.currentTime;
-    const at = when !== undefined && Number.isFinite(when) ? Math.max(when, now) : now;
-    for (const voice of this.voices) {
-      if (voice.midi !== midi || voice.start > at) continue;
-      if (voice.releaseAt !== Infinity || voice.pedalHeld) continue;
-      if (this.sustain) voice.pedalHeld = true;
-      else this.release(voice, at);
-    }
+    this.notes.keyUp(midi, when);
   }
 
   setSustain(on: boolean): void {
-    if (this.sustain === on) return;
-    this.sustain = on;
-    if (on) return;
-    // The pedal comes up: every note it alone was holding is damped.
-    const now = this.context.currentTime;
-    for (const voice of this.voices) {
-      if (!voice.pedalHeld) continue;
-      voice.pedalHeld = false;
-      this.release(voice, now);
-    }
+    this.notes.setSustain(on);
   }
 
   endNote(note: StruckNote, when: number): void {
-    const voice = this.voices.find((each) => each === note);
-    if (!voice || voice.endsAt <= when) return;
-    if (voice.start >= when) this.cut(voice, when);
-    else if (voice.patch.damped && voice.releaseAt > when) {
-      voice.pedalHeld = false;
-      this.fade(voice, when, voice.patch.releaseSec);
-    }
+    this.notes.endNote(note, when);
   }
 
   silence(): void {
-    const now = this.context.currentTime;
-    for (const voice of [...this.voices]) this.cut(voice, now);
+    this.notes.silence();
   }
 
   dispose(): void {
-    for (const voice of this.voices) {
-      for (const source of voice.sources) {
-        source.onended = null;
-        try {
-          source.stop();
-        } catch {
-          // Already stopped.
-        }
-      }
-      for (const node of voice.nodes) node.disconnect();
-    }
-    this.voices.length = 0;
+    this.notes.dispose();
     this.waves.clear();
     this.dry.disconnect();
     this.room?.dispose();
     this.output.disconnect();
   }
 
-  /** The key came up: damp the note, though never before it has had time to be heard. */
-  private release(voice: Voice, at: number): void {
-    if (!voice.patch.damped || voice.releaseAt !== Infinity) return;
-    const from = Math.max(at, voice.start + voice.patch.minHoldSec);
-    if (from >= voice.endsAt) return;
-    this.fade(voice, from, voice.patch.releaseSec);
-  }
-
-  /** End a voice quickly from `at`. A voice that would only start then never sounds. */
-  private cut(voice: Voice, at: number): void {
-    if (voice.start >= at) {
-      voice.releaseAt = at;
-      voice.endsAt = at;
-      this.stop(voice, at);
-      return;
-    }
-    // Already on its way out sooner than this would manage: leave it.
-    if (voice.endsAt <= at + CUT_SEC) return;
-    this.fade(voice, at, CUT_SEC);
-  }
-
-  private fade(voice: Voice, at: number, overSec: number): void {
-    const param = voice.gate.gain;
-    if (voice.releaseAt !== Infinity) {
-      // A fade is already drawn on the gate. Where it has begun, its level is unknown and it is
-      // on its way out anyway; where it is still to come, this one replaces it.
-      if (voice.releaseAt <= at) return;
-      param.cancelScheduledValues(at);
-    }
-    voice.releaseAt = at;
-    voice.endsAt = at + overSec;
-    param.setValueAtTime(1, at);
-    param.linearRampToValueAtTime(0, at + overSec);
-    this.stop(voice, at + overSec);
-  }
-
-  private stop(voice: Voice, at: number): void {
-    for (const source of voice.sources) {
-      try {
-        source.stop(at);
-      } catch {
-        // Already stopped.
-      }
-    }
-  }
-
-  private build(midi: number, velocity: number, start: number): Voice {
+  private build(midi: number, velocity: number, start: number): StruckNote {
     const { context, patch } = this;
     const frequency = midiToFrequency(midi);
     const sources: OscillatorNode[] = [];
@@ -250,30 +128,21 @@ export class KeysSynth implements KeysControl {
       if (layer.fm) this.bend(oscillator, layer, pitch, start, sources, nodes);
     }
 
-    const voice: Voice = {
+    const note = {
       midi,
-      patch,
+      release: patch,
       start,
       releaseAt: Infinity,
       endsAt: start + ringsOutAfter(patch, midi),
       pedalHeld: false,
       gate,
+      level: 1,
       sources,
       nodes,
     };
-
-    const first = sources[0];
-    if (first) {
-      first.onended = () => {
-        for (const node of nodes) node.disconnect();
-        const index = this.voices.indexOf(voice);
-        if (index >= 0) this.voices.splice(index, 1);
-      };
-    }
     for (const source of sources) source.start(start);
-    // A struck sound ends by itself; nothing has to remember to stop it.
-    if (voice.endsAt !== Infinity) this.stop(voice, voice.endsAt);
-    return voice;
+    this.notes.keep(note);
+    return note;
   }
 
   /** A second oscillator bending the first one's pitch, for bell and tine colours. */

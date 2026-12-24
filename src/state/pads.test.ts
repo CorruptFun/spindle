@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AudioEngine } from '@/engine/AudioEngine';
 import type { CaptureChunk, MicrophoneControl } from '@/engine/recorder/types';
-import type { PadSound } from '@/engine/sampler/types';
+import { PAD_COUNT, type PadSound } from '@/engine/sampler/types';
 import type { SongRender } from '@/engine/tracks/render';
 import { MemoryStore } from '@/library/memory-store';
 import { defaultProject, parseProject, renderKit, serializeProject } from '@/studio';
-import { cutPad } from '@/studio/pads';
+import { cutPad, MAX_PAD_SEC } from '@/studio/pads';
 import type { SongDoc } from '@/studio/tracks';
 
 const RATE = 1000;
@@ -73,6 +73,8 @@ async function start(store: MemoryStore | null = new MemoryStore()) {
   const bank: PadSound[] = [];
   const setSound = vi.fn((pad: number, sound: PadSound) => void (bank[pad] = sound));
   const trigger = vi.fn();
+  const sounding = vi.fn(() => false);
+  const setPadModes = vi.fn();
   const player = { kit: [] as readonly PadSound[] };
   const song = {
     onEnded: null,
@@ -83,6 +85,7 @@ async function start(store: MemoryStore | null = new MemoryStore()) {
     setKit: (sounds: readonly PadSound[]) => void (player.kit = sounds),
     clear() {},
     setSpace() {},
+    setMaster() {},
     setCycle() {},
     setClick() {},
     play: ({ countInBeats = 0 }) => context.currentTime + countInBeats * song.secPerBeat,
@@ -118,7 +121,7 @@ async function start(store: MemoryStore | null = new MemoryStore()) {
   const engine = {
     context,
     mixer: { setPadsLevel() {}, songInput: {} },
-    pads: { setSound, trigger },
+    pads: { setSound, trigger, sounding, release: vi.fn() },
     sequencer: {
       bpm: 120,
       swing: 0,
@@ -126,6 +129,7 @@ async function start(store: MemoryStore | null = new MemoryStore()) {
       setSwing() {},
       setPattern() {},
       setClick() {},
+      setPadModes,
       start() {},
       stop() {},
     },
@@ -163,6 +167,8 @@ async function start(store: MemoryStore | null = new MemoryStore()) {
     player,
     setSound,
     trigger,
+    sounding,
+    setPadModes,
     microphone,
     grant: () => grant(),
     context,
@@ -198,7 +204,8 @@ describe('a sound recorded for a pad', () => {
     const own = app.own(0)!;
     expect(own).toMatchObject({ name: 'My kick', semitones: 0, level: 0.75 });
     expect(own.startSec).toBeCloseTo(0.397, 3);
-    expect(own.startSec + own.lengthSec).toBeCloseTo(1.4, 5);
+    // As far as it can be heard: 40 dB down, and a little more.
+    expect(own.startSec + own.lengthSec).toBeCloseTo(1.38, 2);
     expect(app.take(own.takeId)).toMatchObject({
       name: 'My kick',
       kind: 'recording',
@@ -214,7 +221,7 @@ describe('a sound recorded for a pad', () => {
     expect((await app.store!.loadTake(own.takeId))!.channels[0]).toHaveLength(1400);
     expect(await app.store!.loadSong(id)).toMatchObject({
       takes: [{ id: own.takeId }],
-      beat: { pads: [own, null, null, null, null, null, null, null] },
+      beat: { pads: [own, ...new Array<null>(PAD_COUNT - 1).fill(null)] },
     });
     expect(app.microphone.isOpen).toBe(false);
     expect(app.tracks()).toMatchObject({ recording: 'off', microphone: 'closed' });
@@ -230,18 +237,18 @@ describe('a sound recorded for a pad', () => {
     expect(app.own(3)!.name).toBe('My hat');
   });
 
-  it('stops the loop, and stops by itself after ten seconds', async () => {
+  it('stops the loop, and stops by itself after twelve seconds', async () => {
     const app = await start();
     app.studio().togglePlay();
     await app.pads().recordPad(1);
     expect(app.studio().playing).toBe(false);
     expect(app.pads().recordingPad).toBe(1);
-    app.hear(hit(0, 9.9));
+    app.hear(hit(0, 11.9));
     expect(app.pads().recordingPad).toBe(1);
     app.hear(hit(0, 0.25));
     await app.settle();
     expect(app.pads().recordingPad).toBeNull();
-    expect(app.take(app.own(1)!.takeId)!.frames).toBe(10 * RATE);
+    expect(app.take(app.own(1)!.takeId)!.frames).toBe(MAX_PAD_SEC * RATE);
   });
 
   it('changes nothing when the microphone is refused, and says why', async () => {
@@ -362,7 +369,7 @@ describe('a sound recorded for a pad', () => {
     await app.settle();
     await resting;
     expect(await app.store!.loadSong(app.tracks().song.id)).toMatchObject({
-      beat: { pads: [{ name: 'My kick' }, null, null, null, null, null, null, null] },
+      beat: { pads: [{ name: 'My kick' }, ...new Array<null>(PAD_COUNT - 1).fill(null)] },
     });
   });
 });
@@ -383,11 +390,11 @@ describe('a file for a pad', () => {
     await app.pads().importPad(2, file());
     await app.settle();
     const own = app.own(2)!;
-    expect(own).toMatchObject({ name: 'The old kitc', startSec: 0, lengthSec: 10 });
+    expect(own).toMatchObject({ name: 'The old kitc', startSec: 0, lengthSec: MAX_PAD_SEC });
     expect(app.take(own.takeId)).toMatchObject({
       name: 'The old kitchen door',
       kind: 'import',
-      frames: 10 * RATE,
+      frames: MAX_PAD_SEC * RATE,
       channels: 2,
     });
     expect(app.pads().busyPad).toBeNull();
@@ -656,5 +663,153 @@ describe('coming back', () => {
     await app.pads().recordPad(0);
     expect(app.pads().recordingPad).toBeNull();
     expect(app.notice()).toMatch(/still being read/);
+  });
+});
+
+describe('sampling onto the next free pad', () => {
+  const sample = async (app: Awaited<ReturnType<typeof start>>, sound = hit(0.1, 0.5)) => {
+    await app.pads().samplePad();
+    const pad = app.pads().recordingPad;
+    if (pad === null) return null;
+    app.hear(sound);
+    await app.pads().stopRecordingPad();
+    await app.settle();
+    return pad;
+  };
+
+  it('begins with the second bank, shows it when the sound is there, and plays it', async () => {
+    const app = await start();
+    expect(await sample(app)).toBe(8);
+    expect(app.own(8)).toMatchObject({ name: 'Sound', mode: 'once' });
+    expect(app.studio()).toMatchObject({ bank: 1, selectedPad: 8 });
+    expect(app.trigger).toHaveBeenLastCalledWith(8);
+    expect(app.bank[8]).not.toBeNull();
+    expect(await sample(app)).toBe(9);
+    expect(app.own(9)!.name).toBe('Sound 2');
+  });
+
+  it('goes on in the bank that is shown, then in the next one, and from the last to the second', async () => {
+    const app = await start();
+    app.studio().setBank(3);
+    expect(await sample(app)).toBe(24);
+    const own = app.own(24)!;
+    app.studio().setPads(new Map(Array.from({ length: 8 }, (_, i) => [24 + i, own])));
+    expect(await sample(app)).toBe(8);
+    expect(app.studio().bank).toBe(1);
+  });
+
+  it('says so when every pad has a sound', async () => {
+    const app = await start();
+    await sample(app);
+    const own = app.own(8)!;
+    app.studio().setPads(new Map(Array.from({ length: 24 }, (_, i) => [8 + i, own])));
+    expect(await sample(app)).toBeNull();
+    expect(app.notice()).toMatch(/Every pad has a sound/);
+    expect(app.microphone.isOpen).toBe(false);
+  });
+
+  it('stays where it is when nothing was heard', async () => {
+    const app = await start();
+    await sample(app, new Float32Array(2000));
+    expect(app.studio().bank).toBe(0);
+    expect(app.own(8)).toBeNull();
+  });
+});
+
+describe('chopping a recording', () => {
+  /** A recording of two seconds on pad 0, with nothing else done to it. */
+  async function recorded() {
+    const app = await start();
+    await app.record(0, hit(0, 2));
+    return { app, takeId: app.own(0)!.takeId };
+  }
+
+  it('puts the parts on one pad after another, in one group, and shows and plays the first', async () => {
+    const { app, takeId } = await recorded();
+    await app.pads().chopToPads(takeId, [0, 0.5, 1, 2], 14, 'Break');
+    await app.settle();
+    const parts = [14, 15, 16].map((pad) => app.own(pad)!);
+    expect(
+      parts.map(({ name, startSec, lengthSec, group }) => [name, startSec, lengthSec, group]),
+    ).toEqual([
+      ['Break 1', 0, 0.5, 1],
+      ['Break 2', 0.5, 0.5, 1],
+      ['Break 3', 1, 1, 1],
+    ]);
+    expect(app.own(17)).toBeNull();
+    // It dies away, and so do its parts.
+    expect(parts[0]!.level).toBeGreaterThan(parts[2]!.level);
+    expect(app.studio()).toMatchObject({ bank: 1, selectedPad: 14 });
+    expect(app.trigger).toHaveBeenLastCalledWith(14);
+    // The parts of another one do not cut these off; those that they replace do not count.
+    await app.pads().chopToPads(takeId, [0, 1, 2], 20, 'Two');
+    expect(app.own(20)!.group).toBe(2);
+    await app.pads().chopToPads(takeId, [0, 1, 2], 20, 'Two');
+    expect(app.own(20)!.group).toBe(2);
+    expect(app.pads().busyPad).toBeNull();
+  });
+
+  it('says so when not all of them fit, or there are none', async () => {
+    const { app, takeId } = await recorded();
+    const cuts = Array.from({ length: 5 }, (_, i) => i * 0.4);
+    await app.pads().chopToPads(takeId, cuts, 30, 'Break');
+    expect(app.own(31)!.name).toBe('Break 2');
+    expect(app.notice()).toMatch(/Only the first 2 of 4 parts/);
+    const { project } = app.studio();
+    await app.pads().chopToPads(takeId, [5, 9], 8, 'Break');
+    expect(app.notice()).toMatch(/no part long enough/);
+    await app.pads().chopToPads('gone', [0, 1], 8, 'Break');
+    expect(app.studio().project).toBe(project);
+  });
+});
+
+describe('a pad’s sound on another pad', () => {
+  it('goes there with its settings, and what was there comes here', async () => {
+    const app = await start();
+    await app.record(0);
+    app.pads().changePad(0, { mode: 'hold', reverse: true, group: 2, semitones: 3 });
+    const first = app.own(0)!;
+    expect(first).toMatchObject({ mode: 'hold', reverse: true, group: 2, semitones: 3 });
+    app.pads().movePad(0, 9);
+    expect([app.own(0), app.own(9)]).toEqual([null, first]);
+    expect(app.studio()).toMatchObject({ bank: 1, selectedPad: 9 });
+
+    await app.record(1);
+    const second = app.own(1)!;
+    app.pads().movePad(9, 1);
+    expect([app.own(1), app.own(9)]).toEqual([first, second]);
+
+    app.pads().copyPad(9, 30);
+    expect([app.own(9), app.own(30)]).toEqual([second, second]);
+    // One recording each, however many pads play it.
+    expect(app.tracks().song.takes).toHaveLength(2);
+
+    const { project } = app.studio();
+    app.pads().movePad(12, 13);
+    app.pads().copyPad(9, 9);
+    app.pads().copyPad(9, PAD_COUNT);
+    expect(app.studio().project).toBe(project);
+  });
+
+  it('that goes round is heard for one round, and not started over while it is going', async () => {
+    const app = await start();
+    await app.record(0, hit(0, 1));
+    app.pads().changePad(0, { mode: 'loop', fitBeats: 2 });
+    await app.settle();
+    // Two beats at the tempo of the beat.
+    const { bpm } = app.studio().project;
+    const [pad, velocity, when, durationSec] = app.trigger.mock.lastCall as [
+      number,
+      number,
+      undefined,
+      number,
+    ];
+    expect([pad, velocity, when]).toEqual([0, 1, undefined]);
+    expect(durationSec).toBeCloseTo(120 / bpm, 2);
+    app.sounding.mockReturnValue(true);
+    const heard = app.trigger.mock.calls.length;
+    app.pads().changePad(0, { semitones: 2 });
+    await app.settle();
+    expect(app.trigger).toHaveBeenCalledTimes(heard);
   });
 });

@@ -1,8 +1,10 @@
 import { BRAND } from '@/config/brand';
 import type { SongDoc, Take } from '@/studio/tracks/types';
-import { checkPiece } from './memory-store';
+import { checkPiece, checkSound } from './memory-store';
 import {
+  OldCopyError,
   StoreFullError,
+  type KeptSound,
   type SongStore,
   type SongSummary,
   type TakePlace,
@@ -10,17 +12,25 @@ import {
 } from './song-store-types';
 
 const DATABASE = `${BRAND.storagePrefix}-studio`;
-const VERSION = 1;
+/** 1 had no sounds kept for every song. */
+const VERSION = 2;
 /**
  * Opening normally takes a moment. It can also never answer: Safari has had a
  * bug that does this, and an old copy of the app in another tab can hold a
  * newer one up. The app must still start.
  */
 const OPEN_TIMEOUT_MS = 8000;
+/**
+ * A copy of the app that is awake lets go of the database as soon as another
+ * wants to change it. One that has not after this long is asleep.
+ */
+const LET_GO_MS = 3000;
 
 const SONGS = 'songs';
 const TAKES = 'takes';
 const AUDIO = 'audio';
+/** What is kept outside the songs. Its audio is in AUDIO, like that of the takes. */
+const SOUNDS = 'sounds';
 const ALL = [SONGS, TAKES, AUDIO];
 /** On SONGS: which songs list a take. */
 const BY_TAKE = 'takeIds';
@@ -48,9 +58,13 @@ interface TakeRecord {
   readonly session: string;
 }
 
-/** Kept under [take id, number], so a take's pieces lie together and in order. */
+interface SoundRecord extends KeptSound {
+  readonly pieces: number;
+}
+
+/** Kept under [take or sound id, number], so the pieces of one lie together and in order. */
 interface AudioPiece {
-  /** Frames into the take. */
+  /** Frames into the whole. */
   readonly at: number;
   readonly channels: readonly Float32Array[];
 }
@@ -153,11 +167,8 @@ export class IndexedStore implements SongStore {
   async appendTake(id: string, channels: readonly Float32Array[]): Promise<void> {
     // Copied now: the caller may use its arrays again before this one's turn comes. It also
     // leaves behind the rest of a larger buffer, which would be stored along with a part of it.
-    const pieces: Float32Array[][] = [];
+    const pieces = cutUp(channels);
     const length = Math.max(0, ...channels.map((channel) => channel.length));
-    for (let from = 0; from < length; from += MAX_PIECE_FRAMES) {
-      pieces.push(channels.map((channel) => channel.slice(from, from + MAX_PIECE_FRAMES)));
-    }
     /** What the take should hold once this is in. Known from the first try. */
     let whole = -1;
 
@@ -206,16 +217,63 @@ export class IndexedStore implements SongStore {
     return this.run([TAKES, AUDIO], 'readonly', async (tx) => {
       const record = await result<TakeRecord | undefined>(tx.objectStore(TAKES).get(id));
       if (!record) return null;
-      const { sampleRate, channels: count } = record.take;
-      const channels = Array.from({ length: count }, () => new Float32Array(record.frames));
-      const audio = tx.objectStore(AUDIO);
-      for (let from = 0; from < record.pieces; from += READ_AHEAD) {
-        const range = IDBKeyRange.bound([id, from], [id, from + READ_AHEAD], false, true);
-        for (const piece of await result<AudioPiece[]>(audio.getAll(range))) {
-          piece.channels.forEach((samples, i) => channels[i]?.set(samples, piece.at));
-        }
+      const { sampleRate, channels } = record.take;
+      return { sampleRate, channels: await readAudio(tx, id, record, channels) };
+    });
+  }
+
+  async sounds(): Promise<KeptSound[]> {
+    const records = await this.run([SOUNDS], 'readonly', (tx) =>
+      result<SoundRecord[]>(tx.objectStore(SOUNDS).getAll()),
+    );
+    return records.map(soundOf).sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  async keepSound(sound: KeptSound, channels: readonly Float32Array[]): Promise<void> {
+    checkSound(sound, channels);
+    const { id } = sound;
+    const pieces = cutUp(channels);
+    const record: SoundRecord = { ...soundOf(sound), pieces: pieces.length };
+    let tried = false;
+    await this.run([SOUNDS, AUDIO], 'readwrite', async (tx) => {
+      const sounds = tx.objectStore(SOUNDS);
+      if (await result<SoundRecord | undefined>(sounds.get(id))) {
+        // The connection broke after the last try had gone through after all.
+        if (tried) return;
+        throw new Error(`Sound ${id} is already there`);
       }
-      return { sampleRate, channels };
+      tried = true;
+      const audio = tx.objectStore(AUDIO);
+      let at = 0;
+      pieces.forEach((piece, number) => {
+        audio.put({ at, channels: piece } satisfies AudioPiece, [id, number]);
+        at += piece[0]?.length ?? 0;
+      });
+      await result(sounds.put(record));
+    });
+  }
+
+  renameSound(id: string, name: string): Promise<void> {
+    return this.run([SOUNDS], 'readwrite', async (tx) => {
+      const sounds = tx.objectStore(SOUNDS);
+      const record = await result<SoundRecord | undefined>(sounds.get(id));
+      if (record) await result(sounds.put({ ...record, name } satisfies SoundRecord));
+    });
+  }
+
+  deleteSound(id: string): Promise<void> {
+    return this.run([SOUNDS, AUDIO], 'readwrite', async (tx) => {
+      eraseAudio(tx, id);
+      await result(tx.objectStore(SOUNDS).delete(id));
+    });
+  }
+
+  loadSound(id: string): Promise<{ sampleRate: number; channels: Float32Array[] } | null> {
+    return this.run([SOUNDS, AUDIO], 'readonly', async (tx) => {
+      const record = await result<SoundRecord | undefined>(tx.objectStore(SOUNDS).get(id));
+      if (!record) return null;
+      const { sampleRate, channels } = record;
+      return { sampleRate, channels: await readAudio(tx, id, record, channels) };
     });
   }
 
@@ -318,16 +376,26 @@ function openDatabase(onGone: () => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DATABASE, VERSION);
     let late = false;
-    const timer = setTimeout(() => {
+    const giveUp = (reason: Error) => {
       late = true;
-      reject(new Error('The database did not open'));
-    }, OPEN_TIMEOUT_MS);
-    request.onupgradeneeded = () => {
+      reject(reason);
+    };
+    let timer = setTimeout(() => giveUp(new Error('The database did not open')), OPEN_TIMEOUT_MS);
+    request.onblocked = () => {
+      if (late) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => giveUp(new OldCopyError()), LET_GO_MS);
+    };
+    request.onupgradeneeded = ({ oldVersion }) => {
       const db = request.result;
-      const songs = db.createObjectStore(SONGS, { keyPath: 'id' });
-      songs.createIndex(BY_TAKE, 'takeIds', { multiEntry: true });
-      db.createObjectStore(TAKES, { keyPath: 'id' });
-      db.createObjectStore(AUDIO);
+      // From whatever is there, a step at a time: what was kept before stays as it is.
+      if (oldVersion < 1) {
+        const songs = db.createObjectStore(SONGS, { keyPath: 'id' });
+        songs.createIndex(BY_TAKE, 'takeIds', { multiEntry: true });
+        db.createObjectStore(TAKES, { keyPath: 'id' });
+        db.createObjectStore(AUDIO);
+      }
+      if (oldVersion < 2) db.createObjectStore(SOUNDS, { keyPath: 'id' });
     };
     request.onerror = () => {
       clearTimeout(timer);
@@ -391,9 +459,50 @@ async function isListed(tx: IDBTransaction, takeId: string): Promise<boolean> {
   return (await result<number>(tx.objectStore(SONGS).index(BY_TAKE).count(takeId))) > 0;
 }
 
-async function eraseTake(tx: IDBTransaction, id: string): Promise<void> {
-  // An array sorts after every number, so this covers all of the take's pieces.
+/** A sound with its own fields only: not how it lies in the database, nor what else it came with. */
+function soundOf(sound: KeptSound): KeptSound {
+  const { id, name, kind, createdAt, sampleRate, frames, channels } = sound;
+  const { startSec, lengthSec, settings } = sound;
+  return {
+    ...{ id, name, kind, createdAt, sampleRate, frames, channels },
+    ...{ startSec, lengthSec, settings },
+  };
+}
+
+/** Copies of the samples, in pieces the browser will take. */
+function cutUp(channels: readonly Float32Array[]): Float32Array[][] {
+  const pieces: Float32Array[][] = [];
+  const length = Math.max(0, ...channels.map((channel) => channel.length));
+  for (let from = 0; from < length; from += MAX_PIECE_FRAMES) {
+    pieces.push(channels.map((channel) => channel.slice(from, from + MAX_PIECE_FRAMES)));
+  }
+  return pieces;
+}
+
+async function readAudio(
+  tx: IDBTransaction,
+  id: string,
+  { frames, pieces }: { readonly frames: number; readonly pieces: number },
+  count: number,
+): Promise<Float32Array[]> {
+  const channels = Array.from({ length: count }, () => new Float32Array(frames));
+  const audio = tx.objectStore(AUDIO);
+  for (let from = 0; from < pieces; from += READ_AHEAD) {
+    const range = IDBKeyRange.bound([id, from], [id, from + READ_AHEAD], false, true);
+    for (const piece of await result<AudioPiece[]>(audio.getAll(range))) {
+      piece.channels.forEach((samples, i) => channels[i]?.set(samples, piece.at));
+    }
+  }
+  return channels;
+}
+
+function eraseAudio(tx: IDBTransaction, id: string): void {
+  // An array sorts after every number, so this covers all of the pieces.
   tx.objectStore(AUDIO).delete(IDBKeyRange.bound([id], [id, []]));
+}
+
+async function eraseTake(tx: IDBTransaction, id: string): Promise<void> {
+  eraseAudio(tx, id);
   await result(tx.objectStore(TAKES).delete(id));
 }
 

@@ -6,7 +6,7 @@ import { newSong, parseSong } from './document';
 import { addAudioTrack, addNoteTrack } from './edit';
 import { changeEffects, setClean, setTuning } from './effects';
 import { inScale, scaleNotes } from './notes';
-import { tunedBufferId } from './score';
+import { voiceBufferId } from './voice';
 import { NO_CLEAN, NO_TUNING, SCALE_MODES, type AudioTrack, type NoteTrack } from './types';
 
 const TAKE = {
@@ -165,7 +165,10 @@ describe('turning knobs', () => {
     expect(setTuning(own, 'voice', { notes: [0, 4, 9] })).toBe(own);
     expect(voice(setTuning(own, 'voice', { notes: [] })).tuning.notes).toBeNull();
     const name = (tuning: Partial<typeof NO_TUNING>) =>
-      tunedBufferId('t', { ...NO_TUNING, ...tuning }, { root: 0, mode: 'major' });
+      voiceBufferId(voice(setTuning(tracks, 'voice', { ...tuning, on: true })), 't', {
+        root: 0,
+        mode: 'major',
+      });
     const all = [{}, { notes: [0, 4] }, { vibrato: 0 }, { shift: 1 }, { formant: 1 }].map(name);
     expect(new Set(all).size).toBe(all.length);
   });

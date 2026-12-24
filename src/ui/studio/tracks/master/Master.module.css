@@ -1,0 +1,111 @@
+/* What only the master sheet has. The rest is the sheets' own. */
+.plain {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.plain:disabled {
+  opacity: 0.4;
+}
+
+.plain:disabled button {
+  cursor: default;
+}
+
+.reading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--touch-min);
+}
+
+.figure {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.meter {
+  position: relative;
+  height: var(--space-4);
+  padding: 3px;
+  border: 1px solid var(--hairline);
+  border-radius: calc(var(--space-4) / 2);
+  background: var(--well);
+}
+
+/* Where the song should be: a line across the slot, a little taller than it. */
+.target {
+  position: absolute;
+  top: calc(-1 * var(--space-1));
+  bottom: calc(-1 * var(--space-1));
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+  box-shadow: 0 0 0 1px var(--chassis);
+}
+
+.hint {
+  color: var(--ink-dim);
+  font-size: var(--text-s);
+}
+
+.folds {
+  display: flex;
+  flex-direction: column;
+}
+
+.fold {
+  border-top: 1px solid var(--hairline);
+}
+
+.fold:last-child {
+  border-bottom: 1px solid var(--hairline);
+}
+
+.foldHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: calc(var(--touch-min) + var(--space-2));
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+
+.foldHead > span:last-child {
+  margin-left: auto;
+  font-weight: 500;
+}
+
+.foldMark {
+  flex: none;
+  width: var(--space-5);
+  height: var(--space-5);
+  color: var(--ink-dim);
+  transform: rotate(-90deg);
+  transition: transform var(--dur) var(--ease-out);
+}
+
+.foldMark[data-open='true'] {
+  transform: none;
+}
+
+.foldBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-bottom: var(--space-4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .foldMark {
+    transition: none;
+  }
+}

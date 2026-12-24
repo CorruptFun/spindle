@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { BRAND } from '@/config/brand';
 import type { AudioEngine } from '@/engine/AudioEngine';
-import type { PadSound } from '@/engine/sampler/types';
+import { pcmFrames } from '@/engine/core/types';
+import { BANK_COUNT, BANK_SIZE, PAD_COUNT, type PadSound } from '@/engine/sampler/types';
 import { STEPS_PER_BAR } from '@/engine/sequencer/types';
 import {
   clearLayer,
@@ -22,7 +23,7 @@ import {
   type StudioProject,
 } from '@/studio';
 import { changePad } from '@/studio/pads';
-import type { OwnPad } from '@/studio/types';
+import type { OwnPad, PadMode } from '@/studio/types';
 import { onPadSounds, padSounds } from './pad-sounds';
 
 /** The beat of the song that is open. The song itself is kept with the others: see state/tracks. */
@@ -117,6 +118,8 @@ interface StudioState {
   recording: boolean;
   /** A loop waiting for the next bar line. */
   queuedSlot: number | null;
+  /** The bank of pads being shown, 0..BANK_COUNT-1. The first is the kit's. Not saved. */
+  bank: number;
   /** The pad whose steps are shown for editing. */
   selectedPad: number;
   /** The layer that recording and step edits go into, 0..LAYER_COUNT-1. Not saved. */
@@ -131,6 +134,20 @@ interface StudioState {
   undo: LoopSnapshot | null;
   /** Connect to the audio engine once it exists: load the kit and hand over the beat. */
   attach: (engine: AudioEngine) => void;
+  /** Show another bank. The pad in the same place there becomes the selected one. */
+  setBank: (bank: number) => void;
+  /** Show a pad: its bank, and its steps for editing. */
+  selectPad: (pad: number) => void;
+  /**
+   * A finger or a key goes down on a pad. One that plays its sound through is
+   * hit; one that is held sounds until releasePad; one that goes round starts,
+   * or stops if it is going. While recording it is written down, long touches
+   * with every step they last.
+   */
+  pressPad: (pad: number) => void;
+  /** The finger or key comes up. Has to follow every pressPad, also when the finger is lost. */
+  releasePad: (pad: number) => void;
+  /** A tap, with nothing to tell when it ends: a pad that is held plays through. */
   hitPad: (pad: number) => void;
   togglePlay: () => void;
   /** Stop the loop. Used when the Studio leaves the screen. */
@@ -155,7 +172,9 @@ interface StudioState {
   pickKit: (kitId: string) => void;
   /** Put a sound of the person's own on a pad, or give it back the kit's with null. */
   setPad: (pad: number, sound: OwnPad | null) => void;
-  /** Hear a pad, without it being a hit: nothing is recorded or chosen. */
+  /** The same for several pads at once. */
+  setPads: (sounds: ReadonlyMap<number, OwnPad | null>) => void;
+  /** Hear a pad, without it being a hit: nothing is recorded or chosen. A sound that goes round is heard once. */
   soundPad: (pad: number) => void;
   /** Put the current loop back the way it shipped. */
   resetLoop: () => void;
@@ -171,7 +190,13 @@ interface StudioState {
 
 let engine: AudioEngine | null = null;
 /** What the engine has on its pads. */
-let onPads: readonly PadSound[] = [];
+let onPads: readonly (PadSound | null)[] = [];
+/** What the sequencer was last told a touch does on each pad. */
+let modesKnown: readonly PadMode[] = [];
+/** Pads that a finger has started and that sound until they are let go of. */
+const started = new Set<number>();
+/** Pads with a long touch being recorded. */
+const touched = new Set<number>();
 /**
  * The slot whose loop has already been kept for Undo during the recording in
  * progress. One recording is one thing to undo, however many hits it has.
@@ -210,6 +235,84 @@ export const useStudio = create<StudioState>()((set, get) => {
     if (queued) engine?.sequencer.setPattern(mixLoop(queued), 'next-bar');
   };
 
+  const modeOf = (pad: number): PadMode => get().project.pads?.[pad]?.mode ?? 'once';
+
+  /** Tell the sequencer which pads are held or go round. */
+  const syncModes = (): void => {
+    const modes = Array.from({ length: PAD_COUNT }, (_, pad) => modeOf(pad));
+    if (modes.every((mode, pad) => mode === (modesKnown[pad] ?? 'once'))) return;
+    modesKnown = modes;
+    engine?.sequencer.setPadModes(modes);
+  };
+
+  const select = (pad: number): void => {
+    set({ selectedPad: pad, bank: Math.floor(pad / BANK_SIZE) });
+  };
+
+  /** Write a hit down in the chosen layer, if one is being recorded. */
+  const recordHit = (pad: number): boolean => {
+    const { recording, playing, queuedSlot } = get();
+    // While a loop change is waiting, the sequencer may already be on the new loop while
+    // this store still points at the old one. A hit then would be written into the wrong
+    // loop, so it is played but not recorded.
+    if (!engine || !recording || !playing || queuedSlot !== null) return false;
+    const recorded = engine.sequencer.recordHit(pad, RECORDED_VELOCITY);
+    const { project, selectedLayer } = get();
+    const slot = project.activeSlot;
+    const before = project.slots[slot];
+    if (!recorded || !before) return false;
+    // The first hit of a recording: keep the loop as it was, every layer, so Undo takes the
+    // whole recording back.
+    if (takeSlot !== slot) {
+      takeSlot = slot;
+      set({ undo: { slot, loop: before } });
+    }
+    // The hit goes into the chosen layer only; the sequencer carries on with the new mix.
+    replaceActiveLoop(
+      recordIntoLayer(before, selectedLayer, pad, recorded.step, RECORDED_VELOCITY),
+    );
+    return true;
+  };
+
+  /** A long touch that is being recorded ends here: write down every step it lasted. */
+  const endTouch = (pad: number): void => {
+    if (!touched.delete(pad)) return;
+    const touch = engine?.sequencer.recordRelease(pad);
+    if (!touch) return;
+    const { project, selectedLayer } = get();
+    const before = activeLoop(project);
+    const after = touch.steps.reduce(
+      (loop, step) => recordIntoLayer(loop, selectedLayer, pad, step, touch.velocity),
+      before,
+    );
+    if (after !== before) replaceActiveLoop(after);
+  };
+
+  /** Before the loop under the fingers becomes another one, or stops. */
+  const endTouches = (): void => [...touched].forEach(endTouch);
+
+  /** Pads of one group cut each other off, and so what is being recorded of them. */
+  const endOthers = (pad: number): void => {
+    const group = onPads[pad]?.chokeGroup;
+    if (group === undefined) return;
+    for (const other of new Set([...touched, ...started])) {
+      if (other === pad || onPads[other]?.chokeGroup !== group) continue;
+      endTouch(other);
+      started.delete(other);
+    }
+  };
+
+  const letGo = (pad: number): void => {
+    if (started.delete(pad)) engine?.pads.release(pad);
+    endTouch(pad);
+  };
+
+  /** How long a sound that goes round takes for one round, at the beat's tempo. */
+  const roundSec = (sound: PadSound): number => {
+    const { bpm } = get().project;
+    return (pcmFrames(sound.audio) / sound.audio.sampleRate) * (sound.bpm ? sound.bpm / bpm : 1);
+  };
+
   /** Replace the loop in the active slot, keeping what was there for Undo. */
   const wipe = (loop: StudioLoop): void => {
     const { project } = get();
@@ -222,6 +325,7 @@ export const useStudio = create<StudioState>()((set, get) => {
 
   /** Recording on or off. The click runs with it: an empty loop gives nothing to play along to. */
   const setRecording = (recording: boolean): void => {
+    endTouches();
     takeSlot = null;
     engine?.sequencer.setClick(recording);
     if (get().recording !== recording) set({ recording });
@@ -232,7 +336,7 @@ export const useStudio = create<StudioState>()((set, get) => {
     if (!engine) return;
     const sounds = padSounds(get().project, engine.context.sampleRate);
     sounds.forEach((sound, pad) => {
-      if (sound !== onPads[pad]) engine?.pads.setSound(pad, sound);
+      if (sound !== (onPads[pad] ?? null)) engine?.pads.setSound(pad, sound);
     });
     onPads = sounds;
     if (!get().kitReady) set({ kitReady: true });
@@ -245,6 +349,7 @@ export const useStudio = create<StudioState>()((set, get) => {
     playing: false,
     recording: false,
     queuedSlot: null,
+    bank: 0,
     selectedPad: 0,
     selectedLayer: 0,
     bar: 0,
@@ -254,11 +359,15 @@ export const useStudio = create<StudioState>()((set, get) => {
       if (engine === nextEngine) return;
       engine = nextEngine;
       onPads = [];
+      modesKnown = [];
+      started.clear();
+      touched.clear();
       const { project } = get();
 
       engine.mixer.setPadsLevel(PADS_LEVEL);
       engine.sequencer.setTempo(project.bpm);
       engine.sequencer.setSwing(project.swing);
+      syncModes();
       engine.sequencer.setPattern(mixLoop(activeLoop(project)), 'now');
       engine.sequencer.setClick(get().recording);
       // A queued loop becomes the current one when its bar line arrives.
@@ -271,32 +380,56 @@ export const useStudio = create<StudioState>()((set, get) => {
       dressPads();
     },
 
+    setBank(bank) {
+      if (!Number.isInteger(bank) || bank < 0 || bank >= BANK_COUNT || bank === get().bank) return;
+      set({ bank, selectedPad: bank * BANK_SIZE + (get().selectedPad % BANK_SIZE) });
+    },
+
+    selectPad(pad) {
+      if (Number.isInteger(pad) && pad >= 0 && pad < PAD_COUNT) select(pad);
+    },
+
+    pressPad(pad) {
+      if (!engine) return;
+      const mode = modeOf(pad);
+      if (mode === 'once') {
+        get().hitPad(pad);
+        return;
+      }
+      void engine.resume();
+      select(pad);
+      if (mode === 'loop' && engine.pads.sounding(pad)) {
+        // Also when it was the loop of the beat that had started it.
+        started.add(pad);
+        letGo(pad);
+        return;
+      }
+      endOthers(pad);
+      // Held already, by another finger: it starts again, and what was recorded of it stays.
+      endTouch(pad);
+      engine.pads.trigger(pad);
+      started.add(pad);
+      if (recordHit(pad)) touched.add(pad);
+    },
+
+    releasePad(pad) {
+      if (modeOf(pad) !== 'loop') letGo(pad);
+    },
+
     hitPad(pad) {
       if (!engine) return;
-      void engine.resume();
-      engine.pads.trigger(pad);
-      set({ selectedPad: pad });
-
-      const { recording, playing, queuedSlot } = get();
-      // While a loop change is waiting, the sequencer may already be on the new loop while
-      // this store still points at the old one. A hit then would be written into the wrong
-      // loop, so it is played but not recorded.
-      if (!recording || !playing || queuedSlot !== null) return;
-      const recorded = engine.sequencer.recordHit(pad, RECORDED_VELOCITY);
-      const { project, selectedLayer } = get();
-      const slot = project.activeSlot;
-      const before = project.slots[slot];
-      if (!recorded || !before) return;
-      // The first hit of a recording: keep the loop as it was, every layer, so Undo takes the
-      // whole recording back.
-      if (takeSlot !== slot) {
-        takeSlot = slot;
-        set({ undo: { slot, loop: before } });
+      if (modeOf(pad) === 'loop') {
+        get().pressPad(pad);
+        return;
       }
-      // The hit goes into the chosen layer only; the sequencer carries on with the new mix.
-      replaceActiveLoop(
-        recordIntoLayer(before, selectedLayer, pad, recorded.step, RECORDED_VELOCITY),
-      );
+      void engine.resume();
+      endOthers(pad);
+      engine.pads.trigger(pad);
+      select(pad);
+      if (recordHit(pad) && modeOf(pad) === 'hold') {
+        touched.add(pad);
+        endTouch(pad);
+      }
     },
 
     togglePlay() {
@@ -312,7 +445,11 @@ export const useStudio = create<StudioState>()((set, get) => {
     },
 
     stop() {
+      endTouches();
       engine?.sequencer.stop();
+      // And with it whatever a finger has left going round.
+      for (const pad of started) engine?.pads.release(pad);
+      started.clear();
       setRecording(false);
       set({ playing: false, queuedSlot: null });
     },
@@ -329,9 +466,12 @@ export const useStudio = create<StudioState>()((set, get) => {
     },
 
     selectSlot(slot) {
-      const { project, playing, queuedSlot } = get();
-      const loop = project.slots[slot];
-      if (!engine || !loop) return;
+      const { playing, queuedSlot } = get();
+      if (!engine || !get().project.slots[slot]) return;
+      // What is still held belongs to the loop it began in.
+      endTouches();
+      const { project } = get();
+      const loop = project.slots[slot]!;
 
       if (!playing) {
         update({ activeSlot: slot });
@@ -354,6 +494,7 @@ export const useStudio = create<StudioState>()((set, get) => {
 
     selectLayer(layer) {
       if (!Number.isInteger(layer) || layer < 0 || layer >= LAYER_COUNT) return;
+      endTouches();
       const { project, selectedLayer } = get();
       if (layer !== selectedLayer) {
         set({ selectedLayer: layer });
@@ -378,7 +519,7 @@ export const useStudio = create<StudioState>()((set, get) => {
       const next = toggleLayerStep(loop, selectedLayer, pad, step);
       // No such pad or step: nothing to change, and nothing to select.
       if (next === loop) return;
-      set({ selectedPad: pad });
+      select(pad);
       replaceActiveLoop(next);
     },
 
@@ -389,6 +530,8 @@ export const useStudio = create<StudioState>()((set, get) => {
     setTempo(bpm) {
       engine?.sequencer.setTempo(bpm);
       update({ bpm: engine?.sequencer.bpm ?? bpm });
+      // Sounds that fit the beat are made again when it has settled.
+      dressPads();
     },
 
     setSwing(swing) {
@@ -402,31 +545,46 @@ export const useStudio = create<StudioState>()((set, get) => {
     },
 
     setPad(pad, sound) {
+      get().setPads(new Map([[pad, sound]]));
+    },
+
+    setPads(sounds) {
+      // A touch on one of them ends as what it was.
+      for (const pad of sounds.keys()) endTouch(pad);
       const { project } = get();
-      const next = changePad(project, pad, sound);
+      const next = [...sounds].reduce((beat, [pad, sound]) => changePad(beat, pad, sound), project);
       if (next === project) return;
       keep(next);
+      syncModes();
       dressPads();
     },
 
     soundPad(pad) {
       if (!engine) return;
       void engine.resume();
-      engine.pads.trigger(pad);
+      const sound = onPads[pad];
+      if (!sound?.loop) engine.pads.trigger(pad);
+      // One that is going round already is heard as it is.
+      else if (!engine.pads.sounding(pad)) {
+        engine.pads.trigger(pad, 1, undefined, roundSec(sound));
+      }
     },
 
     resetLoop() {
+      endTouches();
       const { project } = get();
       const factory = factoryLoop(project.activeSlot);
       if (factory && isLoopEdited(project, project.activeSlot)) wipe(factory);
     },
 
     clearLoop() {
+      endTouches();
       const current = activeLoop(get().project);
       if (!isLoopEmpty(current)) wipe(clearLoop(current));
     },
 
     clearLayer() {
+      endTouches();
       const { project, selectedLayer } = get();
       const current = activeLoop(project);
       const layer = current.layers[selectedLayer];
@@ -434,6 +592,7 @@ export const useStudio = create<StudioState>()((set, get) => {
     },
 
     undoLoop() {
+      endTouches();
       const { undo, project } = get();
       if (!undo || undo.slot !== project.activeSlot) return;
       set({ undo: { slot: undo.slot, loop: activeLoop(project) } });
@@ -451,6 +610,7 @@ export const useStudio = create<StudioState>()((set, get) => {
       if (!engine) return;
       engine.sequencer.setTempo(project.bpm);
       engine.sequencer.setSwing(project.swing);
+      syncModes();
       engine.sequencer.setPattern(mixLoop(activeLoop(project)), 'now');
       dressPads();
     },

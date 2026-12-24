@@ -51,7 +51,7 @@ export function maxBeat(bpm: number): number {
 }
 
 /** The takes that clips play, or could play by choosing another layer. */
-export function usedTakes(tracks: Tracks): Set<string> {
+export function clipTakes(tracks: Tracks): Set<string> {
   const used = new Set<string>();
   for (const track of tracks) {
     if (track.kind !== 'audio') continue;
@@ -59,6 +59,15 @@ export function usedTakes(tracks: Tracks): Set<string> {
       used.add(clip.takeId);
       for (const layer of clip.layers ?? []) used.add(layer.takeId);
     }
+  }
+  return used;
+}
+
+/** The takes that the tracks play: in their clips, or as an instrument. */
+export function usedTakes(tracks: Tracks): Set<string> {
+  const used = clipTakes(tracks);
+  for (const track of tracks) {
+    if (track.kind === 'notes' && track.sample) used.add(track.sample.sound.takeId);
   }
   return used;
 }

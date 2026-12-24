@@ -1,10 +1,10 @@
 /**
- * Cutting a pad's sound on a thread of its own. Ten seconds at another pitch
- * take a tablet long enough to make a loop that is playing stumble.
+ * Cutting a pad's sound on a thread of its own. Twelve seconds at another pitch
+ * or length take a tablet long enough to make a loop that is playing stumble.
  */
 import type { PcmAudio } from '@/engine/core/types';
 import type { PadSound } from '@/engine/sampler/types';
-import { cutPad } from './pads';
+import { cutPad, PAD_MARGIN_SEC } from './pads';
 import type { OwnPad } from './types';
 
 export interface PadRequest {
@@ -12,6 +12,8 @@ export interface PadRequest {
   readonly pad: OwnPad;
   readonly audio: PcmAudio;
   readonly sampleRate: number;
+  /** The tempo a sound that fits the beat is to fit. */
+  readonly bpm: number | undefined;
 }
 
 export interface PadReply {
@@ -50,13 +52,16 @@ function startWorker(): Worker | null {
   }
 }
 
-/** The part of a recording that a pad plays, copied out of it. */
-function stretch(pad: OwnPad, audio: PcmAudio): Pick<PadRequest, 'pad' | 'audio'> {
-  const from = Math.max(0, Math.round(pad.startSec * audio.sampleRate));
-  const frames = Math.round(pad.lengthSec * audio.sampleRate);
+/** The part of a recording that a pad plays, copied out of it, with what a loop needs around it. */
+function partFor(pad: OwnPad, audio: PcmAudio): Pick<PadRequest, 'pad' | 'audio'> {
+  const { sampleRate, channels } = audio;
+  const from = Math.max(0, Math.round(pad.startSec * sampleRate));
+  const frames = Math.round(pad.lengthSec * sampleRate);
+  const margin = pad.mode === 'loop' ? Math.ceil(PAD_MARGIN_SEC * sampleRate) + 1 : 0;
+  const start = Math.max(0, from - margin);
   return {
-    pad: { ...pad, startSec: 0 },
-    audio: { ...audio, channels: audio.channels.map((all) => all.slice(from, from + frames)) },
+    pad: { ...pad, startSec: (from - start) / sampleRate },
+    audio: { ...audio, channels: channels.map((all) => all.slice(start, from + frames + margin)) },
   };
 }
 
@@ -65,17 +70,18 @@ export async function cutPadAside(
   pad: OwnPad,
   audio: PcmAudio,
   sampleRate: number,
+  bpm?: number,
 ): Promise<PadSound> {
   if (!unusable) worker ??= startWorker();
   const active = worker;
-  if (!active) return cutPad(pad, audio, sampleRate);
+  if (!active) return cutPad(pad, audio, sampleRate, bpm);
   const sound = await new Promise<PadSound | null>((resolve) => {
     requests += 1;
     const request = requests;
     waiting.set(request, resolve);
     try {
-      const part = stretch(pad, audio);
-      const message: PadRequest = { request, ...part, sampleRate };
+      const part = partFor(pad, audio);
+      const message: PadRequest = { request, ...part, sampleRate, bpm };
       active.postMessage(
         message,
         part.audio.channels.map((samples) => samples.buffer as ArrayBuffer),
@@ -85,5 +91,5 @@ export async function cutPadAside(
       resolve(null);
     }
   });
-  return sound ?? cutPad(pad, audio, sampleRate);
+  return sound ?? cutPad(pad, audio, sampleRate, bpm);
 }

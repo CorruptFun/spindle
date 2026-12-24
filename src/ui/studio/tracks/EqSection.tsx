@@ -1,4 +1,4 @@
-import { EQ_DB, EQ_LOW_CUT_HZ, EQ_MID_HZ, type Equaliser } from '@/engine/fx/types';
+import { EQ_BODY_HZ, EQ_DB, EQ_LOW_CUT_HZ, EQ_MID_HZ, type Equaliser } from '@/engine/fx/types';
 import { acrossOf, curvePath } from './eq-curve';
 import styles from './Mixer.module.css';
 import { Section, SwitchedSection, type EffectProps } from './sheet-parts';
@@ -7,6 +7,7 @@ import { ratios, sayDb, sayHz, startingAtOff } from './tapers';
 
 const LOW_CUT = startingAtOff(ratios(EQ_LOW_CUT_HZ));
 const MID_HZ = ratios(EQ_MID_HZ);
+const BODY_HZ = ratios(EQ_BODY_HZ);
 const BAND = { min: -EQ_DB, max: EQ_DB, step: 0.5, middle: 0, say: sayDb };
 
 /** Lows, middle and highs, each louder or softer. */
@@ -50,7 +51,6 @@ export function PlainEq({ track, change }: EffectProps) {
 export function EqSection({ track, change }: EffectProps) {
   const { eq } = track.effects;
   const turn = (to: Partial<Equaliser>) => change({ eq: to });
-  const named = (part: string) => `${track.name} EQ, ${part}`;
   return (
     <SwitchedSection
       heading="EQ"
@@ -58,6 +58,27 @@ export function EqSection({ track, change }: EffectProps) {
       on={eq.on}
       onChange={(on) => turn({ on })}
     >
+      <EqKnobs of={`${track.name} EQ`} eq={eq} turn={turn} />
+    </SwitchedSection>
+  );
+}
+
+/** The picture and the knobs, for whatever has an equaliser. `of` begins each knob's spoken name. */
+export function EqKnobs({
+  of,
+  eq,
+  turn,
+  body = false,
+}: {
+  of: string;
+  eq: Equaliser;
+  turn: (to: Partial<Equaliser>) => void;
+  /** Also the second band in the middle, lower down. */
+  body?: boolean;
+}) {
+  const named = (part: string) => `${of}, ${part}`;
+  return (
+    <>
       <EqPicture eq={eq} />
       <div>
         <Slide
@@ -75,6 +96,25 @@ export function EqSection({ track, change }: EffectProps) {
           value={eq.lowDb}
           onChange={(lowDb) => turn({ lowDb })}
         />
+        {body && (
+          <>
+            <Slide
+              label="Body"
+              name={named('body')}
+              {...BAND}
+              value={eq.bodyDb}
+              onChange={(bodyDb) => turn({ bodyDb })}
+            />
+            <Slide
+              label="Body frequency"
+              name={named('body frequency')}
+              taper={BODY_HZ}
+              say={sayHz}
+              value={eq.bodyHz}
+              onChange={(bodyHz) => turn({ bodyHz })}
+            />
+          </>
+        )}
         <Slide
           label="Mid"
           name={named('mid')}
@@ -98,7 +138,7 @@ export function EqSection({ track, change }: EffectProps) {
           onChange={(highDb) => turn({ highDb })}
         />
       </div>
-    </SwitchedSection>
+    </>
   );
 }
 

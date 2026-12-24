@@ -14,3 +14,6 @@ export * from './score';
 export * from './document';
 export * from './history';
 export * from './notes';
+export * from './sample';
+export * from './voice';
+export * from './master';

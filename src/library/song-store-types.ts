@@ -1,4 +1,5 @@
 import type { SongDoc, Take } from '@/studio/tracks/types';
+import type { OwnPad } from '@/studio/types';
 
 export interface SongSummary {
   readonly id: string;
@@ -24,6 +25,33 @@ export interface UnfinishedTake {
   readonly place: TakePlace;
 }
 
+/** How a sound is played, whatever it is a recording of. */
+export type SoundSettings = Omit<OwnPad, 'takeId' | 'name' | 'startSec' | 'lengthSec'>;
+
+/** A sound kept outside any song, for all of them. */
+export interface KeptSound extends Omit<Take, 'startSec'> {
+  /**
+   * What is played of its audio. There is hardly more than that: a little on
+   * either side, which one that goes round needs where its end meets its beginning.
+   */
+  readonly startSec: number;
+  readonly lengthSec: number;
+  readonly settings: SoundSettings;
+}
+
+/** Sounds and their audio, kept on the device. They belong to no song, and no song needs them. */
+export interface SoundStore {
+  /** Newest first. */
+  sounds(): Promise<KeptSound[]>;
+  /** All of it, or, when this rejects, none of it. */
+  keepSound(sound: KeptSound, channels: readonly Float32Array[]): Promise<void>;
+  /** Nothing happens for a sound that is not there. */
+  renameSound(id: string, name: string): Promise<void>;
+  deleteSound(id: string): Promise<void>;
+  /** One array per channel. Null when it is not there. */
+  loadSound(id: string): Promise<{ sampleRate: number; channels: Float32Array[] } | null>;
+}
+
 /**
  * Songs and their audio, kept on the device.
  *
@@ -32,7 +60,7 @@ export interface UnfinishedTake {
  * Every method rejects if the device cannot do it; a full device rejects with
  * StoreFullError.
  */
-export interface SongStore {
+export interface SongStore extends SoundStore {
   /** False when things are only remembered until the app is closed. */
   readonly lasting: boolean;
   /** Newest first. */
@@ -54,6 +82,13 @@ export interface SongStore {
   loadTake(id: string): Promise<{ sampleRate: number; channels: Float32Array[] } | null>;
   /** Recordings that were cut short by the app closing. Ones that began since this store opened are not listed. */
   unfinishedTakes(): Promise<UnfinishedTake[]>;
+}
+
+/** Another tab has the songs open with an older version of the app, and would not let go of them. */
+export class OldCopyError extends Error {
+  constructor() {
+    super('An older copy of the app is holding the songs');
+  }
 }
 
 export class StoreFullError extends Error {

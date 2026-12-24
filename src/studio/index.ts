@@ -9,6 +9,7 @@
  * recording, and exporting.
  */
 export * from './types';
+export * from './chop';
 export * from './kits';
 export * from './layers';
 export * from './loops';

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PAD_COUNT } from '@/engine/sampler/types';
 import { MAX_BPM, MAX_SWING, MIN_BPM } from '@/engine/sequencer/types';
 import { KITS } from './kits';
 import {
@@ -47,6 +48,46 @@ describe('defaultProject', () => {
 
   it('fits well inside the size a saved project may have', () => {
     expect(serializeProject(defaultProject()).length).toBeLessThan(50_000);
+  });
+});
+
+describe('the banks of own sounds', () => {
+  const lanesIn = (project: StudioProject): number[] =>
+    (JSON.parse(serializeProject(project)) as StudioProject).slots.flatMap((slot) =>
+      slot.layers.map(({ pattern }) => pattern.lanes.length),
+    );
+
+  it('are not written while nothing is in them, so a beat is saved as it always was', () => {
+    const beat = defaultProject();
+    expect(new Set(lanesIn(beat))).toEqual(new Set([8]));
+    // As it was saved before there were any: opened, it is the same beat, and it is written the same.
+    const back = parseProject(serializeProject(beat))!;
+    expectSameProject(back, beat);
+    expect(back.slots[0]!.layers[0]!.pattern.lanes).toHaveLength(PAD_COUNT);
+    expect(serializeProject(back)).toBe(serializeProject(beat));
+  });
+
+  it('are written as far as they are used, and read back', () => {
+    const slots = [...defaultProject().slots];
+    slots[2] = recordIntoLayer(recordIntoLayer(emptyLoop(1), 1, 17, 3, 0.6), 0, 7, 1, 1);
+    const beat = { ...defaultProject(), slots };
+    expect(lanesIn(beat).slice(8, 12)).toEqual([8, 24, 8, 8]);
+    const back = parseProject(serializeProject(beat))!;
+    expectSameProject(back, beat);
+    expect(back.slots[2]!.layers[1]!.pattern.lanes[17]![3]).toBe(0.6);
+  });
+
+  it('fit with every step of every pad set', () => {
+    const lanes = Array.from({ length: PAD_COUNT }, () =>
+      new Array<number>(32).fill(0.1234567890123),
+    );
+    const layers = Array.from({ length: LAYER_COUNT }, () => ({
+      pattern: { bars: 2 as const, lanes },
+      muted: false,
+    }));
+    const slots = Array.from({ length: SLOT_COUNT }, () => ({ bars: 2 as const, layers }));
+    const beat = { ...defaultProject(), slots };
+    expectSameProject(parseProject(serializeProject(beat))!, beat);
   });
 });
 
@@ -169,7 +210,7 @@ describe('parseProject on hostile input', () => {
     const p = parse({ ...saved(), slots })!;
     const layer = p.slots[0]!.layers[0]!;
     expect(layer.pattern.lanes[0]!.slice(0, 4)).toEqual([1, 1, 0, 0]);
-    expect(layer.pattern.lanes).toHaveLength(8);
+    expect(layer.pattern.lanes).toHaveLength(PAD_COUNT);
     expect(p.slots[0]!.layers).toHaveLength(LAYER_COUNT);
   });
 

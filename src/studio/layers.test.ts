@@ -10,6 +10,7 @@ import {
   loopFromPattern,
   loopsEqual,
   mixLoop,
+  padFamily,
   normalizeLoop,
   otherLayersLane,
   recordIntoLayer,
@@ -96,7 +97,7 @@ describe('mixLoop', () => {
     expect(mix.lanes[KICK]![0]).toBe(1);
   });
 
-  it('is always eight lanes of the loop length', () => {
+  it('is always a lane of the loop length for every pad', () => {
     const mix = mixLoop(emptyLoop(2));
     expect(mix.bars).toBe(2);
     expect(mix.lanes).toHaveLength(PAD_COUNT);
@@ -119,7 +120,7 @@ describe('otherLayersLane', () => {
     for (const [layer, p] of [
       [-1, 0],
       [4, 0],
-      [0, 8],
+      [0, PAD_COUNT],
       [0.5, 0],
     ] as const) {
       const lane = otherLayersLane(twoLayers(), layer, p);
@@ -183,7 +184,7 @@ describe('editing one layer', () => {
       expect(clearLayer(loop, layer)).toBe(loop);
       expect(setLayerMuted(loop, layer, true)).toBe(loop);
     }
-    expect(toggleLayerStep(loop, 0, 8, 0)).toBe(loop);
+    expect(toggleLayerStep(loop, 0, PAD_COUNT, 0)).toBe(loop);
     expect(toggleLayerStep(loop, 0, KICK, 16)).toBe(loop);
     expect(recordIntoLayer(loop, 0, -1, 0, 1)).toBe(loop);
     expect(recordIntoLayer(loop, 0, KICK, 16, 1)).toBe(loop);
@@ -201,6 +202,17 @@ describe('loopsEqual', () => {
     expect(patternsEqual(mixLoop(moved), mixLoop(twoLayers()))).toBe(true);
     expect(loopsEqual(moved, twoLayers())).toBe(false);
     expect(loopsEqual(emptyLoop(1), emptyLoop(2))).toBe(false);
+  });
+});
+
+describe('the pads of own sounds', () => {
+  it('belong to the family of their place, and their hits are kept', () => {
+    expect([0, 8, 9, 27, 31].map(padFamily)).toEqual(['low', 'low', 'snare', 'hat', 'perc']);
+    const pattern = setStep(setStep(emptyPattern(1), KICK, 0, 1), 9, 4, 0.7);
+    const loop = loopFromPattern(pattern);
+    expect(patternsEqual(mixLoop(loop), pattern)).toBe(true);
+    expect(layerFamilies(loop.layers[1]!)).toEqual(['snare']);
+    expect(mixLoop(loop)).toBe(mixLoop(loop));
   });
 });
 

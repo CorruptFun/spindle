@@ -130,12 +130,20 @@ function renamed(song: SongDoc, takeIds: ReadonlyMap<string, string>): SongDoc {
         return {
           ...old,
           ...settings,
+          sample: old.sample && {
+            ...old.sample,
+            sound: { ...old.sample.sound, takeId: takeId(old.sample.sound.takeId) },
+          },
           clips: old.clips.map((clip) => ({ ...fresh(clip), notes: clip.notes.map(fresh) })),
         };
       case 'audio':
         return {
           ...old,
           ...settings,
+          backing: old.backing.map(fresh),
+          pins: Object.fromEntries(
+            Object.entries(old.pins).map(([id, pins]) => [takeId(id), pins.map(fresh)]),
+          ),
           clips: old.clips.map((clip) => ({
             ...fresh(clip),
             takeId: takeId(clip.takeId),

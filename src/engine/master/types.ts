@@ -98,3 +98,11 @@ export interface Loudness {
   /** From its soft parts to its loud ones, in LU. */
   readonly range: number;
 }
+
+/** What the master is doing just now, for a meter. */
+export interface MasterMeter {
+  /** The loudness of the last three seconds, in LUFS, as a file would have it. -Infinity for silence. */
+  readonly shortTerm: number;
+  /** How much the limiter is taking off, in dB from 0 up. */
+  readonly limiting: number;
+}

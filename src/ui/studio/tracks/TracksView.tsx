@@ -8,6 +8,7 @@ import { ClipSheet } from './ClipSheet';
 import { ExportSheet } from './ExportSheet';
 import { InputSheet } from './InputSheet';
 import { LoopsSheet } from './LoopsSheet';
+import { MasterSheet } from './master/MasterSheet';
 import { RecordingsSheet } from './RecordingsSheet';
 import { PianoRoll } from './roll/PianoRoll';
 import { SongsSheet } from './SongsSheet';
@@ -22,7 +23,7 @@ import { useTracksKeys } from './use-tracks-keys';
 import styles from './TracksView.module.css';
 
 export type SheetName =
-  'songs' | 'recordings' | 'input' | 'export' | 'loops' | 'track' | 'clip' | 'add';
+  'songs' | 'recordings' | 'input' | 'export' | 'loops' | 'track' | 'clip' | 'add' | 'master';
 
 /** The Studio's second face: the song on a timeline, to record over, arrange, balance and export. */
 export function TracksView({ mode }: { mode: ModeDefinition }) {
@@ -85,6 +86,7 @@ export function TracksView({ mode }: { mode: ModeDefinition }) {
       <RecordingsSheet open={sheet === 'recordings'} onClose={close} />
       <InputSheet mode={mode} open={sheet === 'input'} onClose={close} />
       <ExportSheet open={sheet === 'export'} onClose={close} />
+      <MasterSheet mode={mode} open={sheet === 'master'} onClose={close} />
       <LoopsSheet open={sheet === 'loops'} onClose={close} />
       <AddTrackSheet open={sheet === 'track'} onClose={close} />
       <AddSheet open={sheet === 'add'} onClose={close} onOpen={setSheet} />

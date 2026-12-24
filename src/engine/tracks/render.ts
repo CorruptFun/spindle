@@ -1,5 +1,6 @@
 import { measureLoop } from '../fx/Echo';
-import { loadCompressorWorklet } from '../fx/TrackCompressor';
+import { needsDynamics } from '../fx/protocol';
+import { loadDynamicsWorklet } from '../fx/TrackDynamics';
 import type { SongSpace } from '../fx/types';
 import { Mixer } from '../mixer/Mixer';
 import { LIMITER_DELAY_SEC } from '../mixer/mix-law';
@@ -13,8 +14,8 @@ export interface SongRender {
   readonly strips: ReadonlyMap<string, StripSettings>;
   readonly space: SongSpace;
   readonly buffers: ReadonlyMap<string, AudioBuffer>;
-  /** Made at `sampleRate`. */
-  readonly kit: readonly PadSound[];
+  /** Made at `sampleRate`, by pad. null for a pad with nothing on it. */
+  readonly kit: readonly (PadSound | null)[];
   readonly sampleRate: number;
   /**
    * False for a track by itself, to be mixed elsewhere: nothing holds it under
@@ -51,7 +52,7 @@ const FADE_SEC = 2;
  */
 export function renderSong(song: SongRender): RenderingSong {
   const { score, strips, space, buffers, kit, sampleRate, limiter = true } = song;
-  const tail = songTailSec(space, strips, score.secPerBeat, score.rides);
+  const tail = songTailSec(space, strips, score.secPerBeat, score.rides, score.ringSec);
   // On a whole frame, so that everything lands where it does without one.
   const warmUp = limiter ? Math.round(WARM_UP_SEC * sampleRate) : 0;
   const startSec = warmUp / sampleRate;
@@ -97,12 +98,11 @@ export function renderSong(song: SongRender): RenderingSong {
     return channels;
   };
 
-  // Both have to be there before the clock starts. Where compressors cannot be had, the song is
-  // written without, as it is played.
+  // Both have to be there before the clock starts. Where gates, compressors and the like cannot be
+  // had, the song is written without, as it is played.
   const heard = [...strips.values()].filter((strip) => strip.audible);
   const waits: Promise<void>[] = [];
-  if (heard.some(({ effects }) => effects.compressor.on))
-    waits.push(loadCompressorWorklet(context));
+  if (heard.some(({ effects }) => needsDynamics(effects))) waits.push(loadDynamicsWorklet(context));
   if (isSentTo('delay', strips, score.rides)) waits.push(measureLoop());
   const done = waits.length > 0 ? Promise.allSettled(waits).then(render) : render();
   return {

@@ -6,6 +6,7 @@ import { BRAND } from '@/config/brand';
 import type { AudioEngine } from '@/engine/AudioEngine';
 import type { DeckId } from '@/engine/core/types';
 import { renderSong, type SongRender } from '@/engine/tracks/render';
+import { renderFinished } from '@/engine/tracks/render-finished';
 import type { SongScore } from '@/engine/tracks/types';
 import { encodeWav } from '@/lib/wav';
 import { zipWriter } from '@/lib/zip';
@@ -337,15 +338,16 @@ export function songFiles(host: SongFilesHost) {
       if (!sound) return false;
       const { song, project, score, strips, buffers } = sound;
       const sampleRate = engine.context.sampleRate;
-      const job = renderSong({
+      const job = renderFinished({
         score,
         strips,
         space: song.space,
         buffers,
         kit: renderPadsAt(project, sampleRate),
         sampleRate,
+        master: song.master,
       });
-      const channels = await host.follow(job);
+      const { channels } = await host.follow(job);
       if (!wanted()) return false;
       const ref = { source: 'local', id: `studio:${song.id}:${Date.now()}` } as const;
       await useBooth.getState().putOnDeck(deck, {

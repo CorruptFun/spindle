@@ -28,7 +28,7 @@ vi.mock('@/analysis/voice-work', () => ({
     if (voice.fails) throw new Error('no memory');
     return {};
   },
-  tuneInBackground: () => new Promise(() => {}),
+  makeInBackground: () => new Promise(() => {}),
 }));
 vi.mock('@/analysis/melody', () => ({ melodyNotes: () => voice.heard as MelodyNote[] }));
 
@@ -90,6 +90,7 @@ async function start(store: MemoryStore = new MemoryStore()) {
     setKit() {},
     clear() {},
     setSpace() {},
+    setMaster() {},
     setCycle: (cycle: SongCycle | null) => void (song.cycle = cycle),
     setClick() {},
     noteOn() {},

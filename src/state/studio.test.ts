@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AudioEngine } from '@/engine/AudioEngine';
+import { PAD_COUNT } from '@/engine/sampler/types';
 import { withStep } from '@/engine/sequencer/core';
 import type { DrumPattern } from '@/engine/sequencer/types';
 import {
@@ -149,7 +150,7 @@ describe('editing a step in the grid', () => {
     const before = loop();
     for (const [badPad, badStep] of [
       [-1, 0],
-      [8, 0],
+      [PAD_COUNT, 0],
       [1.5, 0],
       [0, -1],
       [0, 32],

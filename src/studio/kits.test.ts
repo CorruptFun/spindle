@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PAD_COUNT, type PadSound } from '@/engine/sampler/types';
+import { BANK_SIZE, type PadSound } from '@/engine/sampler/types';
 import { KITS, renderKit } from './kits';
 import { HAT_CHOKE_GROUP, PAD_ROLES } from './types';
 
@@ -45,7 +45,7 @@ describe('KITS', () => {
 
   it('has eight pads in role order with the right families', () => {
     for (const kit of KITS) {
-      expect(kit.pads).toHaveLength(PAD_COUNT);
+      expect(kit.pads).toHaveLength(BANK_SIZE);
       kit.pads.forEach((pad, i) => {
         expect(pad.role).toBe(PAD_ROLES[i]!.role);
         expect(pad.family).toBe(PAD_ROLES[i]!.family);
@@ -64,10 +64,10 @@ describe('KITS', () => {
 });
 
 describe('renderKit', () => {
-  it('renders exactly PAD_COUNT mono sounds at the requested rate', () => {
+  it('renders exactly BANK_SIZE mono sounds at the requested rate', () => {
     for (const kit of KITS) {
       const sounds = kitSounds(kit.id);
-      expect(sounds).toHaveLength(PAD_COUNT);
+      expect(sounds).toHaveLength(BANK_SIZE);
       for (const s of sounds) {
         expect(s.audio.sampleRate).toBe(RATE);
         expect(s.audio.channels).toHaveLength(1);
