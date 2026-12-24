@@ -77,9 +77,21 @@
   color: var(--ink);
 }
 
-@media (max-width: 719px) {
+@media (max-width: 719px), (max-height: 480px) {
   .select {
     width: calc(var(--space-7) + var(--space-4));
+  }
+}
+
+/* A phone on its side: the tools share a line with the tempo. */
+@media (max-height: 480px) {
+  .row {
+    flex: 1 0 auto;
+    gap: var(--space-1);
+  }
+
+  .select {
+    width: calc(var(--space-7) + var(--space-2));
   }
 }
 

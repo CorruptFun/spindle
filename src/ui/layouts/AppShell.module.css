@@ -115,3 +115,14 @@
     display: none;
   }
 }
+
+/* A phone on its side has nothing to give away. */
+@media (max-height: 480px) {
+  .header {
+    padding-block: var(--space-1);
+  }
+
+  .main {
+    padding: var(--space-1);
+  }
+}

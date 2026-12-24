@@ -154,6 +154,8 @@ export interface Take {
   readonly frames: number;
   readonly channels: 1 | 2;
   readonly createdAt: number;
+  /** Where the song began in it: what comes before was the count-in. Missing for files, and for older recordings. */
+  readonly startSec?: number;
 }
 
 export function takeSeconds(take: Take): number {

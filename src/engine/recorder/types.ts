@@ -51,5 +51,7 @@ export interface MicrophoneControl {
 
   /** The input was unplugged, or taken away by the system. It is closed by then. */
   onLost: (() => void) | null;
+  /** Headphones or speakers have come or gone, where the browser tells: hearing yourself may howl from here on. */
+  onOutputsChange: (() => void) | null;
   dispose(): void;
 }

@@ -237,7 +237,7 @@
     var(--ink);
 }
 
-@media (max-width: 719px) {
+@media (max-width: 719px), (max-height: 480px) {
   /* Three keys side by side take the whole width; the meter stands above them beside the name. */
   .head {
     padding-right: 0;

@@ -3,7 +3,11 @@ import { useSyncExternalStore } from 'react';
 /** How much room the Tracks view has: a phone, a tablet, or a screen where everything has its word. */
 export type ScreenSize = 'phone' | 'tablet' | 'wide';
 
-const PHONE = '(max-width: 719px)';
+/**
+ * Either way up. On its side a phone is as wide as a tablet, but with half the
+ * height. Stylesheets write the same words out in full, so change them together.
+ */
+const PHONE = '(max-width: 719px), (max-height: 480px)';
 const WIDE = '(min-width: 1200px)';
 
 function subscribe(onChange: () => void): () => void {

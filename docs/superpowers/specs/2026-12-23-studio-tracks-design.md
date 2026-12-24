@@ -108,8 +108,13 @@ playback and nothing is trimmed in the song. Tempo is locked while recording.
 
 ### Recording
 
-- Each audio track has an arm button; arming one disarms the others. Pressing Record with none
-  armed arms the selected audio track, or makes a new one.
+- **Where a recording goes:** to the chosen track; with the drums or nothing chosen, to the armed
+  one; with none armed either, to a new audio track. Each track but the drums has an arm button
+  that chooses the track and gets it ready; arming one disarms the others, and Record arms the
+  track it records on.
+- **A lit arm button is always where the next recording goes.** So it goes along when another track
+  is chosen or added. Choosing a track never switches the microphone on, though: from an instrument
+  to an audio track the light goes out instead, and Record lights it on the chosen one.
 - The browser's microphone question appears only on the first arm or record. If refused, the app
   says how to allow it and everything else keeps working. The microphone is released as soon as
   nothing is armed, or the person leaves Tracks.
@@ -119,19 +124,22 @@ playback and nothing is trimmed in the song. Tempo is locked while recording.
   count-in is kept with the recording, outside the clip's start edge.
 - An armed track shows its input level. Mono, with the browser's echo cancellation, noise
   suppression and automatic gain off.
-- Hearing yourself is off by default; a switch turns it on, with a line about headphones.
+- Hearing yourself is off by default; a switch turns it on, with a line about headphones. It goes
+  off by itself, with a notice, when headphones or speakers come or go, where the browser tells.
 - Pro adds a choice of input where the browser lists several.
 - **Timing.** The app subtracts the delay the browser reports for output and input. A "Check
   timing" button plays a few clicks through the speaker, listens for them and stores the
   measured correction for that input. If it cannot hear them clearly it says so and changes
   nothing. A correction in milliseconds can also be typed. Kept per device, not per song.
 - **Never lost.** Audio is written to the device every few seconds while recording. After a crash,
-  the next start offers the unfinished recording. If the microphone is unplugged, a call
+  the next start offers the unfinished recording. It goes back where it was made, or on a track of
+  its own if something else is there by then. If the microphone is unplugged, a call
   interrupts, the person leaves the room or changes mode, recording stops and keeps what it has.
 - A take is up to 10 minutes, then stops and is kept. If the device is nearly full, recording
   stops, keeps what it has and says why.
 - Every take stays in the song's **Recordings** list, even when its clip is deleted. From there
-  it can be played, placed at the playhead or deleted for good. Deleting is refused while a clip in this song uses it, or while undo could
+  it can be played, placed at the playhead (from where the song began in it, without the count-in)
+  or deleted for good. Deleting is refused while a clip in this song uses it, or while undo could
   bring such a clip back. The audio itself is erased once no song lists it.
 
 ### Importing
@@ -166,7 +174,10 @@ saved as a download.
 - Audio in use by a song is held in memory. At most 30 minutes of mono (15 of stereo) in one song;
   that is a firm limit. An import or placement that would pass it is refused with a message, and
   a take that reaches it stops and is kept.
-- The app asks the browser for persistent storage when the first recording is made.
+- The app asks the browser for persistent storage once, when there is a recording, an imported file
+  or notes to keep.
+- While recording the screen is kept on, and a new version of the app waits, in every tab, until the
+  recording is over and saved.
 - Any TEMPU code adapted is credited in a third-party notices file with its MIT licence.
 
 ## Testing

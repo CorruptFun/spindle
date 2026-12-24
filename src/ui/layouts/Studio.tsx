@@ -83,8 +83,10 @@ export function Studio({ mode }: { mode: ModeDefinition }) {
   const onTimeline = STUDIO_MODES[mode.id].song && view === 'tracks' && !engineFailed;
 
   // Switching to a mode without the timeline, or to another room, ends what was going on in it.
+  // Coming to the timeline ends the loop of the drum machine, which has no button here.
   useEffect(() => {
     if (!onTimeline) return;
+    useStudio.getState().stop();
     return leave;
   }, [onTimeline, leave]);
 

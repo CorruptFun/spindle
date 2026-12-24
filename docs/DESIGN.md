@@ -37,7 +37,9 @@ first.
    room fits itself into the space: records and pads grow to fill a tablet and shrink for a
    phone. A panel may scroll inside itself where what it holds is longer than any screen, such as
    a song's timeline; the app around it stays still. Anything that can be tapped looks like a
-   button: raised, and it goes down.
+   button: raised, and it goes down. On a phone held sideways, where there is no height for it, a
+   line of tools may run on past the edge and be pushed along, and a room that needs more height
+   than there is scrolls.
 
 8. **The instrument is the screen.** No headlines, explanations or plans on it, and as few
    words as possible. Whatever needs explaining lives behind the ? button, in the guide.

@@ -200,6 +200,27 @@
   font-size: var(--text-m);
 }
 
+/* A phone on its side: every line is a part of the view's own, see TracksView.module.css. */
+@media (max-height: 480px) {
+  .bar {
+    display: contents;
+  }
+
+  .bar .line {
+    flex: 1 0 auto;
+  }
+
+  /* The first holds the song's name, which gives way before anything else does. */
+  .bar .line:first-child {
+    flex: 1 0 var(--song-line);
+    width: 0;
+  }
+
+  .bar[data-size='phone'] .position {
+    min-width: calc(var(--space-7) + var(--space-1));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nudge:active {
     transform: none;

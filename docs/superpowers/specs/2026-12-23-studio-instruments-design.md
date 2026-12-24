@@ -34,7 +34,7 @@ the pedal in recordings, an arpeggiator.
   dragged ones land in it, and notes already there are left alone.
 - **Playing.** The keyboard under the roll plays the track. So do the computer's letter keys (the
   Piano room's layout) while that keyboard is open, and a MIDI keyboard once it is switched on.
-- **Recording notes.** Arm an instrument track, or choose one with nothing armed, and press record:
+- **Recording notes.** Choose an instrument track, or arm one, and press record:
   a count-in, then what is played is kept where it was heard. **Decided:** recording over a note
   clip adds to it rather than replacing it. The microphone is not asked for.
 

@@ -8,7 +8,6 @@
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
-  min-height: 0;
 }
 
 /* The keyboard takes its height from the timeline, not from the notes. */
@@ -68,7 +67,8 @@
   flex: 1 1 0;
   min-height: calc(var(--touch-min) * 2);
   overflow: auto;
-  overscroll-behavior: contain;
+  /* See Timeline.module.css. */
+  overscroll-behavior: contain auto;
   /* One finger scrolls. Two are ours: they zoom. */
   touch-action: pan-x pan-y;
   scroll-padding: var(--space-7) var(--space-5) var(--space-5)
@@ -276,4 +276,55 @@
 .keyboard {
   flex: 1 1 0;
   min-width: 0;
+}
+
+/*
+ * A phone on its side. The tools are one line that is pushed along to reach the
+ * middle of it: the way back and the keyboard stay in sight at its two ends.
+ */
+@media (max-height: 480px) {
+  .tools {
+    flex-wrap: nowrap;
+    gap: var(--space-1);
+    /* Room for the focus ring, which would be cut off at the edge. */
+    margin-block: calc(-1 * var(--space-1));
+    padding-block: var(--space-1);
+    overflow: auto hidden;
+    /* What is brought into view must not end up under either of them. */
+    scroll-padding-inline: calc(var(--touch-min) + var(--space-1));
+    scrollbar-width: none;
+  }
+
+  .tools::-webkit-scrollbar {
+    display: none;
+  }
+
+  .group {
+    flex: none;
+  }
+
+  .group[data-place='end'] {
+    flex: 1 0 auto;
+  }
+
+  .group:first-child > :first-child,
+  .group[data-place='end'] > :last-child {
+    position: sticky;
+    z-index: 1;
+    left: 0;
+    background: var(--panel);
+  }
+
+  .group[data-place='end'] > :last-child {
+    right: 0;
+    left: auto;
+  }
+
+  .velocity {
+    flex: 1 0 calc(var(--touch-min) * 3);
+  }
+
+  .playing {
+    height: calc(var(--touch-min) * 2);
+  }
 }

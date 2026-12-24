@@ -154,6 +154,7 @@ function readTake(value: Fields): Take | null {
   const sampleRate = number(value['sampleRate'], 0, 0, 768_000);
   const frames = Math.floor(number(value['frames'], 0, 0, Number.MAX_SAFE_INTEGER));
   if (id === null || sampleRate < 1 || frames < 1) return null;
+  const startSec = number(value['startSec'], 0, 0, frames / sampleRate);
   return {
     id,
     name: tidyName(String(value['name'] ?? '')) ?? 'Recording',
@@ -162,6 +163,7 @@ function readTake(value: Fields): Take | null {
     frames,
     channels: value['channels'] === 2 ? 2 : 1,
     createdAt: number(value['createdAt'], 0, 0, Number.MAX_SAFE_INTEGER),
+    ...(startSec > 0 && { startSec }),
   };
 }
 

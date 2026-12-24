@@ -266,6 +266,7 @@ class Line {
 /** See MicrophoneControl. Nothing is asked for or loaded until `open`. */
 export class Microphone implements MicrophoneControl {
   onLost: (() => void) | null = null;
+  onOutputsChange: (() => void) | null = null;
 
   private readonly context: AudioContext;
   private readonly monitorOutput: AudioNode;
@@ -276,6 +277,8 @@ export class Microphone implements MicrophoneControl {
   /** What a line that has been closed is still handing over. */
   private flushing: Promise<void> = Promise.resolve();
   private stopMeasuring: (() => void) | null = null;
+  /** The headphones and speakers there were when last looked. Null before that. */
+  private outputs: string | null = null;
 
   constructor(context: AudioContext, monitorOutput: AudioNode) {
     this.context = context;
@@ -316,6 +319,7 @@ export class Microphone implements MicrophoneControl {
     const line = this.line;
     this.line = null;
     if (line) this.flushing = line.close();
+    navigator.mediaDevices?.removeEventListener?.('devicechange', this.checkOutputs);
     if (line || wasOpening) setAudioSession('playback');
   }
 
@@ -412,6 +416,7 @@ export class Microphone implements MicrophoneControl {
 
   dispose(): void {
     this.onLost = null;
+    this.onOutputsChange = null;
     this.close();
   }
 
@@ -441,6 +446,9 @@ export class Microphone implements MicrophoneControl {
       }
       line.onLost = () => void this.lose(line);
       this.line = line;
+      // Which devices there are is only told while the microphone is allowed.
+      navigator.mediaDevices.addEventListener?.('devicechange', this.checkOutputs);
+      this.checkOutputs();
     } catch (error) {
       if (stream) stopTracks(stream);
       // Closed, or overtaken by another open, which has its own say about the session.
@@ -449,6 +457,25 @@ export class Microphone implements MicrophoneControl {
       throw error instanceof MicrophoneError ? error : new MicrophoneError(problemOf(error));
     }
   }
+
+  /** Safari lists no outputs at all: nothing can be told from that, so nothing is said. */
+  private readonly checkOutputs = (): void => {
+    navigator.mediaDevices.enumerateDevices().then(
+      (devices) => {
+        const outputs = devices
+          .filter((device) => device.kind === 'audiooutput')
+          // The browser's own choice is listed by the name 'default': its group says which one that is.
+          .map((device) => `${device.deviceId} ${device.groupId}`)
+          .sort()
+          .join();
+        if (outputs === '' || !this.line) return;
+        const before = this.outputs;
+        this.outputs = outputs;
+        if (before !== null && before !== outputs) this.onOutputsChange?.();
+      },
+      () => undefined,
+    );
+  };
 
   private async lose(line: Line): Promise<void> {
     line.onLost = null;

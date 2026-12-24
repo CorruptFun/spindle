@@ -61,8 +61,10 @@ export function TracksView({ mode }: { mode: ModeDefinition }) {
 
   return (
     <section className={styles.view} data-size={size} aria-label="Tracks" aria-busy={!ready}>
-      <TracksBar size={size} onOpen={setSheet} />
-      {!rollAlone && <ToolRow size={size} onOpen={setSheet} onZoom={zoom} />}
+      <div className={styles.bars} data-one={rollAlone}>
+        <TracksBar size={size} onOpen={setSheet} />
+        {!rollAlone && <ToolRow size={size} onOpen={setSheet} onZoom={zoom} />}
+      </div>
       <Timeline
         ref={timeline}
         size={size}

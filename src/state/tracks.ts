@@ -78,6 +78,7 @@ import {
   trimClipStart,
   undo,
   usedTakes,
+  type Clip,
   type EditContext,
   type History,
   type SongDoc,
@@ -91,6 +92,8 @@ import type { ClipEdit, TracksState } from './tracks-types';
 export type { ClipEdit, RecordingPhase, TracksState } from './tracks-types';
 
 const OPEN_SONG_KEY = `${BRAND.storagePrefix}.studio.song`;
+/** The open song, when the app was put away with changes that may not have reached the library. */
+const UNSAVED_KEY = `${BRAND.storagePrefix}.studio.unsaved`;
 const TIMING_KEY = `${BRAND.storagePrefix}.studio.timing`;
 const SAVE_DELAY_MS = 400;
 /** A tempo being dragged settles for this long before a playing song starts again at the new one. */
@@ -123,6 +126,10 @@ const FULL = 'There is no room left on this device.';
 const TOO_MUCH_AUDIO = `A song can hold ${MAX_SONG_AUDIO_SEC / 60} minutes of recordings (stereo files count double). Remove a clip to make room.`;
 
 const NO_TRACK = 'This song has no room for another track. The sound is in Recordings.';
+const NOT_CONNECTED =
+  'The input you chose is not connected, so the usual one is used. Plug yours in and choose it again to go back to it.';
+const NOT_MONITORED =
+  '“Hear yourself” is off, because the headphones or speakers have changed. Switch it on again once you wear headphones.';
 const NOT_KEPT =
   'This browser is not keeping songs on this device. Export what you want to keep before you close the app.';
 
@@ -153,9 +160,10 @@ interface Session {
 interface Wiring {
   attach: (engine: AudioEngine, microphone: MicrophoneControl) => void;
   load: (store: SongStore) => Promise<void>;
+  rest: () => Promise<boolean>;
 }
 
-/** The two things only the app itself does, kept out of what the screens can see. */
+/** The things only the app itself does, kept out of what the screens can see. */
 let wiring: Wiring;
 let engine: AudioEngine | null = null;
 let microphone: MicrophoneControl | null = null;
@@ -195,6 +203,9 @@ let remindedNotKept = false;
 let leavingUnsaved: string | null = null;
 /** Takes the device refused: in memory until the app closes, or another song is opened. */
 const unstored = new Set<string>();
+/** Takes whose audio is whole on the device, waiting for a song that lists them to be saved. */
+const unlisted = new Set<string>();
+let askedToLast = false;
 
 function notify(message: string): void {
   useBooth.getState().notify(message);
@@ -214,6 +225,24 @@ function write(key: string, value: string): void {
   } catch {
     // Storage can be switched off; it then simply is not remembered.
   }
+}
+
+function forget(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // See write.
+  }
+}
+
+/**
+ * Ask the browser not to clear the songs away when it needs room. Some browsers
+ * put this to the person, so it is asked once, and only with something to keep.
+ */
+function askToLast(): void {
+  if (askedToLast || !store?.lasting) return;
+  askedToLast = true;
+  void navigator.storage?.persist?.().catch(() => false);
 }
 
 function readTimings(): Record<string, number> {
@@ -261,10 +290,11 @@ function join(chunks: readonly Float32Array[], frames: number): Float32Array {
  */
 function withRecording(
   song: SongDoc,
-  take: Take,
+  made: Take,
   place: Omit<TakePlace, 'songId'>,
   bpm: number,
 ): { takes: readonly Take[]; tracks: Tracks; clipId: string; noTrack: boolean } {
+  const take: Take = place.offsetSec > 0 ? { ...made, startSec: place.offsetSec } : made;
   const takes = [...song.takes.filter((known) => known.id !== take.id), take];
   const clipId = newId();
   const lengthSec = takeSeconds(take) - place.offsetSec;
@@ -289,6 +319,25 @@ function withRecording(
     clipId,
     noTrack: false,
   };
+}
+
+/** Whether nothing is there yet where a recording would go. */
+function isFree(song: SongDoc, take: Take, place: TakePlace, bpm: number): boolean {
+  const from = place.startBeat;
+  const to = from + (takeSeconds(take) - place.offsetSec) / secPerBeat(bpm);
+  const track = song.tracks.find((each) => each.id === place.trackId);
+  // Sixteenths are the shortest clips there are: less than a thousandth is only rounding.
+  return !track?.clips.some((clip) => clip.start < to - 1e-3 && clipEnd(clip, bpm) > from + 1e-3);
+}
+
+/** Something the person played, sang or brought in: worth asking to keep for good. */
+function hasOwnMusic(song: SongDoc): boolean {
+  return (
+    song.takes.length > 0 ||
+    song.tracks.some(({ clips }) =>
+      clips.some((clip: Clip) => isNoteClip(clip) && clip.notes.length > 0),
+    )
+  );
 }
 
 function importProblem(error: unknown): string {
@@ -326,17 +375,24 @@ function save(file: Blob, name: string): void {
  * The song's beat (kit, tempo, loops) belongs to useStudio while the song is
  * open, and is put back into the song each time it is saved.
  */
-export const useTracks = create<TracksState>()((set, get) => {
+export const useTracks = create<TracksState>()((set, get, self) => {
   const context = (): EditContext => ({ bpm: beat().bpm, takes: get().song.takes });
   const recordingNow = () => get().recording !== 'off';
 
   // ---- Playing -------------------------------------------------------------
 
+  let tempoTimer: ReturnType<typeof setTimeout> | undefined;
+
   /** Hand the player the song as it is now. */
   const sync = (): void => {
     if (!engine) return;
+    clearTimeout(tempoTimer);
     const { song } = get();
     const project = beat();
+    // The player counts in seconds. At another tempo the same beat is elsewhere, so it starts again from there.
+    const moved = get().playing && !recordingNow() && secPerBeat(project.bpm) !== playerBeatSec;
+    const at = get().readPosition();
+    if (moved) engine.song.stop();
     if (kitInPlayer !== project.kitId) {
       kitInPlayer = project.kitId;
       engine.song.setKit(renderKit(project.kitId, engine.context.sampleRate));
@@ -348,6 +404,7 @@ export const useTracks = create<TracksState>()((set, get) => {
     engine.song.setCycle(
       on ? { startSec: start * playerBeatSec, endSec: end * playerBeatSec } : null,
     );
+    if (moved) playFrom(at);
   };
 
   const stopAudition = (): void => {
@@ -368,8 +425,6 @@ export const useTracks = create<TracksState>()((set, get) => {
     set({ playing: true });
   };
 
-  let tempoTimer: ReturnType<typeof setTimeout> | undefined;
-
   const stopPlaying = (): void => {
     clearTimeout(tempoTimer);
     engine?.song.stop();
@@ -384,12 +439,7 @@ export const useTracks = create<TracksState>()((set, get) => {
     }
     clearTimeout(tempoTimer);
     tempoTimer = setTimeout(() => {
-      if (recordingNow()) return;
-      const at = get().readPosition();
-      const playing = get().playing;
-      if (playing) engine?.song.stop();
-      sync();
-      if (playing) playFrom(at);
+      if (!recordingNow()) sync();
     }, TEMPO_SETTLE_MS);
   };
 
@@ -397,6 +447,10 @@ export const useTracks = create<TracksState>()((set, get) => {
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<void> = Promise.resolve();
+  /** The open song, or its beat, has changed since the device last had all of it. */
+  let unsaved = false;
+  /** What was written down when the app was put away, until the library has it. */
+  let jotted: SongDoc | null = null;
 
   const saveFailed = (error: unknown): void => {
     if (toldAboutSaving) return;
@@ -416,6 +470,13 @@ export const useTracks = create<TracksState>()((set, get) => {
         await store.saveSong(song);
         toldAboutSaving = false;
         leavingUnsaved = null;
+        if (jotted && (jotted === song || jotted.updatedAt < song.updatedAt)) forgetJotted();
+        if (hasOwnMusic(song)) askToLast();
+        for (const { id } of song.takes) {
+          if (!unlisted.delete(id)) continue;
+          // Saved is saved: this is tried again with the next one.
+          await store.finishTake(id).catch(() => unlisted.add(id));
+        }
         set({ songs: await store.songs() });
         return true;
       } catch (error) {
@@ -427,17 +488,50 @@ export const useTracks = create<TracksState>()((set, get) => {
     return result;
   };
 
+  const forgetJotted = (): void => {
+    jotted = null;
+    forget(UNSAVED_KEY);
+  };
+
   const saveNow = (): Promise<boolean> => {
     clearTimeout(saveTimer);
     saveTimer = undefined;
     if (!get().ready) return Promise.resolve(false);
     const song: SongDoc = { ...get().song, beat: beat(), updatedAt: Date.now() };
     set({ song });
-    return saveDoc(song);
+    unsaved = true;
+    return saveDoc(song).then((saved) => {
+      // Unless it has been changed again while it was being written.
+      if (saved && get().song === song && saveTimer === undefined) unsaved = false;
+      return saved;
+    });
+  };
+
+  /** Save until there is nothing left to save: the song can be changed while it is being written. */
+  const saveAll = async (): Promise<boolean> => {
+    do {
+      if (!(await saveNow())) return false;
+    } while (unsaved);
+    return true;
+  };
+
+  /**
+   * The app is being put away or closed, and may never get to finish a save. So
+   * the song is also written where that is done at once. Too slow for every
+   * edit, but this happens once.
+   */
+  const putAway = (): void => {
+    if (!unsaved || !get().ready) return;
+    if (jotted !== null && jotted === get().song && saveTimer === undefined) return;
+    void saveNow();
+    if (!store?.lasting) return;
+    jotted = get().song;
+    write(UNSAVED_KEY, JSON.stringify(jotted));
   };
 
   const saveSoon = (): void => {
     if (!get().ready) return;
+    unsaved = true;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => void saveNow(), SAVE_DELAY_MS);
   };
@@ -636,6 +730,22 @@ export const useTracks = create<TracksState>()((set, get) => {
     closeMicrophone();
   }
 
+  const trackOf = (id: string | null) => get().song.tracks.find((track) => track.id === id);
+
+  /**
+   * The lit record key is where the next recording goes, and that is the chosen
+   * track. So it goes along when another is chosen, unless the microphone would
+   * have to be switched on for it: then it goes out, and Record lights it again.
+   */
+  const moveArm = (): void => {
+    const { armedTrackId, selectedTrackId } = get();
+    if (armedTrackId === null || armedTrackId === selectedTrackId || recordingNow()) return;
+    const chosen = trackOf(selectedTrackId)?.kind;
+    if (chosen === undefined || chosen === 'drums') return;
+    if (chosen === 'notes' || trackOf(armedTrackId)?.kind === 'notes') closeMicrophone();
+    if (chosen === 'notes' || get().armedTrackId !== null) set({ armedTrackId: selectedTrackId });
+  };
+
   /** Open the microphone if it is not. False, and the person has been told why, when it cannot be. */
   const openMicrophone = (): Promise<boolean> => {
     const input = microphone;
@@ -643,10 +753,22 @@ export const useTracks = create<TracksState>()((set, get) => {
     if (opening) return opening;
     if (input.isOpen) return Promise.resolve(true);
     set({ microphone: 'asking' });
-    const attempt: Promise<boolean> = input.open(get().inputId || undefined).then(
+    const { inputId } = get();
+    let instead = false;
+    const opened = input.open(inputId || undefined).catch((error: unknown) => {
+      const gone = error instanceof MicrophoneError && error.problem === 'missing';
+      if (opening !== attempt || !inputId || !gone) throw error;
+      instead = true;
+      return input.open();
+    });
+    const attempt: Promise<boolean> = opened.then(
       () => {
         if (opening !== attempt) return false;
         opening = null;
+        if (instead) {
+          set({ inputId: '' });
+          notify(NOT_CONNECTED);
+        }
         input.setMonitor(get().monitor ? 1 : 0);
         set({ microphone: 'open' });
         showTiming();
@@ -811,8 +933,9 @@ export const useTracks = create<TracksState>()((set, get) => {
     if (!engine || !microphone || !get().ready) return;
     stopPlaying();
     stopAudition();
-    const { armedTrackId: armed, selectedTrackId: selected } = get();
-    const target = get().song.tracks.find((track) => track.id === (armed ?? selected));
+    const chosen = trackOf(get().selectedTrackId);
+    // The drums cannot be recorded on.
+    const target = chosen && chosen.kind !== 'drums' ? chosen : trackOf(get().armedTrackId);
     if (target?.kind === 'notes') {
       startNotes(target.id);
       return;
@@ -834,7 +957,7 @@ export const useTracks = create<TracksState>()((set, get) => {
     await engine.resume();
     if (token !== startToken) return;
 
-    const { song, armedTrackId, selectedTrackId, cursor } = get();
+    const { song, cursor } = get();
     const beatSec = secPerBeat(beat().bpm);
     const room = MAX_SONG_AUDIO_SEC - audioSeconds(song.tracks, song.takes);
     const maxSec = Math.min(MAX_TAKE_SEC, room, MAX_SONG_SEC - cursor * beatSec);
@@ -845,9 +968,8 @@ export const useTracks = create<TracksState>()((set, get) => {
       return giveUp();
     }
 
-    const isAudio = (id: string | null) =>
-      song.tracks.some((track) => track.id === id && track.kind === 'audio');
-    let trackId = [armedTrackId, selectedTrackId].find(isAudio);
+    // The one that was meant when Record was pressed, unless it has gone since.
+    let trackId = trackOf(target?.id ?? null)?.id;
     if (!trackId) {
       const added = addAudioTrack(song.tracks);
       if (added === song.tracks) {
@@ -858,7 +980,7 @@ export const useTracks = create<TracksState>()((set, get) => {
       trackId = added.at(-1)!.id;
     }
 
-    void navigator.storage?.persist?.().catch(() => false);
+    askToLast();
     const { timingMs } = get();
     const roundTrip = timingMs === null ? microphone.reportedRoundTripSec() : timingMs / 1000;
     const current: Session = {
@@ -920,18 +1042,22 @@ export const useTracks = create<TracksState>()((set, get) => {
       return;
     }
     const whole: Take = { ...take, sampleRate: found.sampleRate, frames };
+    // Perhaps it was sung again since: then this one goes on a track of its own.
+    const room = (song: SongDoc, bpm: number): TakePlace =>
+      isFree(song, whole, place, bpm) ? place : { ...place, trackId: '' };
     const other =
       place.songId === get().song.id ? null : parseSong(await store.loadSong(place.songId));
     if (other) {
-      const next = withRecording(other, whole, place, other.beat.bpm);
+      const next = withRecording(other, whole, room(other, other.beat.bpm), other.beat.bpm);
+      unlisted.add(take.id);
       if (!(await saveDoc({ ...other, takes: next.takes, tracks: next.tracks }))) return;
-      await store.finishTake(take.id);
       notify(next.noTrack ? NO_TRACK : `The recording is back in “${other.name}”.`);
       return;
     }
     holdAudio(take.id, found.channels, found.sampleRate);
-    addRecording(whole, place);
-    if (await saveNow()) await store.finishTake(take.id);
+    addRecording(whole, room(get().song, beat().bpm));
+    unlisted.add(take.id);
+    await saveNow();
   };
 
   /** Stop recording and turn what there is into a clip. Safe to call at any moment. */
@@ -983,11 +1109,9 @@ export const useTracks = create<TracksState>()((set, get) => {
         startBeat: current.startBeat,
         offsetSec,
       });
+      if (current.failed === null || kept) unlisted.add(take.id);
+      else unstored.add(take.id);
       const saved = await saveNow();
-      if (saved && (current.failed === null || kept)) {
-        await store?.finishTake(take.id).catch(() => undefined);
-      }
-      if (current.failed !== null && !kept) unstored.add(take.id);
       if (saved && current.failed === null) remindNotKept();
       if (current.failed !== null) {
         notify(
@@ -1023,6 +1147,9 @@ export const useTracks = create<TracksState>()((set, get) => {
     forgetAudio();
     unstored.clear();
     leavingUnsaved = null;
+    unsaved = false;
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
     history = EMPTY_HISTORY;
     closeMicrophone();
     set({
@@ -1049,10 +1176,10 @@ export const useTracks = create<TracksState>()((set, get) => {
    */
   const finishWithSong = async (): Promise<boolean> => {
     await settle();
+    const told = leavingUnsaved === get().song.id;
+    const saved = await saveAll();
     const { song } = get();
-    const saved = await saveNow();
-    if (saved && !song.takes.some((take) => unstored.has(take.id))) return true;
-    if (leavingUnsaved === song.id) return true;
+    if (told || (saved && !song.takes.some((take) => unstored.has(take.id)))) return true;
     leavingUnsaved = song.id;
     notify(
       `“${song.name}” is not all saved on this device. Export it first, or choose again to leave it as it is.`,
@@ -1521,17 +1648,16 @@ export const useTracks = create<TracksState>()((set, get) => {
           if (!editable()) {
             // Clips stay as they are while recording. It can be placed afterwards.
             set({ song: { ...get().song, takes: [...get().song.takes, take] } });
-            if (await saveNow()) await store?.finishTake(take.id);
+            unlisted.add(take.id);
+            await saveNow();
             notify(
               `“${take.name}” is in Recordings, to be placed when you have finished recording.`,
             );
             continue;
           }
           addRecording(take, { trackId: target ?? '', startBeat: at, offsetSec: 0 });
-          if (await saveNow()) {
-            await store?.finishTake(take.id);
-            remindNotKept();
-          }
+          unlisted.add(take.id);
+          if (await saveNow()) remindNotKept();
           // Each file after the first gets a track of its own.
           target = undefined;
         } catch (error) {
@@ -1549,7 +1675,11 @@ export const useTracks = create<TracksState>()((set, get) => {
         notify(TOO_MUCH_AUDIO);
         return;
       }
-      if (cursor * secPerBeat(beat().bpm) + takeSeconds(take) > MAX_SONG_SEC) {
+      // As it was first heard: from where the song began, not from the count-in.
+      const startSec = take.startSec ?? 0;
+      const offsetSec = takeSeconds(take) - startSec < MIN_AUDIO_CLIP_SEC ? 0 : startSec;
+      const lengthSec = takeSeconds(take) - offsetSec;
+      if (cursor * secPerBeat(beat().bpm) + lengthSec > MAX_SONG_SEC) {
         notify('That would run past the longest a song can be. Move the playhead back first.');
         return;
       }
@@ -1560,8 +1690,8 @@ export const useTracks = create<TracksState>()((set, get) => {
         id: newId(),
         start: cursor,
         takeId,
-        offsetSec: 0,
-        lengthSec: takeSeconds(take),
+        offsetSec,
+        lengthSec,
         fadeInSec: 0,
         fadeOutSec: 0,
       };
@@ -1624,10 +1754,13 @@ export const useTracks = create<TracksState>()((set, get) => {
 
     async openSong(id) {
       if (id === get().song.id) return;
-      if (!(await finishWithSong())) return;
       const song = parseSong(await store?.loadSong(id).catch(() => null));
-      if (song) show(song);
-      else notify('That song could not be opened. It has been left as it is.');
+      if (!song) {
+        notify('That song could not be opened. It has been left as it is.');
+        return;
+      }
+      // Last, so that nothing can be changed between saving this one and showing the other.
+      if ((await finishWithSong()) && id !== get().song.id) show(song);
     },
 
     renameSong(name) {
@@ -1658,6 +1791,7 @@ export const useTracks = create<TracksState>()((set, get) => {
         show(next ?? newSong(FIRST_SONG));
         await saveNow();
       }
+      if (jotted?.id === id) forgetJotted();
       try {
         await saving;
         await store?.deleteSong(id);
@@ -1715,6 +1849,7 @@ export const useTracks = create<TracksState>()((set, get) => {
         const job = renderSong({
           score: buildScore(song.tracks, project),
           strips: stripSettings(song.tracks),
+          space: song.space,
           buffers: new Map([...audio].filter(([id]) => used.has(id))),
           kit: renderKit(project.kitId, sampleRate),
           sampleRate,
@@ -1763,12 +1898,21 @@ export const useTracks = create<TracksState>()((set, get) => {
     engine.song.setClick(get().click);
     for (const [id, buffer] of audio) engine.song.setBuffer(id, buffer);
     // A phone call or another app can take the sound away. Keep what was recorded up to then.
+    let interrupted = false;
     engine.context.addEventListener('statechange', () => {
-      if ((session || noteSession) && nextEngine.context.state !== 'running')
-        void finishRecording();
+      if (!(session || noteSession) || nextEngine.context.state === 'running') return;
+      interrupted = session !== null;
+      void finishRecording();
     });
+    microphone.onOutputsChange = () => {
+      if (!get().monitor) return;
+      get().setMonitor(false);
+      notify(NOT_MONITORED);
+    };
     microphone.onLost = () => {
-      const recordingThen = session !== null;
+      // The browser can take a second to say so, and by then the take may be put away already.
+      const recordingThen = session !== null || finishing !== null || interrupted;
+      interrupted = false;
       void finishRecording().then(() => {
         closeMicrophone();
         notify(
@@ -1785,6 +1929,7 @@ export const useTracks = create<TracksState>()((set, get) => {
   async function load(nextStore: SongStore): Promise<void> {
     store = nextStore;
     set({ lasting: store.lasting });
+    if (store.lasting) await takeUpJotted(store);
     const songs = await store.songs();
     set({ songs });
     const lastId = read(OPEN_SONG_KEY);
@@ -1806,6 +1951,49 @@ export const useTracks = create<TracksState>()((set, get) => {
     if (unfinished.length > 0) set({ unfinished });
   }
 
+  /** Put what was written down when the app was last left in the library, if it never got there. */
+  async function takeUpJotted(library: SongStore): Promise<void> {
+    const text = read(UNSAVED_KEY);
+    if (text === null) return;
+    try {
+      const song = parseSong(JSON.parse(text));
+      const known = song && (await library.loadSong(song.id));
+      const kept = parseSong(known);
+      // One that cannot be read was made by a newer version of the app: not to be written over.
+      const older = known === null || (kept !== null && kept.updatedAt <= (song?.updatedAt ?? 0));
+      if (song && older) await library.saveSong(song);
+      forget(UNSAVED_KEY);
+    } catch (error) {
+      // Left where it is, for the next time.
+      console.warn('The latest changes to a song could not be saved:', error);
+    }
+  }
+
+  /**
+   * Resolves once nothing is being recorded or made into a file, and all of the
+   * song is on the device: then the page may be loaded again. To false when it
+   * could not be saved.
+   */
+  async function rest(): Promise<boolean> {
+    const busy = () => recordingNow() || get().exporting;
+    while (busy()) {
+      await new Promise<void>((resolve) => {
+        const stop = self.subscribe(() => {
+          stop();
+          resolve();
+        });
+      });
+    }
+    if (!get().ready || !unsaved) return true;
+    return (await saveAll()) && (!busy() || rest());
+  }
+
+  self.subscribe((now, before) => {
+    if (now.selectedTrackId === before.selectedTrackId && now.recording === before.recording)
+      return;
+    moveArm();
+  });
+
   useStudio.subscribe((now, before) => {
     if (now.project === before.project) return;
     saveSoon();
@@ -1815,17 +2003,23 @@ export const useTracks = create<TracksState>()((set, get) => {
   // An app on a tablet is put away, not closed: keep the last edit when that happens.
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden' && saveTimer !== undefined) void saveNow();
+      if (document.visibilityState === 'hidden') putAway();
+    });
+    window.addEventListener('pagehide', () => {
+      // Notes are nowhere but in memory until they are a clip.
+      finishNotes();
+      putAway();
     });
   }
 
-  wiring = { attach, load };
+  wiring = { attach, load, rest };
   return state;
 });
 
 export const attachTracks: Wiring['attach'] = (nextEngine, nextMicrophone) =>
   wiring.attach(nextEngine, nextMicrophone);
 export const loadSongs: Wiring['load'] = (nextStore) => wiring.load(nextStore);
+export const restSongs: Wiring['rest'] = () => wiring.rest();
 
 /** Resolves to whether this copy of the app is the only one open. It then stays so until it is closed. */
 function onlyCopy(): Promise<boolean> {

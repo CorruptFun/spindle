@@ -1,15 +1,16 @@
 /*
  * The Tracks view fills the room it is given: the transport and the tools take
- * what they need and the timeline gets the rest, scrolling inside itself.
+ * what they need and the timeline gets the rest, scrolling inside itself. When
+ * that would leave less than the timeline or the notes need, the view is as tall
+ * as it has to be and the room scrolls.
  */
 .view {
   position: relative;
   display: flex;
-  flex: 1;
+  flex: 1 0 auto;
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
-  min-height: 0;
   padding: var(--space-3);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-panel);
@@ -21,7 +22,45 @@
   padding: var(--space-1);
 }
 
-/* On a screen too short for everything the timeline keeps room for a ruler and a track. */
-.view > [data-timeline] {
+.bars {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: inherit;
+  min-width: 0;
+}
+
+/* The timeline always has room for its ruler and a track. */
+.view > [data-timeline]:not([data-away='true']) {
   min-height: calc(var(--touch-min) * 4);
+}
+
+/*
+ * A phone on its side: hardly any height, and width to spare. What stands in
+ * lines above each other elsewhere goes side by side here, in as few lines as it
+ * takes. Beside the notes it is a single line, pushed along to reach its end.
+ */
+@media (max-height: 480px) {
+  .bars {
+    --song-line: calc(var(--touch-min) * 5 + var(--space-5));
+    flex-flow: row wrap;
+  }
+
+  .bars[data-one='true'] {
+    --song-line: calc(var(--touch-min) * 6);
+    flex-wrap: nowrap;
+    /* Room for the focus ring, which would be cut off at the edge. */
+    margin-block: calc(-1 * var(--space-1));
+    padding-block: var(--space-1);
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+
+  .bars::-webkit-scrollbar {
+    display: none;
+  }
+
+  .view > [data-timeline]:not([data-away='true']) {
+    min-height: calc(var(--touch-min) * 3);
+  }
 }
