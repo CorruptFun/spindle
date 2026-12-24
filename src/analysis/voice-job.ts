@@ -25,11 +25,14 @@ export type VoiceRequest =
 export type VoiceReply =
   | { readonly request: number; readonly learned: Learned }
   | { readonly request: number; readonly result: VoiceResult }
-  | { readonly request: number; readonly error: string };
+  | { readonly request: number; readonly error: string }
+  /** The worker is there. What happens to it from now on is because of a job. */
+  | { readonly ready: true };
 
-export function voiceSteps(job: VoiceJob): Steps<VoiceResult, Learned> {
+/** With `mayOverwrite` the samples in the job are used up. */
+function voiceSteps(job: VoiceJob, mayOverwrite: boolean): Steps<VoiceResult, Learned> {
   if (job.kind === 'listen') return pitchSteps(job.channels[0], job.sampleRate);
-  return makeSteps(job.channels, job.sampleRate, job.recipe, job.known);
+  return makeSteps(job.channels, job.sampleRate, job.recipe, job.known, mayOverwrite);
 }
 
 interface WorkOptions {
@@ -37,14 +40,20 @@ interface WorkOptions {
   readonly forMs: number;
   readonly onLearn: (learned: Learned) => void;
   readonly stopped: () => boolean;
+  /** The samples in the job belong to nobody else: they are used up, which saves a copy. */
+  readonly mayOverwrite?: boolean;
 }
 
 /** Does a job a little at a time, so that the thread it is on stays awake. Null when it was stopped. */
-export async function workThrough(
-  job: VoiceJob,
+export function workThrough(job: VoiceJob, options: WorkOptions): Promise<VoiceResult | null> {
+  // Without the job itself, so that what is used up of it can go while the rest is done.
+  return goThrough(voiceSteps(job, options.mayOverwrite ?? false), options);
+}
+
+async function goThrough(
+  steps: Steps<VoiceResult, Learned>,
   { forMs, onLearn, stopped }: WorkOptions,
 ): Promise<VoiceResult | null> {
-  const steps = voiceSteps(job);
   for (;;) {
     const until = performance.now() + forMs;
     do {
@@ -73,9 +82,10 @@ export function voiceServer(
     const { request, job } = message;
     workThrough(job, {
       forMs: WORKER_MS,
-      // Copied, not moved: it is still needed here.
-      onLearn: (learned) => post({ request, learned }, []),
+      // The recording is large, and done with here. The pitch is small, and still needed.
+      onLearn: (learned) => post({ request, learned }, buffersOf(learned.bare ?? [])),
       stopped: () => cancelled.delete(request),
+      mayOverwrite: true,
     })
       // Moved, not copied: the page takes the samples over.
       .then((result) => result && post({ request, result }, buffersOf(result)))
@@ -84,7 +94,7 @@ export function voiceServer(
 }
 
 /** What can be moved to another thread rather than copied. */
-export function buffersOf(result: VoiceResult): ArrayBuffer[] {
-  const arrays = Array.isArray(result) ? result : [result.hz, result.level];
+export function buffersOf(result: VoiceResult | readonly Float32Array[]): ArrayBuffer[] {
+  const arrays = 'hz' in result ? [result.hz, result.level] : result;
   return arrays.map((array) => array.buffer as ArrayBuffer);
 }

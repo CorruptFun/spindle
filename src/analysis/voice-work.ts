@@ -12,16 +12,24 @@ let worker: Worker | null = null;
 /** The worker could not start or crashed; do the work on this thread from now on. */
 let workerUnusable = typeof Worker === 'undefined';
 let nextRequest = 1;
-type Answer = Exclude<VoiceReply, { learned: Learned }>;
+type Answer = Exclude<VoiceReply, { learned: Learned } | { ready: true }>;
+/** What became of a job: null when there is no worker, 'died' when the job was too much for it. */
+type Outcome = Answer | 'died' | null;
 /** The job the worker is on. */
 let waiting: {
   readonly request: number;
   readonly onLearn: (learned: Learned) => void;
-  /** null as an answer: there is no worker any more. */
-  readonly settle: (reply: Answer | null) => void;
+  readonly settle: (reply: Outcome) => void;
 } | null = null;
 /** The end of the queue. */
 let queue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Longer than this, in seconds of one channel, a job is not tried on the page
+ * after the worker could not do it. It would take as much memory again, and a
+ * tablet closes the page for that.
+ */
+const LONG_SEC = 120;
 
 /** Where there is no worker, the page stops for no longer than this at a time. */
 const PAGE_MS = 10;
@@ -38,14 +46,18 @@ export interface WorkOptions {
 function startWorker(): Worker | null {
   try {
     const started = new Worker(new URL('./voice.worker.ts', import.meta.url), { type: 'module' });
+    let isReady = false;
     const giveUp = (): void => {
-      workerUnusable = true;
+      // One that got going was brought down by its job. The next job gets another.
+      if (!isReady) workerUnusable = true;
       worker = null;
       started.terminate();
-      // Whoever was waiting falls back to this thread.
-      settle(null);
+      // Whoever was waiting falls back to this thread, if that will do.
+      settle(isReady ? 'died' : null);
     };
     started.onmessage = ({ data }: MessageEvent<VoiceReply>) => {
+      isReady = true;
+      if ('ready' in data) return;
       // Out of a job that is not wanted any more.
       if (data.request !== waiting?.request) return;
       if ('learned' in data) waiting.onLearn(data.learned);
@@ -60,7 +72,7 @@ function startWorker(): Worker | null {
   }
 }
 
-function settle(reply: Answer | null): void {
+function settle(reply: Outcome): void {
   const current = waiting;
   waiting = null;
   current?.settle(reply);
@@ -68,12 +80,12 @@ function settle(reply: Answer | null): void {
 
 const cancelled = () => new Error('The work was not wanted any more');
 
-/** Has the worker do a job. null when there is no worker to do it. */
+/** Has the worker do a job. */
 async function askWorker(
   job: VoiceJob,
   onLearn: (learned: Learned) => void,
   signal: AbortSignal | undefined,
-): Promise<Answer | null> {
+): Promise<Outcome> {
   if (!workerUnusable) worker ??= startWorker();
   const active = worker;
   if (!active) return null;
@@ -110,8 +122,8 @@ async function askWorker(
           : { ...job, channels };
       active.postMessage({ request, job: sent as VoiceJob } satisfies VoiceRequest, moved);
     } catch {
-      // Not enough memory for the copy: without one it may still work.
-      settle(null);
+      // Not enough memory for the copy.
+      settle('died');
     }
   });
 }
@@ -131,7 +143,10 @@ async function perform(
     onLearn?.(learned);
   };
   const reply = await askWorker(job, learn, signal);
-  if (reply) {
+  if (reply === 'died') {
+    const seconds = frames.reduce((sum, length) => sum + length, 0) / job.sampleRate;
+    if (seconds > LONG_SEC) throw new Error('There was not enough memory for the work');
+  } else if (reply) {
     if ('error' in reply) throw new Error(reply.error);
     return reply.result;
   }

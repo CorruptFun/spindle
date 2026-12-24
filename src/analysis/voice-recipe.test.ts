@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanVoice } from './clean';
 import { detectPitch } from './pitch';
 import { hzOf, levelDb, mean, pitchLine } from './test-measure';
@@ -117,5 +117,61 @@ describe('makeVoice', () => {
       expect(out.length).toBe(voice.length);
       expect(out.every(Number.isFinite)).toBe(true);
     }
+  });
+});
+
+describe('a long recording', () => {
+  const RATE = 48_000;
+  const long = sing({
+    sampleRate: RATE,
+    seconds: 12,
+    midi: (sec) => (sec % 4 < 3.2 ? 57.3 + 2 * Math.floor((sec % 12) / 4) : null),
+    mouth: AH,
+    breath: 0.03,
+  });
+  addNoise(long, 0.002);
+  const recipe: VoiceRecipe = {
+    clean: 0.7,
+    tune: { ...UNTUNED, strength: 1, speedMs: 30 },
+    backing: { parts: [ABOVE, { ...ABOVE, steps: 0, pan: 0.4, seed: 4 }], notes: C_MAJOR },
+  };
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is made with few copies of it, in its own place when it may be', () => {
+    const whole = makeVoice([long], RATE, recipe);
+    let copies = 0;
+    vi.stubGlobal(
+      'Float32Array',
+      class extends Float32Array {
+        constructor(...given: ConstructorParameters<typeof Float32Array>) {
+          super(...given);
+          if (this.length >= long.length) copies += 1;
+        }
+      },
+    );
+    // By their samples: these are of the class above.
+    const farthest = (made: readonly Float32Array[]) =>
+      made.map((side, c) =>
+        side.reduce((most, x, i) => Math.max(most, Math.abs(x - whole[c]![i]!)), 0),
+      );
+    const own = new Float32Array(long);
+    copies = 0;
+    const known: { -readonly [K in keyof Learned]: Learned[K] } = {};
+    const steps = makeSteps([own], RATE, recipe, {}, true);
+    let step = steps.next();
+    for (; !step.done; step = steps.next()) Object.assign(known, step.value);
+    // What is left without the noise, and the other side.
+    expect(copies).toBe(2);
+    expect(step.value[0]).toBe(own);
+    expect(farthest(step.value)).toEqual([0, 0]);
+
+    // Once it is known, there is nothing left to be made.
+    const second = new Float32Array(long);
+    copies = 0;
+    const again = makeSteps([second], RATE, recipe, known, true);
+    for (step = again.next(); !step.done; step = again.next());
+    expect(copies).toBe(0);
+    expect(farthest(step.value)).toEqual([0, 0]);
   });
 });

@@ -137,6 +137,8 @@ function chooseSource(
   return best;
 }
 
+const taps = new Float64Array(2 * TAPS);
+
 /** Adds the sound around `mark` to the output around `place`, fading in before it and out after it. */
 function addPeriod(
   input: Float32Array,
@@ -152,7 +154,6 @@ function addPeriod(
   const whole = Math.floor(offset);
   const part = offset - whole;
   // Reads between two samples: a windowed sinc, which is the sample itself when there is no part.
-  const taps = new Float64Array(2 * TAPS);
   const sine = Math.sin(Math.PI * part) / Math.PI;
   let sum = 0;
   for (let t = 0; t < taps.length; t += 1) {

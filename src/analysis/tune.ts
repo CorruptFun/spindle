@@ -1,10 +1,10 @@
 import { findStretches } from './melody';
 import { followNotes } from './note-path';
-import { layPeriods, readersFor } from './overlap-add';
+import { layVoices } from './lay-voices';
 import { calmLine, evenOut, placeParts, type Part } from './pitch-plan';
 import type { PitchTrack } from './pitch';
 import { finish, type Steps } from './steps';
-import { takeApart, withoutGaps, type SungRun, type SungVoice } from './sung-voice';
+import { silenceGaps, takeApart, type SungRun, type SungVoice } from './sung-voice';
 
 /** A stretch of the recording that belongs on a certain pitch. */
 export interface PinnedNote {
@@ -52,10 +52,6 @@ export const MOST_MOVED = 24;
 const LEFT_OVER_SEC = 0.08;
 /** How long the way from a pinned note to the next one takes, on each side of the join. */
 const GLIDE_SEC = { least: 0.012, most: 0.06, perSpeed: 0.45 } as const;
-/** How far out of tune a run may be so that it ends in step with the sound after it, in cents. */
-const MOST_BEND = 4;
-/** The same where the pitch was asked for exactly. */
-const EXACT_BEND = 1;
 
 /**
  * Pulls a voice onto the notes of a scale and keeps its character.
@@ -75,19 +71,12 @@ export function tuneVoice(
   settings: TuneSettings,
 ): Float32Array[] {
   const tidy = tidySettings(settings);
-  if (leavesAlone(tidy)) return channels.map((channel) => channel.slice());
-  return finish(tuneSteps(channels.map(withoutGaps), sampleRate, pitch, tidy));
-}
-
-function* tuneSteps(
-  sung: readonly Float32Array[],
-  sampleRate: number,
-  pitch: PitchTrack,
-  settings: TuneSettings,
-): Steps<Float32Array[]> {
-  const voice = yield* takeApart(sung, sampleRate, pitch);
-  if (!voice) return sung.map((channel) => channel.slice());
-  return yield* layTuned(sung, voice, yield* planLead(voice, settings), settings);
+  const sung = channels.map((channel) => channel.slice());
+  if (leavesAlone(tidy)) return sung;
+  sung.forEach(silenceGaps);
+  const voice = finish(takeApart(sung, sampleRate, pitch));
+  if (!voice) return sung;
+  return finish(layVoices(sung, voice, finish(planLead(voice, tidy)), tidy.formant));
 }
 
 /** The same settings with nothing in them that makes no sense. */
@@ -245,30 +234,4 @@ function goalsOf(
     }
     return goals;
   });
-}
-
-/** The recording with its voice laid down again as planned. */
-export function* layTuned(
-  sung: readonly Float32Array[],
-  voice: SungVoice,
-  plans: readonly RunPlan[],
-  settings: Pick<TuneSettings, 'formant'>,
-): Steps<Float32Array[]> {
-  const out = sung.map((channel) => channel.slice());
-  yield;
-  const readers = readersFor(settings.formant);
-  for (let r = 0; r < plans.length; r += 1) {
-    const { by, exact } = plans[r]!;
-    if (!readers && by.every((x) => x === 0)) continue;
-    yield* layPeriods(sung, out, voice.runs[r]!.marks, ratiosOf(by), voice.sampleRate, {
-      readers,
-      mostBend: exact ? EXACT_BEND : MOST_BEND,
-    });
-  }
-  return out;
-}
-
-/** How much faster each period has to come. */
-export function ratiosOf(by: Float64Array): Float64Array {
-  return by.map((semitones) => 2 ** (semitones / 12));
 }

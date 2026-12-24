@@ -20,6 +20,8 @@ class FakeWorker {
   static made: FakeWorker[] = [];
   /** Something other than the real work. */
   static instead: ((request: number) => VoiceReply | 'crash' | null) | null = null;
+  /** Whether it gets as far as saying that it is there. */
+  static starts = false;
 
   onmessage: ((event: { data: VoiceReply }) => void) | null = null;
   onerror: (() => void) | null = null;
@@ -33,6 +35,7 @@ class FakeWorker {
 
   constructor() {
     FakeWorker.made.push(this);
+    if (FakeWorker.starts) setTimeout(() => this.answer({ ready: true }), 0);
   }
 
   postMessage(message: VoiceRequest, transfer: ArrayBuffer[] = []): void {
@@ -71,6 +74,7 @@ async function load() {
 beforeEach(() => {
   FakeWorker.made = [];
   FakeWorker.instead = null;
+  FakeWorker.starts = false;
   vi.stubGlobal('Worker', FakeWorker);
 });
 
@@ -173,6 +177,41 @@ describe('voice-work', () => {
     expect(FakeWorker.made.length).toBe(1);
     expect(FakeWorker.made[0]!.terminated).toBe(true);
     expect(FakeWorker.made[0]!.received.length).toBe(1);
+  });
+
+  it('gives up a long job that brought the worker down, and has another for the next', async () => {
+    const { listenForPitch, makeInBackground } = await load();
+    FakeWorker.starts = true;
+    FakeWorker.instead = () => 'crash';
+    const long = new Float32Array(RATE * 130);
+    long.set(voice);
+    const learned = vi.fn();
+    await expect(makeInBackground([long], RATE, CLEANED, { onLearn: learned })).rejects.toThrow(
+      'memory',
+    );
+    await expect(listenForPitch(long, RATE)).rejects.toThrow('memory');
+    // It was not tried again on the page.
+    expect(learned).not.toHaveBeenCalled();
+    expect(long.length).toBe(RATE * 130);
+    expect(FakeWorker.made.map(({ terminated }) => terminated)).toEqual([true, true]);
+
+    // A short one is still done here.
+    expect(await listenForPitch(voice, RATE)).toEqual(pitch);
+    FakeWorker.instead = null;
+    expect(await listenForPitch(voice, RATE)).toEqual(pitch);
+    expect(FakeWorker.made.length).toBe(4);
+    expect(FakeWorker.made[3]!.answered.length).toBeGreaterThan(1);
+  });
+
+  it('gives up a long job that there is no memory to send, but not a short one', async () => {
+    const { listenForPitch } = await load();
+    const send = vi.spyOn(FakeWorker.prototype, 'postMessage').mockImplementation(() => {
+      throw new RangeError('Array buffer allocation failed');
+    });
+    await expect(listenForPitch(new Float32Array(RATE * 130), RATE)).rejects.toThrow('memory');
+    expect(await listenForPitch(voice, RATE)).toEqual(pitch);
+    send.mockRestore();
+    expect(await listenForPitch(voice, RATE)).toEqual(pitch);
   });
 
   it('works where there is no worker, or it may not start', async () => {

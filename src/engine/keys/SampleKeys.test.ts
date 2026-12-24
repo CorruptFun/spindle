@@ -183,6 +183,19 @@ describe('SampleKeys', () => {
     expect(keys.noteOn(72, 1, 11, 1.5)).toBeNull();
   });
 
+  it('does not jump to its full level when it is ended while it still comes in', () => {
+    const { keys, gate } = setUp({ held: true, loop: true });
+    keys.noteOn(60, 1, 11);
+    // It takes 3 ms to come in, and the same key is struck again after 1.
+    const first = gate();
+    keys.noteOn(60, 1, 11.001);
+    expect(first.events).toEqual([
+      { type: 'set', value: 0, at: 11 },
+      { type: 'ramp', value: expect.closeTo(1 / 3, 5), at: 11.001 },
+      { type: 'ramp', value: 0, at: expect.closeTo(11.031, 6) },
+    ]);
+  });
+
   it('finds its place in a sound that goes round', () => {
     const { keys, sources } = setUp({ held: true, loop: true });
     keys.noteOn(60, 1, 11, 5);

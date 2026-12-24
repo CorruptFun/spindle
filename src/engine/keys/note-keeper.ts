@@ -33,6 +33,8 @@ export interface SoundingNote extends StruckNote {
   /** At `level` while the note lives; faded to 0 to end it. */
   readonly gate: GainNode;
   readonly level: number;
+  /** How long the gate takes to open, in a straight line from the start. 0 when it stands open. */
+  readonly riseSec: number;
   readonly sources: readonly AudioScheduledSourceNode[];
   readonly nodes: readonly AudioNode[];
 }
@@ -177,7 +179,13 @@ export class NoteKeeper {
     }
     note.releaseAt = at;
     note.endsAt = at + overSec;
-    gain.setValueAtTime(note.level, at);
+    if (at < note.start + note.riseSec) {
+      // Still on its way in: that ends here.
+      gain.cancelScheduledValues(at);
+      gain.linearRampToValueAtTime((note.level * (at - note.start)) / note.riseSec, at);
+    } else {
+      gain.setValueAtTime(note.level, at);
+    }
     gain.linearRampToValueAtTime(0, at + overSec);
     stop(note, at + overSec);
   }
