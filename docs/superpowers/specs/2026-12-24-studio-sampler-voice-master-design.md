@@ -1,6 +1,6 @@
 # Studio: sampler, voices and mastering
 
-Date: 2026-12-24. Status: approved, being built.
+Date: 2026-12-24. Status: built, waiting on ears and real devices.
 
 ## Why
 
