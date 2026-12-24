@@ -64,7 +64,7 @@ function minBeats(clip: Clip, bpm: number): number {
 }
 
 /** Fades never cross, however short the clip has become. */
-function fitFades(clip: AudioClip): AudioClip {
+export function fitFades(clip: AudioClip): AudioClip {
   const fadeInSec = clamp(clip.fadeInSec, 0, clip.lengthSec);
   const fadeOutSec = clamp(clip.fadeOutSec, 0, clip.lengthSec - fadeInSec);
   return fadeInSec === clip.fadeInSec && fadeOutSec === clip.fadeOutSec
@@ -85,12 +85,15 @@ function cut(clip: Clip, from: number, to: number, bpm: number): Clip | null {
     return { ...clip, start: a, length: b - a, offset: wrapOffset(clip.offset + a - clip.start) };
   }
   const beat = secPerBeat(bpm);
+  const { blend, ...rest } = clip;
+  const atStart = a <= clip.start + EPSILON;
   return fitFades({
-    ...clip,
+    ...rest,
+    ...(atStart && blend && { blend }),
     start: a,
     offsetSec: clip.offsetSec + (a - clip.start) * beat,
     lengthSec: (b - a) * beat,
-    fadeInSec: a > clip.start + EPSILON ? 0 : clip.fadeInSec,
+    fadeInSec: atStart ? clip.fadeInSec : 0,
     fadeOutSec: b < end - EPSILON ? 0 : clip.fadeOutSec,
   });
 }
@@ -299,11 +302,10 @@ export function fadeClip(
   if (!found || !isAudioClip(found.clip)) return tracks;
   const { clip, track } = found;
   // The fade being dragged stops where the other one begins.
-  const next: AudioClip = {
-    ...clip,
-    fadeInSec: clamp(fades.fadeInSec ?? clip.fadeInSec, 0, clip.lengthSec - clip.fadeOutSec),
-    fadeOutSec: clamp(fades.fadeOutSec ?? clip.fadeOutSec, 0, clip.lengthSec - clip.fadeInSec),
-  };
+  const other = fades.fadeOutSec === undefined ? clip.fadeOutSec : 0;
+  const fadeInSec = clamp(fades.fadeInSec ?? clip.fadeInSec, 0, clip.lengthSec - other);
+  const fadeOutSec = clamp(fades.fadeOutSec ?? clip.fadeOutSec, 0, clip.lengthSec - fadeInSec);
+  const next: AudioClip = { ...clip, fadeInSec, fadeOutSec };
   if (next.fadeInSec === clip.fadeInSec && next.fadeOutSec === clip.fadeOutSec) return tracks;
   return mapTrack(tracks, track.id, (owner) =>
     withClips(
@@ -345,6 +347,9 @@ export function splitClip(
   const beat = isDrumClip(clip) ? toStep(at) : at;
   const end = clipEnd(clip, context.bpm);
   if (beat <= clip.start || beat >= end) return tracks;
+  // After a tempo change a clip may run on, unheard, under the one behind it.
+  const next = track.clips[track.clips.findIndex((other) => other.id === clipId) + 1];
+  if (next && beat >= next.start) return tracks;
   const first = cut(clip, clip.start, beat, context.bpm);
   const second = cut(clip, beat, end, context.bpm);
   if (!first || !second) return tracks;
@@ -369,7 +374,15 @@ export function duplicateClip(
   if (!found) return tracks;
   const start = clipEnd(found.clip, context.bpm);
   if (start + clipBeats(found.clip, context.bpm) > maxBeat(context.bpm) + EPSILON) return tracks;
-  return placeClip(tracks, found.track.id, { ...found.clip, id, start }, context);
+  return placeClip(tracks, found.track.id, { ...unrelated(found.clip), id, start }, context);
+}
+
+/** A copy whose layers have names of their own: choosing among them leaves the original alone. */
+function unrelated(clip: Clip): Clip {
+  if (!isAudioClip(clip)) return clip;
+  const { layers, blend, ...rest } = clip;
+  if (!layers && !blend) return clip;
+  return { ...rest, ...(layers && { layers: layers.map((each) => ({ ...each, id: newId() })) }) };
 }
 
 /** A loop on the drum track, once through, at a beat or after everything else there. */

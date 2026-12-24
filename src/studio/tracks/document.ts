@@ -1,7 +1,9 @@
 /** Making songs, and reading them back from the device. */
 import { clamp } from '@/lib/audio-math';
+import { changePad } from '../pads';
 import { defaultProject, parseProject } from '../project';
 import { SLOT_COUNT, type StudioProject } from '../types';
+import { repairLayers } from './comp';
 import { tidyName } from './edit';
 import {
   COMPRESSOR_RANGE,
@@ -26,6 +28,7 @@ import {
   MAX_ADDED_TRACKS,
   MAX_CLIP_NOTES,
   MAX_LINE_POINTS,
+  MAX_TUNING_MS,
   MIN_NOTE_BEATS,
   NO_TUNING,
   type Automation,
@@ -64,6 +67,15 @@ function drumTrack(clips: readonly DrumClip[]): DrumTrack {
   };
 }
 
+/** A beat without the pads whose recordings the song does not have: they play the kit's sound again. */
+function withPadsFrom(beat: StudioProject, takes: readonly Take[]): StudioProject {
+  let kept = beat;
+  beat.pads?.forEach((pad, index) => {
+    if (pad && !takes.some((take) => take.id === pad.takeId)) kept = changePad(kept, index, null);
+  });
+  return kept;
+}
+
 function songWith(name: string, beat: StudioProject, clips: readonly DrumClip[]): SongDoc {
   const now = Date.now();
   return {
@@ -72,7 +84,7 @@ function songWith(name: string, beat: StudioProject, clips: readonly DrumClip[])
     name,
     createdAt: now,
     updatedAt: now,
-    beat: { ...beat, song: [] },
+    beat: { ...withPadsFrom(beat, []), song: [] },
     tracks: [drumTrack(clips)],
     cycle: DEFAULT_CYCLE,
     scale: null,
@@ -168,21 +180,11 @@ function readDrumClip(value: Fields): DrumClip | null {
   };
 }
 
-/** A clip's layers, if there is still a choice among them. The one that is heard has to be there. */
-function readLayers(
-  value: unknown,
-  heard: string,
-  takes: ReadonlyMap<string, Take>,
-): ClipLayer[] | null {
-  const layers = list(value).flatMap((entry): ClipLayer[] => {
-    const takeId = text(entry['takeId']);
-    if (takeId === null || !takes.has(takeId)) return [];
-    const shiftSec = number(entry['shiftSec'], 0, -1e6, 1e6);
-    return [{ id: text(entry['id']) ?? newId(), takeId, shiftSec }];
-  });
-  if (layers.length < 2) return null;
-  const known = layers.some((layer) => layer.takeId === heard && Math.abs(layer.shiftSec) < 1e-6);
-  return known ? layers : [{ id: newId(), takeId: heard, shiftSec: 0 }, ...layers];
+function readLayer(value: Fields, takes: ReadonlyMap<string, Take>): ClipLayer | null {
+  const takeId = text(value['takeId']);
+  if (takeId === null || !takes.has(takeId)) return null;
+  const shiftSec = number(value['shiftSec'], 0, -1e6, 1e6);
+  return { id: text(value['id']) ?? newId(), takeId, shiftSec };
 }
 
 function readAudioClip(value: Fields, takes: ReadonlyMap<string, Take>): AudioClip | null {
@@ -193,7 +195,8 @@ function readAudioClip(value: Fields, takes: ReadonlyMap<string, Take>): AudioCl
   const lengthSec = number(value['lengthSec'], 0, 0, whole - offsetSec);
   if (lengthSec <= 0) return null;
   const fadeInSec = number(value['fadeInSec'], 0, 0, lengthSec);
-  const layers = readLayers(value['layers'], take.id, takes);
+  const saved = list(value['layers']).flatMap((layer) => readLayer(layer, takes) ?? []);
+  const layers = repairLayers(saved, take.id);
   return {
     id: text(value['id']) ?? newId(),
     start: number(value['start'], 0, 0, 1e6),
@@ -203,6 +206,7 @@ function readAudioClip(value: Fields, takes: ReadonlyMap<string, Take>): AudioCl
     fadeInSec,
     fadeOutSec: number(value['fadeOutSec'], 0, 0, lengthSec - fadeInSec),
     ...(layers && { layers }),
+    ...(value['blend'] === true && { blend: true }),
   };
 }
 
@@ -286,8 +290,8 @@ function readAutomation(value: unknown): Automation {
     const points = list(saved?.[param])
       .flatMap((point): AutomationPoint[] => {
         const beat = number(point['beat'], -1, -1, 1e6);
-        if (beat < 0 || typeof point['value'] !== 'number') return [];
-        const height = number(point['value'], 0, param === 'pan' ? -1 : 0, 1);
+        const height = number(point['value'], NaN, param === 'pan' ? -1 : 0, 1);
+        if (beat < 0 || Number.isNaN(height)) return [];
         return [{ id: text(point['id']) ?? newId(), beat, value: height }];
       })
       .sort((a, b) => a.beat - b.beat)
@@ -302,7 +306,7 @@ function readTuning(value: unknown): Tuning {
   return {
     on: saved?.['on'] === true,
     strength: number(saved?.['strength'], NO_TUNING.strength, 0, 1),
-    speedMs: number(saved?.['speedMs'], NO_TUNING.speedMs, 0, 1000),
+    speedMs: number(saved?.['speedMs'], NO_TUNING.speedMs, 0, MAX_TUNING_MS),
   };
 }
 
@@ -389,7 +393,7 @@ export function parseSong(value: unknown): SongDoc | null {
     name: tidyName(String(record['name'] ?? '')) ?? 'My song',
     createdAt,
     updatedAt: number(record['updatedAt'], createdAt, 0, Number.MAX_SAFE_INTEGER),
-    beat: { ...beat, song: [] },
+    beat: { ...withPadsFrom(beat, takes), song: [] },
     tracks: [drums, ...added],
     scale: readScale(record['scale']),
     space: readSpace(record['space']),

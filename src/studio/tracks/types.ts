@@ -57,6 +57,11 @@ export interface AudioClip {
   readonly fadeOutSec: number;
   /** Everything that could be heard here, what is heard included. Missing when there is only that. */
   readonly layers?: readonly ClipLayer[];
+  /**
+   * Set where a choice among layers was made for good: what it touches at its
+   * start is the same part from another try, and the cut is still smoothed over.
+   */
+  readonly blend?: true;
 }
 
 export interface Note {
@@ -101,6 +106,7 @@ export interface Tuning {
 }
 
 export const NO_TUNING: Tuning = { on: false, strength: 0.8, speedMs: 80 };
+export const MAX_TUNING_MS = 1000;
 /** Far more than anyone draws. */
 export const MAX_LINE_POINTS = 1000;
 

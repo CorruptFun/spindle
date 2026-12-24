@@ -9,7 +9,8 @@
  * Version 1 kept each loop as one flat pattern. Version 2 keeps its layers.
  * A version 1 beat is split into layers by drum family when it is read, so
  * nothing saved before layers existed is lost. A song was added to version 2
- * later; a beat saved without one simply has an empty song.
+ * later, and own sounds on the pads after that; a beat saved without them
+ * simply has an empty song and the kit's sounds.
  */
 
 import { clamp } from '@/lib';
@@ -17,6 +18,7 @@ import { MAX_BPM, MAX_SWING, MIN_BPM } from '@/engine/sequencer/types';
 import { KITS } from './kits';
 import { loopFromPattern, normalizeLoop } from './layers';
 import { FACTORY_LOOPS, factoryLoop } from './loops';
+import { normalizePads } from './pads';
 import { normalizePattern } from './pattern';
 import { normalizeSong } from './song';
 import { SLOT_COUNT, type StudioLoop, type StudioProject } from './types';
@@ -56,6 +58,19 @@ export function serializeProject(project: StudioProject): string {
     })),
     activeSlot: project.activeSlot,
     song: project.song.slice(),
+    ...(project.pads && {
+      pads: project.pads.map(
+        (pad) =>
+          pad && {
+            takeId: pad.takeId,
+            name: pad.name,
+            startSec: pad.startSec,
+            lengthSec: pad.lengthSec,
+            semitones: pad.semitones,
+            level: pad.level,
+          },
+      ),
+    }),
   });
 }
 
@@ -99,6 +114,7 @@ export function parseProject(text: string | null): StudioProject | null {
       (Array.isArray(savedSlots) ? readSlot(savedSlots[slot], version) : null) ?? factory(slot),
   );
 
+  const pads = normalizePads(record['pads']);
   return {
     version: 2,
     kitId,
@@ -108,5 +124,6 @@ export function parseProject(text: string | null): StudioProject | null {
     activeSlot: active === null ? 0 : clamp(Math.round(active), 0, SLOT_COUNT - 1),
     // Version 1 had no song; normalizeSong gives an empty one for anything missing.
     song: normalizeSong(record['song']),
+    ...(pads && { pads }),
   };
 }

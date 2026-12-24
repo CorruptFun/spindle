@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_SPACE, NO_EFFECTS } from '@/engine/fx/types';
+import { changePad } from '../pads';
 import { defaultProject } from '../project';
+import type { OwnPad } from '../types';
 import {
   addAudioTrack,
   addNote,
@@ -23,8 +26,13 @@ import {
   HISTORY_STEPS,
   historyUses,
   MAX_ADDED_TRACKS,
+  MAX_LAYERS,
+  MAX_LINE_POINTS,
+  MAX_TUNING_MS,
   moveClip,
   newSong,
+  NO_TUNING,
+  padTakes,
   parseSong,
   placeClip,
   redo,
@@ -37,7 +45,9 @@ import {
   trimClipEnd,
   trimClipStart,
   undo,
+  usedTakes,
   type AudioClip,
+  type AudioTrack,
   type DrumClip,
   type Take,
   type Tracks,
@@ -77,6 +87,15 @@ function withVoice(...clips: AudioClip[]): Tracks {
   const tracks = addAudioTrack(newSong('t').tracks, 'voice');
   return tracks.map((track) => (track.kind === 'audio' ? { ...track, clips } : track));
 }
+
+const ownPad = (takeId: string): OwnPad => ({
+  takeId,
+  name: 'Pan',
+  startSec: 0,
+  lengthSec: 1,
+  semitones: 0,
+  level: 0.5,
+});
 
 const voice = (tracks: Tracks) => tracks[1]!.clips as readonly AudioClip[];
 const drums = (tracks: Tracks) => tracks[0]!.clips as readonly DrumClip[];
@@ -156,6 +175,10 @@ describe('changing a clip', () => {
       fadeInSec: 1,
       fadeOutSec: 3,
     });
+    expect(voice(fadeClip(tracks, 'a', { fadeInSec: 3, fadeOutSec: 3 }))[0]).toMatchObject({
+      fadeInSec: 3,
+      fadeOutSec: 1,
+    });
   });
 
   it('duplicates straight after, and deletes', () => {
@@ -194,6 +217,13 @@ describe('trimming where a faster tempo has made clips overlap', () => {
     expect(second(trimClipStart(before, 'one', 1, context))).toEqual(second(before));
     expect(second(trimClipEnd(before, 'one', 5, context))).toEqual(second(before));
   });
+
+  it('is only split where it is heard', () => {
+    const before = two();
+    expect(splitClip(before, 'one', 5, context)).toBe(before);
+    const starts = splitClip(before, 'one', 3, context)[1]!.clips.map((clip) => clip.start);
+    expect(starts).toEqual([2, 3, 4]);
+  });
 });
 
 describe('tracks', () => {
@@ -217,6 +247,21 @@ describe('tracks', () => {
     const tracks = withVoice(clip('a', 0, 1), clip('b', 8, 1));
     expect(audioSeconds(tracks, [TAKE])).toBe(10);
     expect(audioSeconds(tracks, [{ ...TAKE, channels: 2 }])).toBe(20);
+  });
+
+  it('counts the takes that are layers, and with the beat the ones on its pads', () => {
+    const takes = ['take', 'layer', 'pad', 'unused'].map((id) => ({ ...TAKE, id }));
+    const layers = [
+      { id: '1', takeId: 'layer', shiftSec: 1 },
+      { id: '2', takeId: 'take', shiftSec: 0 },
+    ];
+    const tracks = withVoice(clip('a', 0, 1, { layers }));
+    const beat = changePad(defaultProject(), 2, ownPad('pad'));
+    expect([...usedTakes(tracks)].sort()).toEqual(['layer', 'take']);
+    expect([...padTakes(beat)]).toEqual(['pad']);
+    expect(padTakes(defaultProject()).size).toBe(0);
+    expect(audioSeconds(tracks, takes)).toBe(20);
+    expect(audioSeconds(tracks, takes, beat)).toBe(30);
   });
 });
 
@@ -316,6 +361,173 @@ describe('songs on the device', () => {
     expect(Math.max(...voice(damaged.tracks).map((c) => c.lengthSec))).toBe(10);
     expect(damaged.beat).toEqual(defaultProject());
     expect(damaged.cycle.end).toBeGreaterThan(damaged.cycle.start);
+  });
+});
+
+describe('songs with mixing and takes on the device', () => {
+  const full = () => {
+    const layers = [
+      { id: 'l1', takeId: 'other', shiftSec: -1.5 },
+      { id: 'l2', takeId: 'take', shiftSec: 0 },
+    ];
+    const tracks = withVoice(clip('a', 0, 2, { layers }), clip('b', 4, 2, { blend: true }));
+    const [drumTrack, audio] = tracks as [Tracks[number], AudioTrack];
+    return {
+      ...newSong('Song'),
+      takes: [TAKE, { ...TAKE, id: 'other' }],
+      beat: { ...changePad(defaultProject(), 6, ownPad('other')), song: [] },
+      space: { reverb: 'hall' as const, delayBeats: 0.5, delayRepeats: 0.6 },
+      tracks: [
+        { ...drumTrack, automation: { pan: [{ id: 'p', beat: 3, value: -0.5 }] } },
+        {
+          ...audio,
+          tuning: { on: true, strength: 0.6, speedMs: 20 },
+          effects: {
+            eq: { on: true, lowCutHz: 90, lowDb: -2, midDb: 1, midHz: 700, highDb: 3 },
+            compressor: { ...NO_EFFECTS.compressor, on: true, ratio: 3 },
+            reverb: 0.4,
+            delay: 0.1,
+          },
+          automation: {
+            volume: [
+              { id: 'v1', beat: 0, value: 0.2 },
+              { id: 'v2', beat: 8, value: 1 },
+              { id: 'v3', beat: 8, value: 0 },
+            ],
+          },
+        },
+      ],
+    };
+  };
+  /** The song as damaged data, with one change to its audio track. */
+  const damaged = (change: object) => {
+    const song = JSON.parse(JSON.stringify(full())) as { tracks: object[] };
+    song.tracks[1] = { ...song.tracks[1], ...change };
+    return parseSong(song)!.tracks[1] as AudioTrack;
+  };
+
+  it('come back through JSON exactly as they were', () => {
+    const song = full();
+    expect(parseSong(JSON.parse(JSON.stringify(song)))).toEqual(song);
+  });
+
+  it('read older songs with everything switched off', () => {
+    const without = (value: object, ...gone: string[]) =>
+      Object.fromEntries(Object.entries(value).filter(([key]) => !gone.includes(key)));
+    for (const version of [1, 2]) {
+      const old = {
+        ...without(newSong('Old'), 'space'),
+        version,
+        takes: [TAKE],
+        tracks: withVoice(clip('a', 0, 2)).map((track) =>
+          without(track, 'effects', 'automation', 'tuning'),
+        ),
+      };
+      const song = parseSong(JSON.parse(JSON.stringify(old)))!;
+      expect(song.version).toBe(3);
+      expect(song.space).toEqual(DEFAULT_SPACE);
+      expect(song.beat).not.toHaveProperty('pads');
+      for (const track of song.tracks) {
+        expect(track.effects).toEqual(NO_EFFECTS);
+        expect(track.automation).toEqual({});
+      }
+      expect((song.tracks[1] as AudioTrack).tuning).toEqual(NO_TUNING);
+      expect(voice(song.tracks)).toEqual([clip('a', 0, 2)]);
+      expect(buildScore(song.tracks, song.beat).rides.size).toBe(0);
+    }
+  });
+
+  it('repair damaged effects and tuning', () => {
+    for (const effects of [null, 'loud', [], { eq: 7, compressor: null, reverb: 'x' }]) {
+      expect(damaged({ effects, tuning: effects })).toMatchObject({
+        effects: NO_EFFECTS,
+        tuning: NO_TUNING,
+      });
+    }
+    const { effects, tuning } = damaged({
+      effects: {
+        eq: { on: 1, lowCutHz: 5, lowDb: -400, midHz: 1e9, highDb: null },
+        compressor: { on: true, thresholdDb: 40, ratio: 0, attackMs: -1, makeupDb: 1e3 },
+        reverb: 7,
+        delay: -7,
+      },
+      tuning: { on: 'yes', strength: 40, speedMs: 1e9 },
+    });
+    expect(effects.eq).toEqual({ ...NO_EFFECTS.eq, lowDb: -15, midHz: 8000 });
+    expect(effects.compressor).toEqual({
+      on: true,
+      thresholdDb: 0,
+      ratio: 1,
+      attackMs: 0.1,
+      releaseMs: NO_EFFECTS.compressor.releaseMs,
+      makeupDb: 24,
+    });
+    expect([effects.reverb, effects.delay]).toEqual([1, 0]);
+    expect(tuning).toEqual({ on: false, strength: 1, speedMs: MAX_TUNING_MS });
+    const space = { reverb: 'cave', delayBeats: 0, delayRepeats: 4 };
+    expect(parseSong({ ...full(), space })!.space).toEqual({
+      reverb: DEFAULT_SPACE.reverb,
+      delayBeats: 0.125,
+      delayRepeats: 0.85,
+    });
+  });
+
+  it('repair damaged lines: points in order, in range and not too many', () => {
+    const { automation } = damaged({
+      automation: {
+        volume: [
+          { id: 'late', beat: 9, value: 4 },
+          { beat: 2, value: -4 },
+          { id: 'x', beat: -1, value: 0.5 },
+          { id: 'y', beat: 3, value: null },
+          { id: 'z', value: 0.5 },
+          'point',
+        ],
+        pan: [{ id: 'left', beat: 1, value: -9 }],
+        reverb: [],
+        delay: 'line',
+        wobble: [{ id: 'w', beat: 1, value: 1 }],
+      },
+    });
+    expect(Object.keys(automation).sort()).toEqual(['pan', 'volume']);
+    expect(automation.volume!.map(({ beat, value }) => [beat, value])).toEqual([
+      [2, 0],
+      [9, 1],
+    ]);
+    expect(automation.volume![0]!.id).toMatch(/./);
+    expect(automation.pan).toEqual([{ id: 'left', beat: 1, value: -1 }]);
+    const endless = Array.from({ length: MAX_LINE_POINTS + 9 }, (_, beat) => ({ beat, value: 1 }));
+    expect(damaged({ automation: { pan: endless } }).automation.pan).toHaveLength(MAX_LINE_POINTS);
+    // What is no number at all may still be in the device's own store.
+    const nothing = damaged({ automation: { volume: [{ id: 'n', beat: 1, value: NaN }] } });
+    expect(nothing.automation).toEqual({});
+  });
+
+  it('repair damaged layers: what is heard is always one of them, and one is no choice', () => {
+    const read = (layers: unknown) =>
+      damaged({ clips: [{ ...clip('a', 0, 2, { offsetSec: 3 }), layers }] }).clips[0]!;
+    const heard = { id: 'h', takeId: 'take', shiftSec: 0 };
+    const other = { id: 'o', takeId: 'other', shiftSec: 1 };
+    for (const none of [undefined, null, 'x', [], [heard], [null, 7], [{ ...other, takeId: '?' }]])
+      expect(read(none)).not.toHaveProperty('layers');
+    expect(read([other, heard]).layers).toEqual([other, heard]);
+    expect(read([other]).layers).toMatchObject([other, { takeId: 'take', shiftSec: 0 }]);
+    expect(read([{ ...other, shiftSec: 'late' }, heard]).layers![0]!.shiftSec).toBe(0);
+    // Twice the same try is one, and no two go by the same name.
+    expect(read([heard, { ...heard, id: 'again' }])).not.toHaveProperty('layers');
+    const names = read([other, { ...heard, id: 'o' }]).layers!.map((layer) => layer.id);
+    expect(new Set(names).size).toBe(2);
+    const many = Array.from({ length: 40 }, (_, i) => ({ ...other, id: `${i}`, shiftSec: i / 9 }));
+    const kept = read([heard, ...many]).layers!;
+    expect(kept).toHaveLength(MAX_LAYERS);
+    expect(kept[0]).toEqual(heard);
+    expect(kept[MAX_LAYERS - 1]!.id).toBe('39');
+  });
+
+  it('give a pad the kit’s sound when its recording is not in the song', () => {
+    const song = parseSong({ ...full(), takes: [TAKE] })!;
+    expect(song.beat).not.toHaveProperty('pads');
+    expect(songFromBeat(full().beat, 'New').beat).not.toHaveProperty('pads');
   });
 });
 

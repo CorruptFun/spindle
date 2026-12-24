@@ -79,6 +79,11 @@ export interface StudioLoop {
   readonly layers: readonly LoopLayer[];
 }
 
+/** An own sound's fader where it is about as loud as the kit's. Above it there are 5 dB more. */
+export const DEFAULT_PAD_LEVEL = 0.75;
+/** Two octaves up or down. */
+export const MAX_PAD_SEMITONES = 24;
+
 /** A sound of the person's own on a pad: a stretch of one of the song's recordings. */
 export interface OwnPad {
   readonly takeId: string;

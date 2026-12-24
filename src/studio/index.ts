@@ -12,6 +12,7 @@ export * from './types';
 export * from './kits';
 export * from './layers';
 export * from './loops';
+export * from './pads';
 export * from './pattern';
 export * from './project';
 export * from './song';
