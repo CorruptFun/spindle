@@ -1,5 +1,5 @@
 /** What an equaliser does, worked out so that it can be drawn. The sound itself goes through engine/fx/TrackEq. */
-import { EQ_HIGH_HZ, EQ_LOW_HZ, EQ_MID_Q, type Equaliser } from '@/engine/fx/types';
+import { EQ_BODY_Q, EQ_HIGH_HZ, EQ_LOW_HZ, EQ_MID_Q, type Equaliser } from '@/engine/fx/types';
 import { clamp } from '@/lib/audio-math';
 
 /** Another rate would bend only the last bit of the curve, by less than can be seen. */
@@ -30,10 +30,10 @@ function shelf(hz: number, db: number, side: 1 | -1): Filter {
   ];
 }
 
-function bell(hz: number, db: number): Filter {
+function bell(hz: number, db: number, q: number): Filter {
   const A = 10 ** (db / 40);
   const w = (2 * Math.PI * hz) / RATE;
-  const alpha = Math.sin(w) / (2 * EQ_MID_Q);
+  const alpha = Math.sin(w) / (2 * q);
   const middle = -2 * Math.cos(w);
   return [1 + alpha * A, middle, 1 - alpha * A, 1 + alpha / A, middle, 1 - alpha / A];
 }
@@ -57,7 +57,8 @@ function filtersOf(eq: Equaliser): Filter[] {
   return [
     ...(eq.lowCutHz > 0 ? [lowCut(eq.lowCutHz)] : []),
     shelf(EQ_LOW_HZ, eq.lowDb, 1),
-    bell(eq.midHz, eq.midDb),
+    ...(eq.bodyDb !== 0 ? [bell(eq.bodyHz, eq.bodyDb, EQ_BODY_Q)] : []),
+    bell(eq.midHz, eq.midDb, EQ_MID_Q),
     shelf(EQ_HIGH_HZ, eq.highDb, -1),
   ];
 }

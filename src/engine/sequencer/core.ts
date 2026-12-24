@@ -23,10 +23,15 @@
  * first step again, the next entry starts. The change is made by step count
  * inside collect, like a bar-line pattern change, so it is exact however late
  * the timer that drives collection fires.
+ *
+ * Long touches. On a pad that is held, lit steps in a row are one touch. The
+ * core only remembers which pads are down: it hands out the first step of a
+ * touch as a hit, and lets go at the first step that is not lit. So a touch
+ * follows whatever happens to the tempo and the loop while it lasts.
  */
 import { clamp } from '@/lib/audio-math';
 import { MAX_BPM, MAX_SWING, MIN_BPM, STEPS_PER_BAR, STEPS_PER_BEAT, patternSteps } from './types';
-import type { DrumPattern, RecordedHit } from './types';
+import type { DrumPattern, RecordedHit, RecordedTouch, StepMode } from './types';
 
 export const DEFAULT_BPM = 100;
 
@@ -41,6 +46,8 @@ const MAX_CHAIN_STARTS = 4;
 
 /** Receives one hit: which pad, how hard (0..1], and when on the audio clock. */
 export type HitSink = (pad: number, velocity: number, time: number) => void;
+/** Receives the end of a long touch: which pad is let go of, and when. */
+export type ReleaseSink = (pad: number, time: number) => void;
 /** Receives the time of a bar line as it is collected. */
 export type BarSink = (time: number) => void;
 /** Receives the time of every beat, and whether it is the first of its bar. Swing never moves a beat. */
@@ -53,6 +60,15 @@ export function stepDurationSec(bpm: number): number {
 /** How late a step sounds because of swing. Even steps are never moved. */
 export function swingDelaySec(step: number, swing: number, stepDuration: number): number {
   return step % 2 === 0 ? 0 : swing * 0.5 * stepDuration;
+}
+
+/**
+ * A long touch lets go and begins again on this step though it was lit before:
+ * a held sound that is lit all the way round starts over with its loop. A loop
+ * just goes on.
+ */
+export function startsAnew(mode: StepMode, lane: readonly number[], index: number): boolean {
+  return mode === 'hold' && index === 0 && lane.every((velocity) => velocity > 0);
 }
 
 /** One straight piece of the time-to-step line. */
@@ -68,6 +84,15 @@ interface LoopMap {
   from: number;
   base: number;
   length: number;
+}
+
+/** A finger that holds a pad down while its touch is being recorded. */
+interface Finger {
+  /** The absolute step the touch began on. */
+  readonly from: number;
+  readonly velocity: number;
+  /** Which loop it is recorded into: see `loops`. */
+  readonly loop: number;
 }
 
 function mod(value: number, length: number): number {
@@ -125,6 +150,13 @@ export class SequencerCore {
   private chainStarts: { time: number; index: number }[] = [];
   /** Per pad, an absolute step that must not be played (a finger just played it). -1 = none. */
   private readonly suppressed: number[] = [];
+  private modes: readonly StepMode[] = [];
+  /** Per pad, whether the loop is holding it down. */
+  private readonly down: boolean[] = [];
+  /** Per pad, the finger that is holding it down instead. */
+  private readonly fingers = new Map<number, Finger>();
+  /** How many loops have come in on a bar line so far. An edit to the one playing is not another one. */
+  private loops = 0;
 
   constructor(pattern: DrumPattern, bpm = DEFAULT_BPM, swing = 0) {
     this.current = pattern;
@@ -162,14 +194,15 @@ export class SequencerCore {
    * Clamped to MIN_BPM..MAX_BPM. While playing, the new spacing starts where
    * collection has reached (or at the next step, if that is earlier), so
    * nothing already handed out moves and no step is skipped or repeated.
+   * Returns when it starts on the audio clock; 0 when that is at once.
    */
-  setTempo(bpm: number): void {
-    if (!Number.isFinite(bpm)) return;
+  setTempo(bpm: number): number {
+    if (!Number.isFinite(bpm)) return 0;
     this.bpmValue = clamp(bpm, MIN_BPM, MAX_BPM);
     const duration = stepDurationSec(this.bpmValue);
     if (!this.playingValue) {
       this.segment = { time: this.segment.time, step: this.segment.step, duration };
-      return;
+      return 0;
     }
     const seg = this.segment;
     const at = Math.max(seg.time, Math.min(this.collectedUntil, this.gridTime(this.nextStep)));
@@ -179,6 +212,12 @@ export class SequencerCore {
     } else {
       this.segment = { time: seg.time, step: seg.step, duration };
     }
+    return at;
+  }
+
+  /** How each pad takes its lit steps. A touch under way ends at the next step if its pad is not held any more. */
+  setPadModes(modes: readonly StepMode[]): void {
+    this.modes = modes.slice();
   }
 
   /** Clamped to 0..MAX_SWING. Applies to every step not yet handed out. */
@@ -277,6 +316,7 @@ export class SequencerCore {
     this.collectedUntil = -Infinity;
     this.switchTime = -Infinity;
     this.suppressed.fill(-1);
+    this.letGo();
   }
 
   /** Stop. A change waiting for its bar line takes effect now. A chain is kept, to start from the top. */
@@ -291,13 +331,21 @@ export class SequencerCore {
     this.loop = { from: 0, base: 0, length: patternSteps(this.current) };
     this.previousLoop = null;
     this.switchTime = -Infinity;
+    this.letGo();
   }
 
   /**
    * Hand out every hit that sounds before `untilTime`, in time order, and every
-   * bar line and beat among them. Each step is handed out exactly once.
+   * bar line, beat and end of a long touch among them. Each step is handed out
+   * exactly once.
    */
-  collect(untilTime: number, emit: HitSink, bar?: BarSink, beat?: BeatSink): void {
+  collect(
+    untilTime: number,
+    emit: HitSink,
+    bar?: BarSink,
+    beat?: BeatSink,
+    release?: ReleaseSink,
+  ): void {
     if (!this.playingValue || !Number.isFinite(untilTime)) return;
     for (let guard = 0; guard < MAX_STEPS_PER_COLLECT; guard += 1) {
       const step = this.nextStep;
@@ -305,6 +353,8 @@ export class SequencerCore {
       const time = grid + swingDelaySec(step, this.swingValue, this.durationAt(step));
       if (!(time < untilTime)) break;
 
+      /** Another loop begins here: no touch runs on into it. */
+      let fresh = false;
       if (step % STEPS_PER_BAR === 0) {
         if (this.pending) {
           const length = patternSteps(this.pending);
@@ -312,6 +362,8 @@ export class SequencerCore {
           this.pending = null;
           this.changeLoop({ from: step, base: step, length });
           this.switchTime = grid;
+          fresh = true;
+          this.loops += 1;
         } else if (
           this.chain &&
           step !== this.loop.base &&
@@ -325,6 +377,8 @@ export class SequencerCore {
           this.changeLoop({ from: step, base: step, length: patternSteps(next) });
           this.chainStarts.push({ time: grid, index });
           if (this.chainStarts.length > MAX_CHAIN_STARTS) this.chainStarts.shift();
+          fresh = true;
+          this.loops += 1;
         }
         bar?.(grid);
       }
@@ -332,13 +386,23 @@ export class SequencerCore {
 
       const index = mod(step - this.loop.base, this.loop.length);
       const lanes = this.current.lanes;
-      for (let pad = 0; pad < lanes.length; pad += 1) {
-        const velocity = lanes[pad]?.[index] ?? 0;
-        if (!(velocity > 0)) continue;
+      const pads = Math.max(lanes.length, this.down.length);
+      for (let pad = 0; pad < pads; pad += 1) {
+        const lane = lanes[pad];
+        const velocity = lane?.[index] ?? 0;
+        const mode = this.modes[pad] ?? 'once';
+        if (this.down[pad]) {
+          const on = velocity > 0 && mode !== 'once' && !fresh;
+          if (on && !startsAnew(mode, lane!, index)) continue;
+          this.down[pad] = false;
+          release?.(pad, time);
+        }
+        if (!(velocity > 0) || this.fingers.has(pad)) continue;
         if (this.suppressed[pad] === step) {
           this.suppressed[pad] = -1;
           continue;
         }
+        if (mode !== 'once') this.down[pad] = true;
         emit(pad, velocity, time);
       }
       this.nextStep = step + 1;
@@ -358,6 +422,54 @@ export class SequencerCore {
     if (!this.playingValue) return null;
     if (!Number.isInteger(pad) || pad < 0 || !Number.isFinite(now)) return null;
 
+    const best = this.nearestStep(now);
+    const index = mod(best - this.loop.base, this.loop.length);
+    this.current = withStep(this.current, pad, index, velocity);
+    if (best >= this.nextStep) {
+      while (this.suppressed.length <= pad) this.suppressed.push(-1);
+      this.suppressed[pad] = best;
+    }
+    if ((this.modes[pad] ?? 'once') !== 'once') {
+      // The finger has the pad now, and what it plays has cut off what the loop was playing.
+      this.down[pad] = false;
+      this.fingers.set(pad, { from: best, velocity, loop: this.loops });
+    }
+    return { pattern: this.current, step: index };
+  }
+
+  /**
+   * The finger that made a hit on a held pad has come up at `now`: light every
+   * step from there to the one that sounds nearest to `now`, at least one and
+   * at most the whole loop. From here on the loop plays the pad again. Null
+   * when no finger was held there, or the loop it was played into is gone.
+   */
+  recordRelease(pad: number, now: number): RecordedTouch | null {
+    const finger = this.fingers.get(pad);
+    this.fingers.delete(pad);
+    if (!finger || !this.playingValue || !Number.isFinite(now)) return null;
+    if (finger.loop !== this.loops) return null;
+    const { from, velocity } = finger;
+    const { base, length } = this.loop;
+    const count = clamp(this.nearestStep(now) - from, 1, length);
+    const steps = Array.from({ length: count }, (_, i) => mod(from + i - base, length));
+    this.current = steps.reduce(
+      (pattern, step) => withStep(pattern, pad, step, velocity),
+      this.current,
+    );
+    return { pattern: this.current, steps, velocity };
+  }
+
+  /** The playhead in steps, 0 <= x < loop length, fractional. -1 when stopped. */
+  stepPosition(now: number): number {
+    if (!this.playingValue || !Number.isFinite(now)) return -1;
+    const step = this.stepAt(now);
+    if (step <= 0) return 0;
+    const map = this.previousLoop && step < this.loop.from ? this.previousLoop : this.loop;
+    return mod(step - map.base, map.length);
+  }
+
+  /** The absolute step that sounds nearest to `now`, swing included. */
+  private nearestStep(now: number): number {
     const around = Math.floor(this.stepAt(now));
     let best = Math.max(0, around - 1);
     let bestDistance = Infinity;
@@ -370,23 +482,13 @@ export class SequencerCore {
         best = step;
       }
     }
-
-    const index = mod(best - this.loop.base, this.loop.length);
-    this.current = withStep(this.current, pad, index, velocity);
-    if (best >= this.nextStep) {
-      while (this.suppressed.length <= pad) this.suppressed.push(-1);
-      this.suppressed[pad] = best;
-    }
-    return { pattern: this.current, step: index };
+    return best;
   }
 
-  /** The playhead in steps, 0 <= x < loop length, fractional. -1 when stopped. */
-  stepPosition(now: number): number {
-    if (!this.playingValue || !Number.isFinite(now)) return -1;
-    const step = this.stepAt(now);
-    if (step <= 0) return 0;
-    const map = this.previousLoop && step < this.loop.from ? this.previousLoop : this.loop;
-    return mod(step - map.base, map.length);
+  /** Nothing is held any more, by the loop or by a finger. */
+  private letGo(): void {
+    this.down.fill(false);
+    this.fingers.clear();
   }
 
   /** Grid (unswung) time of an absolute step. */

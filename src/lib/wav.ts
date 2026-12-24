@@ -13,8 +13,33 @@ function writeText(view: DataView, at: number, text: string): void {
 }
 
 /**
+ * 16-bit samples, with a steady hiss of less than two steps under them. Rounded
+ * without it, what is about as soft as one step comes out as buzzing. It is the
+ * same hiss every time, so that a song written twice is the same file. Silence
+ * is left silent.
+ */
+function writeDithered(file: Int16Array, channels: readonly Float32Array[], frames: number): void {
+  let state = 0x2545f491;
+  channels.forEach((samples, channel) => {
+    for (let i = 0, at = channel; i < frames; i += 1, at += channels.length) {
+      const sample = (samples[i] ?? 0) * 0x8000;
+      // Not-a-number counts as silence too. The file is zeros already.
+      if (!sample) continue;
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      // Two even chances added up, half a random number each: a triangle from -1 to 1.
+      const hiss = ((state & 0xffff) + (state >>> 16)) / 0x10000 - 1;
+      const value = Math.round(sample + hiss);
+      file[at] = value > 0x7fff ? 0x7fff : value < -0x8000 ? -0x8000 : value;
+    }
+  });
+}
+
+/**
  * One array of samples per channel, all as long as the first. In 16 and 24 bits
  * anything beyond full scale is held at it; 32 is floating point and keeps it.
+ * 16 bits are few enough to need dither.
  */
 export function encodeWav(
   channels: readonly Float32Array[],
@@ -52,6 +77,11 @@ export function encodeWav(
   writeText(view, dataStart - 8, 'data');
   view.setUint32(dataStart - 4, dataBytes, true);
 
+  if (bits === 16) {
+    // Every browser there is runs where the low byte comes first, as it does in the file.
+    writeDithered(new Int16Array(file, dataStart), channels, frames);
+    return file;
+  }
   const full = 2 ** (bits - 1);
   channels.forEach((samples, channel) => {
     let at = dataStart + channel * width;
@@ -63,8 +93,8 @@ export function encodeWav(
       const wanted = Math.round((samples[i] ?? 0) * full);
       // The first comparison is false for NaN, which then counts as silence.
       const value = wanted >= full ? full - 1 : wanted < -full ? -full : wanted || 0;
-      view.setInt16(at + width - 2, bits === 16 ? value : value >> 8, true);
-      if (bits === 24) view.setUint8(at, value & 0xff);
+      view.setInt16(at + 1, value >> 8, true);
+      view.setUint8(at, value & 0xff);
     }
   });
   return file;

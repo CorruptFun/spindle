@@ -1,26 +1,37 @@
 import type { Marks } from './marks';
+import type { Steps } from './steps';
 
-/** How far out of tune a run may be sung so that it ends in step with the untouched sound after it. */
-const MOST_BEND_CENTS = 4;
 /** Samples on each side used to read the sound between two samples. */
 const TAPS = 8;
 /** The stretch over which loudness is compared with the original. */
 const LEVEL_SEC = 0.005;
+/** From one place to the next, the recording is gone through at most this many periods at a time: two octaves down. */
+const MOST_LEFT_OUT = 5;
+/** Periods that are laid down before letting go of the thread. */
+const AT_ONCE = 48;
+
+export interface LayOptions {
+  /** How the periods are read, from `readersFor`. Null for as they were sung. */
+  readonly readers?: readonly Reader[] | null;
+  /** How far out of tune a run may be so that it ends in step with the untouched sound after it, in cents. */
+  readonly mostBend?: number;
+}
 
 /**
  * Lays the periods between the first and the last mark down again, each one
  * `ratios` times as fast as it was sung. The first and the last one stay where
  * they are, so what comes before and after joins on.
  */
-export function layPeriods(
+export function* layPeriods(
   channels: readonly Float32Array[],
   out: readonly Float32Array[],
   { at, alike }: Marks,
   ratios: Float64Array,
   sampleRate: number,
-): void {
+  { readers = null, mostBend = 4 }: LayOptions = {},
+): Steps<void> {
   const last = at.length - 1;
-  const places = findPlaces(at, ratios, fadesAway(channels, at) ? 0 : MOST_BEND_CENTS);
+  const places = findPlaces(at, ratios, fadesAway(channels, at) ? 0 : mostBend);
   const from = Math.ceil(at[0]!);
   const to = Math.ceil(at[last]!);
   for (const channel of out) channel.fill(0, from, to);
@@ -31,18 +42,30 @@ export function layPeriods(
     if (j === places.length - 1) source = last;
     else if (j > 0) source = chooseSource(at, alike, place, source, last);
     const mark = at[source]!;
+    // The very ends join on to the sound around them, so the change comes over a few periods.
+    const steps = Math.min(j, places.length - 1 - j);
+    const reader = readers && steps > 0 ? readers[Math.min(readers.length, steps) - 1]! : null;
+    const speed = reader?.speed ?? 1;
     // A period fades over its own length, or sooner if the next one comes sooner.
     const before =
       j === 0
         ? 0
-        : Math.min(place - places[j - 1]!, source > 0 ? mark - at[source - 1]! : Infinity);
+        : Math.min(
+            place - places[j - 1]!,
+            source > 0 ? (mark - at[source - 1]!) / speed : Infinity,
+          );
     const after =
       j === places.length - 1
         ? 0
-        : Math.min(places[j + 1]! - place, source < last ? at[source + 1]! - mark : Infinity);
+        : Math.min(
+            places[j + 1]! - place,
+            source < last ? (at[source + 1]! - mark) / speed : Infinity,
+          );
     for (let c = 0; c < out.length; c += 1) {
-      addPeriod(channels[c]!, out[c]!, mark, place, before, after, from, to);
+      if (reader) reader.addPeriod(channels[c]!, out[c]!, mark, place, before, after, from, to);
+      else addPeriod(channels[c]!, out[c]!, mark, place, before, after, from, to);
     }
+    if (j % AT_ONCE === AT_ONCE - 1) yield;
   }
   matchLevel(channels, out, from, to, Math.round(LEVEL_SEC * sampleRate));
 }
@@ -101,7 +124,7 @@ function chooseSource(
 ): number {
   let best = previous;
   let bestCost = Infinity;
-  for (let k = previous; k <= Math.min(last, previous + 3); k += 1) {
+  for (let k = previous; k <= Math.min(last, previous + MOST_LEFT_OUT); k += 1) {
     const length = k < last ? at[k + 1]! - at[k]! : at[k]! - at[k - 1]!;
     let cost = Math.abs(place - at[k]!) / length;
     if (k === previous) cost += 1 - alike[k]!;
@@ -216,4 +239,96 @@ function matchLevel(
       channel[i] = channel[i]! * (gain[b]! + (gain[b + 1]! - gain[b]!) * (along - b));
     }
   }
+}
+
+/** Places between two samples that a reader knows by heart. What lies between those is a straight line. */
+const PHASES = 256;
+
+/** Reads sound faster or slower than it was recorded, at any place, without letting it fold over. */
+export class Reader {
+  private readonly side: number;
+  private readonly table: Float32Array;
+
+  /** Above 1 is faster: everything sounds higher. */
+  constructor(readonly speed: number) {
+    // Read faster, the top of the sound would go past what there is room for.
+    const cut = Math.min(1, 1 / speed);
+    this.side = Math.ceil(TAPS / cut);
+    const { side } = this;
+    this.table = new Float32Array((PHASES + 1) * 2 * side);
+    for (let phase = 0; phase <= PHASES; phase += 1) {
+      const row = this.table.subarray(phase * 2 * side, (phase + 1) * 2 * side);
+      let sum = 0;
+      for (let t = 0; t < row.length; t += 1) {
+        const x = t - side + 1 - phase / PHASES;
+        const angle = Math.PI * cut * x;
+        const sinc = Math.abs(angle) < 1e-9 ? 1 : Math.sin(angle) / angle;
+        row[t] = Math.abs(x) >= side ? 0 : sinc * (0.5 + 0.5 * Math.cos((Math.PI * x) / side));
+        sum += row[t]!;
+      }
+      for (let t = 0; t < row.length; t += 1) row[t] = row[t]! / sum;
+    }
+  }
+
+  /** The sound at a place between two samples. */
+  at(input: Float32Array, place: number): number {
+    const { side, table } = this;
+    const whole = Math.floor(place);
+    const phase = (place - whole) * PHASES;
+    const line = Math.floor(phase);
+    const along = phase - line;
+    const row = line * 2 * side;
+    const next = row + 2 * side;
+    const first = whole - side + 1;
+    let x = 0;
+    if (first >= 0 && first + 2 * side <= input.length) {
+      for (let t = 0; t < 2 * side; t += 1) {
+        const a = table[row + t]!;
+        x += (a + along * (table[next + t]! - a)) * input[first + t]!;
+      }
+      return x;
+    }
+    for (let t = 0; t < 2 * side; t += 1) {
+      const a = table[row + t]!;
+      x += (a + along * (table[next + t]! - a)) * (input[first + t] ?? 0);
+    }
+    return x;
+  }
+
+  addPeriod(
+    input: Float32Array,
+    out: Float32Array,
+    mark: number,
+    place: number,
+    before: number,
+    after: number,
+    from: number,
+    to: number,
+  ): void {
+    const { speed } = this;
+    const fade = (start: number, end: number, length: number): void => {
+      const step = Math.PI / length;
+      const twice = 2 * Math.cos(step);
+      let now = Math.cos((start - place) * step);
+      let past = Math.cos((start - 1 - place) * step);
+      for (let n = start; n < end; n += 1) {
+        const gain = 0.5 + 0.5 * now;
+        const next = twice * now - past;
+        past = now;
+        now = next;
+        out[n] = out[n]! + gain * this.at(input, mark + (n - place) * speed);
+      }
+    };
+    const middle = Math.ceil(place);
+    if (before > 0) fade(Math.max(from, Math.ceil(place - before)), Math.min(to, middle), before);
+    if (after > 0) {
+      fade(Math.max(from, middle), Math.min(to, Math.floor(place + after) + 1), after);
+    }
+  }
+}
+
+/** Readers that make the mouth `semitones` smaller or bigger, a little at first and then all of it. */
+export function readersFor(semitones: number): readonly Reader[] | null {
+  if (semitones === 0) return null;
+  return [0.25, 0.5, 0.75, 1].map((share) => new Reader(2 ** ((share * semitones) / 12)));
 }

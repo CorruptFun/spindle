@@ -4,6 +4,7 @@ import { BEATS_PER_BAR } from '@/studio/tracks/types';
 import { Cap } from './controls';
 import { formatPosition } from './geometry';
 import { Icon } from './icons';
+import { MasterCap } from './master/MasterCap';
 import { SnapPicker } from './ToolRow';
 import { Tempo } from './Tempo';
 import type { SheetName } from './TracksView';
@@ -49,6 +50,7 @@ export function TracksBar({ size, onOpen }: TracksBarProps) {
         <div className={styles.line}>
           <ViewSwitch />
           <SongName onOpen={onOpen} />
+          <MasterCap onPress={() => onOpen('master')} />
           {exportCap}
         </div>
         <div className={styles.line}>
@@ -82,6 +84,7 @@ export function TracksBar({ size, onOpen }: TracksBarProps) {
     <div className={styles.group} data-place="end">
       <History />
       {input}
+      <MasterCap word={size === 'wide' ? 'Master' : undefined} onPress={() => onOpen('master')} />
       {exportCap}
     </div>
   );

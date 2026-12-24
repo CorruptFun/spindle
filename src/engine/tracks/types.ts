@@ -1,5 +1,6 @@
 import type { SongSpace, StripRides, TrackEffects } from '../fx/types';
 import type { InstrumentId } from '../keys/types';
+import type { Master, MasterMeter } from '../master/types';
 import type { PadSound } from '../sampler/types';
 
 /** A stretch of recorded audio, placed in the song. All times in seconds. */
@@ -19,6 +20,8 @@ export interface DrumHit {
   readonly pad: number;
   readonly velocity: number;
   readonly atSec: number;
+  /** How long the pad is held down, for one that is held. Missing for a hit. */
+  readonly durationSec?: number;
 }
 
 export interface NoteEvent {
@@ -30,6 +33,20 @@ export interface NoteEvent {
   readonly durationSec: number;
 }
 
+/** A recording played as an instrument. */
+export interface SampleInstrument {
+  /** See SongPlayerControl.setBuffer. Until it is there the track is silent. */
+  readonly bufferId: string;
+  /** The key at which it sounds as it was recorded. */
+  readonly rootMidi: number;
+  /** It goes round while the key is down. */
+  readonly loop: boolean;
+  /** It stops when the key comes up. */
+  readonly held: boolean;
+}
+
+export type InstrumentSound = InstrumentId | SampleInstrument;
+
 /** A song worked out as things that happen at times: all a player needs to know. */
 export interface SongScore {
   readonly events: readonly AudioEvent[];
@@ -37,7 +54,7 @@ export interface SongScore {
   readonly hits: readonly DrumHit[];
   readonly drumStripId: string;
   /** Every instrument track, with notes or without, and the sound it has. */
-  readonly instruments: ReadonlyMap<string, InstrumentId>;
+  readonly instruments: ReadonlyMap<string, InstrumentSound>;
   /** In order of time. */
   readonly notes: readonly NoteEvent[];
   /** The lines that change along the song, for the tracks that have any. */
@@ -46,6 +63,8 @@ export interface SongScore {
   readonly beatsPerBar: number;
   /** Where the last clip ends. */
   readonly endSec: number;
+  /** How long after that a recording played as an instrument is still ringing. Missing for not at all. */
+  readonly ringSec?: number;
 }
 
 /** How one track sits in the mix. */
@@ -80,8 +99,14 @@ export interface SongPlayerControl {
   setStrips(strips: ReadonlyMap<string, StripSettings>): void;
   /** The reverb and delay that every track can send to. */
   setSpace(space: SongSpace): void;
+  /**
+   * What the whole song goes through at the end. Switched on or off during a
+   * recording, it waits until that is over: the song comes a little later with it.
+   */
+  setMaster(master: Master): void;
   setBuffer(id: string, buffer: AudioBuffer | null): void;
-  setKit(sounds: readonly PadSound[]): void;
+  /** By pad. null for a pad with nothing on it. */
+  setKit(sounds: readonly (PadSound | null)[]): void;
   setCycle(cycle: SongCycle | null): void;
   /** A click on every beat while playing. */
   setClick(on: boolean): void;
@@ -90,7 +115,7 @@ export interface SongPlayerControl {
   noteOn(stripId: string, midi: number, velocity?: number): void;
   noteOff(stripId: string, midi: number): void;
 
-  /** Returns the time on the audio context's clock at which `fromSec` sounds. */
+  /** Returns the time on the audio context's clock at which `fromSec` sounds, its master's delay included. */
   play(options: PlayOptions): number;
   stop(): void;
   /** Put the song away: its tracks, and what still rings in the reverb and the echo. */
@@ -105,6 +130,8 @@ export interface SongPlayerControl {
   stripLevel(id: string): number;
   /** How much a track's compressor is turning it down just now, in dB from 0 up. */
   stripSqueeze(id: string): number;
+  /** How loud the song is just now, and how much its master's limiter takes off. Nothing with the master off. */
+  masterMeter(): MasterMeter;
   /** The song played out and stopped by itself. */
   onEnded: (() => void) | null;
   dispose(): void;

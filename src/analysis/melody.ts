@@ -35,7 +35,7 @@ const STILL = 0.25;
 const DRIFT_SEC = 5;
 
 /** A note on its way: frames from `from` up to `to`. */
-interface Stretch {
+export interface Stretch {
   from: number;
   to: number;
   midi: number;
@@ -52,13 +52,39 @@ interface Stretch {
  */
 export function melodyNotes(pitch: PitchTrack): MelodyNote[] {
   const { hopSec, level } = pitch;
+  const { notes, voice, off } = findStretches(pitch);
+  if (notes.length === 0) return [];
+  nameNotes(notes, voice, off, hopSec);
+
+  const heard = notes.map((note) => percentile(level.subarray(note.from, note.to), 0.8));
+  const loudest = Math.max(...heard) || 1;
+  return notes.map((note, n) => ({
+    midi: note.midi,
+    startSec: note.from * hopSec,
+    lengthSec: (note.to - note.from) * hopSec,
+    // The ear hears a tenth of the power as about half as loud.
+    velocity: 0.3 + 0.7 * Math.sqrt(heard[n]! / loudest),
+  }));
+}
+
+/** The voice as the notes it holds, one after the other, before anyone gives them a name. */
+export interface Stretches {
+  readonly notes: Stretch[];
+  /** Note numbers for every frame, 0 where nobody sings. */
+  readonly voice: Float32Array;
+  /** How far the singer is from concert pitch, in semitones. */
+  readonly off: number;
+}
+
+export function findStretches(pitch: PitchTrack): Stretches {
+  const { hopSec, level } = pitch;
   const loud = percentile(
     level.filter((_, f) => pitch.hz[f]! > 0),
     0.9,
   );
   const voice = voiceNotes(pitch).map((note, f) => (level[f]! >= FAINT * loud ? note : 0));
   const runs = voicedRuns(voice);
-  if (runs.length === 0) return [];
+  if (runs.length === 0) return { notes: [], voice, off: 0 };
 
   const frames = (sec: number): number => Math.round(sec / hopSec);
   const off = offPitch(voice, runs, frames(WOBBLE_SEC));
@@ -83,17 +109,7 @@ export function melodyNotes(pitch: PitchTrack): MelodyNote[] {
   notes = dropStrayOctaves(notes, frames(STRAY_OCTAVE_SEC));
   notes = notes.flatMap((note) => splitStrikes(note, level, frames(RISE_SEC)));
   notes = absorbShort(notes, frames(SHORTEST_SEC));
-  nameNotes(notes, voice, off, hopSec);
-
-  const heard = notes.map((note) => percentile(level.subarray(note.from, note.to), 0.8));
-  const loudest = Math.max(...heard) || 1;
-  return notes.map((note, n) => ({
-    midi: note.midi,
-    startSec: note.from * hopSec,
-    lengthSec: (note.to - note.from) * hopSec,
-    // The ear hears a tenth of the power as about half as loud.
-    velocity: 0.3 + 0.7 * Math.sqrt(heard[n]! / loudest),
-  }));
+  return { notes, voice, off };
 }
 
 function percentile(values: Float32Array, share: number): number {
@@ -137,7 +153,7 @@ function offPitch(voice: Float32Array, runs: readonly [number, number][], wobble
 }
 
 /** The note of a stretch: without its ends, where the voice is arriving or leaving. */
-function sungNote(voice: Float32Array, { from, to }: Stretch): number {
+export function sungNote(voice: Float32Array, { from, to }: Stretch): number {
   const edge = Math.floor((to - from) * 0.15);
   const inner = voice.subarray(from + edge, to - edge).filter((note) => note > 0);
   const middle = percentile(inner, 0.5);

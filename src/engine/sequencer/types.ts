@@ -20,6 +20,14 @@ export interface DrumPattern {
   readonly lanes: readonly (readonly number[])[];
 }
 
+/**
+ * What lit steps do on a pad. 'once': each is a hit. 'hold' and 'loop': steps
+ * in a row are one long touch, let go of at the first step that is not lit. A
+ * lane that is lit all the way round is, for 'loop', a touch that never ends,
+ * and for 'hold' a new one each time the loop comes round.
+ */
+export type StepMode = 'once' | 'hold' | 'loop';
+
 export function patternSteps(pattern: DrumPattern): number {
   return pattern.bars * STEPS_PER_BAR;
 }
@@ -29,6 +37,14 @@ export interface RecordedHit {
   readonly pattern: DrumPattern;
   /** Index of the step within the loop. */
   readonly step: number;
+}
+
+/** A long touch recorded into the loop, once it is over: every step it was held over. */
+export interface RecordedTouch {
+  readonly pattern: DrumPattern;
+  /** Indices within the loop, in the order they were played. */
+  readonly steps: readonly number[];
+  readonly velocity: number;
 }
 
 /** Everything the rest of the app may do to the sequencer. */
@@ -83,6 +99,16 @@ export interface SequencerControl {
    * stopped or there is no such pad.
    */
   recordHit(pad: number, velocity: number): RecordedHit | null;
+
+  /** How each pad takes its lit steps, by pad. Those left out are 'once'. */
+  setPadModes(modes: readonly StepMode[]): void;
+
+  /**
+   * The finger that made `recordHit` on a 'hold' or 'loop' pad has let go: the
+   * steps it was held over are lit, to the nearest one. While it is held the
+   * loop does not touch that pad. Null when nothing was being held.
+   */
+  recordRelease(pad: number): RecordedTouch | null;
 
   /**
    * A click on every beat while playing, higher on the first beat of the bar.

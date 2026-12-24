@@ -17,6 +17,7 @@ export type IconName =
   | 'import'
   | 'input'
   | 'loop'
+  | 'master'
   | 'minus'
   | 'more'
   | 'notes'
@@ -79,6 +80,8 @@ const ICONS: Record<IconName, ReactNode> = {
   ),
   // Four pads, one of them a plus: put a loop in.
   loop: <path d="M4.5 4.5h5v5h-5zM14.5 4.5h5v5h-5zM4.5 14.5h5v5h-5zM17 14v6M14 17h6" />,
+  // Sound coming up to a ceiling and no further.
+  master: <path d="M4 4.5h16M6 13v6M10 9v10M14 11v8M18 9v10" />,
   minus: <path d="M5 12h14" />,
   more: <path d="M7 10l5 5 5-5" />,
   // Notes of a piano roll, one after another.

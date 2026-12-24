@@ -1,26 +1,28 @@
 /**
- * A track's compressor on the main thread: a thin shell around the worklet
- * that does the work. The browser's own DynamicsCompressorNode is not used
- * because it holds the sound back by 6 ms and turns it up as it sees fit.
+ * A track's gate, de-esser, compressor and drive on the main thread: a thin
+ * shell around the worklet that does the work. The browser's own
+ * DynamicsCompressorNode is not used because it holds the sound back by 6 ms
+ * and turns it up as it sees fit.
  */
-import workletUrl from '../worklets/compressor.worklet.ts?worker&url';
+import workletUrl from '../worklets/dynamics.worklet.ts?worker&url';
 import {
-  COMPRESSOR_PROCESSOR,
+  DYNAMICS_PROCESSOR,
+  sameDynamics,
   SQUEEZE_INTERVAL_SEC,
-  type CompressorCommand,
-  type CompressorEvent,
-  type CompressorProcessorOptions,
+  type Dynamics,
+  type DynamicsCommand,
+  type DynamicsEvent,
+  type DynamicsProcessorOptions,
 } from './protocol';
-import type { Compressor } from './types';
 
 const loading = new WeakMap<BaseAudioContext, Promise<void>>();
 const loaded = new WeakSet<BaseAudioContext>();
 
 /**
- * Make compressors available on `context`. Safe to call any number of times.
+ * Make them available on `context`. Safe to call any number of times.
  * Rejects when the browser cannot: the song is then played without them.
  */
-export function loadCompressorWorklet(context: BaseAudioContext): Promise<void> {
+export function loadDynamicsWorklet(context: BaseAudioContext): Promise<void> {
   let module = loading.get(context);
   if (!module) {
     // A page that is not served safely has no `audioWorklet` at all.
@@ -34,30 +36,33 @@ export function loadCompressorWorklet(context: BaseAudioContext): Promise<void> 
   return module;
 }
 
-export function hasCompressorWorklet(context: BaseAudioContext): boolean {
+export function hasDynamicsWorklet(context: BaseAudioContext): boolean {
   return loaded.has(context);
 }
 
 /** Reports stop when the audio does. One this old says nothing about now. */
 const STALE_MS = SQUEEZE_INTERVAL_SEC * 1000 * 5;
 
-export class TrackCompressor {
-  /** Sound goes in and comes out here, not a sample later. Silent until `onReady`. */
+export class TrackDynamics {
+  /**
+   * Sound goes in and comes out here, not a sample later. The second input is
+   * for the gate to listen to. Silent until `onReady`.
+   */
   readonly node: AudioWorkletNode;
   onReady: (() => void) | null = null;
   /** It broke, and is silent from now on. */
   onFailed: (() => void) | null = null;
 
-  private settings: Compressor;
+  private settings: Dynamics;
   private squeeze = 0;
   private squeezeAt = -Infinity;
 
-  /** `loadCompressorWorklet(context)` must have resolved. */
-  constructor(context: BaseAudioContext, settings: Compressor, meter: boolean) {
+  /** `loadDynamicsWorklet(context)` must have resolved. */
+  constructor(context: BaseAudioContext, settings: Dynamics, meter: boolean) {
     this.settings = settings;
-    const processorOptions: CompressorProcessorOptions = { settings, meter };
-    this.node = new AudioWorkletNode(context, COMPRESSOR_PROCESSOR, {
-      numberOfInputs: 1,
+    const processorOptions: DynamicsProcessorOptions = { settings, meter };
+    this.node = new AudioWorkletNode(context, DYNAMICS_PROCESSOR, {
+      numberOfInputs: 2,
       numberOfOutputs: 1,
       outputChannelCount: [2],
       channelCount: 2,
@@ -65,7 +70,7 @@ export class TrackCompressor {
       channelInterpretation: 'speakers',
       processorOptions,
     });
-    this.node.port.onmessage = ({ data }: MessageEvent<CompressorEvent>) => {
+    this.node.port.onmessage = ({ data }: MessageEvent<DynamicsEvent>) => {
       if (data.type === 'ready') {
         this.onReady?.();
         return;
@@ -76,22 +81,13 @@ export class TrackCompressor {
     this.node.onprocessorerror = () => this.onFailed?.();
   }
 
-  set(settings: Compressor): void {
-    const before = this.settings;
-    if (
-      settings.thresholdDb === before.thresholdDb &&
-      settings.ratio === before.ratio &&
-      settings.attackMs === before.attackMs &&
-      settings.releaseMs === before.releaseMs &&
-      settings.makeupDb === before.makeupDb
-    ) {
-      return;
-    }
+  set(settings: Dynamics): void {
+    if (sameDynamics(this.settings, settings)) return;
     this.settings = settings;
     this.send({ type: 'settings', settings });
   }
 
-  /** How much it is turning the track down just now, in dB from 0 up. Cheap enough to call every frame. */
+  /** How much its compressor is turning the track down just now, in dB from 0 up. Cheap enough to call every frame. */
   squeezeDb(): number {
     return performance.now() - this.squeezeAt < STALE_MS ? this.squeeze : 0;
   }
@@ -106,7 +102,7 @@ export class TrackCompressor {
     this.node.disconnect();
   }
 
-  private send(command: CompressorCommand): void {
+  private send(command: DynamicsCommand): void {
     this.node.port.postMessage(command);
   }
 }

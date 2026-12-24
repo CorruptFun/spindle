@@ -5,7 +5,7 @@
  * the old one.
  */
 
-import { PAD_COUNT } from '@/engine/sampler/types';
+import { BANK_SIZE, PAD_COUNT } from '@/engine/sampler/types';
 import { patternSteps, STEPS_PER_BAR } from '@/engine/sequencer/types';
 import type { DrumPattern, PatternBars } from './types';
 
@@ -14,12 +14,37 @@ export const STEP_ON = 0.8;
 /** A loud hit. */
 export const STEP_ACCENT = 1;
 
+const SILENT = {
+  1: Object.freeze(new Array<number>(STEPS_PER_BAR).fill(0)),
+  2: Object.freeze(new Array<number>(2 * STEPS_PER_BAR).fill(0)),
+} as const;
+
+/**
+ * The lane of a pad that plays nothing: the same one everywhere, since most of
+ * the thirty-two pads play nothing in most loops. Nobody can write in it.
+ */
+export function silentLane(bars: PatternBars): readonly number[] {
+  return SILENT[bars];
+}
+
+export function isSilentLane(lane: readonly number[]): boolean {
+  return lane === SILENT[1] || lane === SILENT[2] || lane.every((v) => v === 0);
+}
+
 export function emptyPattern(bars: PatternBars): DrumPattern {
-  const steps = bars * STEPS_PER_BAR;
-  return {
-    bars,
-    lanes: Array.from({ length: PAD_COUNT }, () => new Array<number>(steps).fill(0)),
-  };
+  return { bars, lanes: new Array<readonly number[]>(PAD_COUNT).fill(silentLane(bars)) };
+}
+
+/** How many banks of pads a loop needs: at least the first, and those up to the last pad that plays. */
+export function banksIn({ lanes }: DrumPattern): number {
+  let last = lanes.length - 1;
+  while (last >= BANK_SIZE && isSilentLane(lanes[last]!)) last -= 1;
+  return Math.floor(Math.max(0, last) / BANK_SIZE) + 1;
+}
+
+/** The lanes that are worth writing down: a loop on the kit's pads alone is written as it always was. */
+export function lanesToWrite(pattern: DrumPattern): readonly (readonly number[])[] {
+  return pattern.lanes.slice(0, banksIn(pattern) * BANK_SIZE);
 }
 
 function isIndex(value: number, length: number): boolean {
@@ -63,8 +88,8 @@ export function setStep(
 export function clearLane(pattern: DrumPattern, pad: number): DrumPattern {
   if (!isIndex(pad, PAD_COUNT)) return pattern;
   const lane = pattern.lanes[pad];
-  if (!lane || lane.every((v) => v === 0)) return pattern;
-  const cleared = new Array<number>(lane.length).fill(0);
+  if (!lane || isSilentLane(lane)) return pattern;
+  const cleared = silentLane(pattern.bars);
   return { bars: pattern.bars, lanes: pattern.lanes.map((l, i) => (i === pad ? cleared : l)) };
 }
 
@@ -75,11 +100,11 @@ export function withBars(pattern: DrumPattern, bars: PatternBars): DrumPattern {
     bars === 2
       ? pattern.lanes.map((lane) => [...lane, ...lane])
       : pattern.lanes.map((lane) => lane.slice(0, STEPS_PER_BAR));
-  return { bars, lanes };
+  return { bars, lanes: lanes.map((lane) => (isSilentLane(lane) ? silentLane(bars) : lane)) };
 }
 
 export function isEmptyPattern(pattern: DrumPattern): boolean {
-  return pattern.lanes.every((lane) => lane.every((v) => v === 0));
+  return pattern.lanes.every(isSilentLane);
 }
 
 export function patternsEqual(a: DrumPattern, b: DrumPattern): boolean {
@@ -87,6 +112,7 @@ export function patternsEqual(a: DrumPattern, b: DrumPattern): boolean {
   if (a.bars !== b.bars || a.lanes.length !== b.lanes.length) return false;
   return a.lanes.every((lane, pad) => {
     const other = b.lanes[pad];
+    if (lane === other) return true;
     return (
       other !== undefined && lane.length === other.length && lane.every((v, i) => v === other[i])
     );
@@ -126,18 +152,20 @@ export function normalizePattern(value: unknown): DrumPattern | null {
   }
 
   const steps = bars * STEPS_PER_BAR;
-  const lanes: number[][] = [];
+  const lanes: (readonly number[])[] = [];
   for (let pad = 0; pad < PAD_COUNT; pad++) {
     const lane: unknown = rawLanes[pad];
-    const out = new Array<number>(steps).fill(0);
-    if (Array.isArray(lane)) {
-      const n = Math.min(steps, lane.length);
-      for (let step = 0; step < n; step++) {
-        const v: unknown = lane[step];
-        if (typeof v === 'number') out[step] = clampVelocity(v);
-      }
+    if (!Array.isArray(lane)) {
+      lanes.push(silentLane(bars));
+      continue;
     }
-    lanes.push(out);
+    const out = new Array<number>(steps).fill(0);
+    const n = Math.min(steps, lane.length);
+    for (let step = 0; step < n; step++) {
+      const v: unknown = lane[step];
+      if (typeof v === 'number') out[step] = clampVelocity(v);
+    }
+    lanes.push(isSilentLane(out) ? silentLane(bars) : out);
   }
   return { bars, lanes };
 }

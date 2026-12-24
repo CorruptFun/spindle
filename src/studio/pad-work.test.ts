@@ -54,9 +54,9 @@ async function load() {
 
 beforeEach(() => {
   FakeWorker.made = [];
-  FakeWorker.answer = ({ request, pad, audio, sampleRate }) => ({
+  FakeWorker.answer = ({ request, pad, audio, sampleRate, bpm }) => ({
     request,
-    sound: cutPad(pad, audio, sampleRate),
+    sound: cutPad(pad, audio, sampleRate, bpm),
   });
   vi.stubGlobal('Worker', FakeWorker);
 });
@@ -70,6 +70,23 @@ describe('cutting a pad aside', () => {
     expect(sound).toEqual(cutPad(PAD, AUDIO, 2 * RATE));
     expect(FakeWorker.made[0]!.received[0]!.audio.channels[0]).toHaveLength(0.2 * RATE);
     expect(AUDIO.channels[0]).toHaveLength(RATE / 2);
+  });
+
+  it('gives the same loop, fitted to the tempo, with what is around it sent along', async () => {
+    const { cutPadAside } = await load();
+    for (const more of [
+      { mode: 'loop' as const },
+      { mode: 'loop' as const, reverse: true, semitones: 7 },
+      { mode: 'loop' as const, fitBeats: 1 },
+      { fitBeats: 1, reverse: true },
+    ]) {
+      const pad = { ...PAD, ...more };
+      const [there, here] = [
+        await cutPadAside(pad, AUDIO, RATE, 170),
+        cutPad(pad, AUDIO, RATE, 170),
+      ];
+      expect(there).toEqual(here);
+    }
   });
 
   it('answers each request with its own sound', async () => {

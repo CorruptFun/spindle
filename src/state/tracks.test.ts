@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AudioEngine } from '@/engine/AudioEngine';
+import { madeSong } from '@/engine/master/test-signals';
+import { NO_MASTER, type Master } from '@/engine/master/types';
 import { LIMITER_DELAY_SEC } from '@/engine/mixer/mix-law';
 import type { CaptureChunk, MicrophoneControl } from '@/engine/recorder/types';
 import type { SongRender } from '@/engine/tracks/render';
 import type { SongScore } from '@/engine/tracks/types';
 import { MemoryStore } from '@/library/memory-store';
 import { defaultProject, serializeProject } from '@/studio';
-import type { AudioClip, SongDoc } from '@/studio/tracks';
+import type { AudioClip, AudioTrack, SongDoc } from '@/studio/tracks';
 import { unpackProject } from '@/studio/tracks/project-file';
 
 const RATE = 1000;
@@ -77,6 +79,8 @@ async function start(store: MemoryStore = new MemoryStore()) {
     setKit() {},
     clear() {},
     setSpace() {},
+    master: null as Master | null,
+    setMaster: (master: Master) => void (song.master = master),
     setCycle() {},
     setClick() {},
     noteOn: vi.fn(),
@@ -1103,12 +1107,61 @@ describe('mixing', () => {
     expect(eq().eq).toMatchObject({ on: false, lowDb: 0 });
   });
 
+  it('knows the knobs of one effect from each other, and from those of the next', async () => {
+    const app = await start();
+    const id = app.tracks().song.tracks[0]!.id;
+    const effects = () => app.tracks().song.tracks[0]!.effects;
+    const { changeEffects, undo } = app.tracks();
+    changeEffects(id, { gate: { thresholdDb: -30 } });
+    changeEffects(id, { gate: { releaseMs: 200 } });
+    changeEffects(id, { gate: { releaseMs: 300 } });
+    changeEffects(id, { deEsser: { amount: 0.2 } });
+    changeEffects(id, { drive: { amount: 0.9 } });
+    undo();
+    expect(effects()).toMatchObject({ deEsser: { amount: 0.2 }, drive: { amount: 0.3 } });
+    undo();
+    expect(effects()).toMatchObject({ gate: { releaseMs: 300 }, deEsser: { amount: 0.5 } });
+    undo();
+    expect(effects().gate).toMatchObject({ thresholdDb: -30, releaseMs: 150 });
+  });
+
+  it('chooses a sound for a voice, how it is cleaned included, in one step', async () => {
+    const app = await start();
+    app.tracks().addTrack();
+    const voice = () => app.tracks().song.tracks.find((track) => track.kind === 'audio')!;
+    app.tracks().choosePreset(voice().id, 'clean-vocal');
+    expect(voice()).toMatchObject({ clean: { on: true }, effects: { deEsser: { on: true } } });
+    app.tracks().undo();
+    expect(voice()).toMatchObject({ clean: { on: false }, effects: { deEsser: { on: false } } });
+  });
+
   it('keeps the reverb and delay of the song with it', async () => {
     const app = await start();
     app.tracks().setSpace({ reverb: 'hall' });
     await app.settle();
     const saved = (await app.store.loadSong(app.tracks().song.id)) as SongDoc;
     expect(saved.space.reverb).toBe('hall');
+  });
+});
+
+describe('the master', () => {
+  it('is heard, kept with the song, and undone a whole drag at a time', async () => {
+    const app = await start();
+    const { setMaster, undo, redo } = app.tracks();
+    expect(app.song.master).toEqual(NO_MASTER);
+    setMaster({ on: true });
+    for (const gainDb of [1, 2, 3]) setMaster({ gainDb });
+    expect(app.song.master).toMatchObject({ on: true, gainDb: 3 });
+    await app.settle();
+    const saved = (await app.store.loadSong(app.tracks().song.id)) as SongDoc;
+    expect(saved.master).toEqual(app.song.master);
+    undo();
+    expect(app.song.master).toMatchObject({ on: true, gainDb: 0 });
+    undo();
+    expect(app.song.master).toEqual(NO_MASTER);
+    redo();
+    redo();
+    expect(app.song.master).toMatchObject({ on: true, gainDb: 3 });
   });
 });
 
@@ -1120,12 +1173,26 @@ describe('tuning', () => {
 
   /** A song with a recording on a track, and a tuner and an export whose work is over when the test says so. */
   async function sung() {
-    const held = { finish: () => {}, fail: () => {} };
+    const held = { finish: () => {}, fail: () => {}, listened: 0, deaf: false };
     const renders: SongRender[] = [];
     vi.doMock('@/analysis/voice-work', () => ({
-      listenForPitch: () => Promise.resolve({ hopSec: 0.005, hz: [], level: [] }),
-      tuneInBackground: (channels: readonly Float32Array[]) =>
+      listenForPitch: () => {
+        held.listened += 1;
+        // Half a second of the A below middle C.
+        const hz = new Float32Array(200).fill(220, 50, 150);
+        const level = new Float32Array(200).fill(0.1, 50, 150);
+        return held.deaf
+          ? Promise.reject(new Error('no memory'))
+          : Promise.resolve({ hopSec: 0.005, hz, level });
+      },
+      makeInBackground: (
+        channels: readonly Float32Array[],
+        _rate: number,
+        _recipe: unknown,
+        { signal }: { signal: AbortSignal },
+      ) =>
         new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('not wanted')));
           held.finish = () => resolve(channels.map((samples) => samples.map((x) => -x)));
           held.fail = () => reject(new Error('no memory'));
         }),
@@ -1215,6 +1282,132 @@ describe('tuning', () => {
     void app.tracks().exportSong({ sampleRate: 48000, bits: 16 });
     await app.settle();
     expect(app.renders).toHaveLength(1);
+  });
+
+  const voiceTrack = (app: { tracks: () => { song: SongDoc } }) =>
+    app.tracks().song.tracks[1] as AudioTrack;
+
+  it('goes with cleaning, moved notes and voices beside it, each of which undoes', async () => {
+    const app = await sung();
+    const { track, take } = app;
+    const state = app.tracks;
+    state().setTuning(track, { on: false });
+    await app.settle();
+    expect(app.played()).toEqual([take]);
+    const heardAs = async (what: string) => {
+      await app.settle();
+      app.held.finish();
+      await app.settle();
+      expect(app.played()).toEqual([expect.stringContaining(what)]);
+    };
+
+    state().setClean(track, { on: true, amount: 0.4 });
+    await heardAs('~clean~0.4');
+    expect(state().addBacking(track, 'double')).toBe(true);
+    await heardAs('~with~');
+    const [double] = voiceTrack(app).backing;
+    state().changeBacking(track, double!.id, { level: 0.2 });
+    expect(voiceTrack(app).backing).toMatchObject([{ level: 0.2 }]);
+    state().pinNote(track, take, { startSec: 0.25, lengthSec: 0.5 }, 58);
+    await heardAs('~pins~');
+    expect(voiceTrack(app).pins[take]).toMatchObject([{ midi: 58 }]);
+
+    state().undo();
+    expect(voiceTrack(app).pins).toEqual({});
+    state().undo();
+    expect(voiceTrack(app).backing).toEqual([double]);
+    state().undo();
+    state().undo();
+    expect(voiceTrack(app).clean.on).toBe(false);
+    expect(app.played()).toEqual([take]);
+
+    for (let n = 0; n < 4; n += 1) state().redo();
+    const [pin] = voiceTrack(app).pins[take]!;
+    state().unpin(track, take, pin!.id);
+    expect(voiceTrack(app).pins).toEqual({});
+    state().undo();
+    state().clearPins(track, take);
+    expect(voiceTrack(app).pins).toEqual({});
+    state().removeBacking(track, double!.id);
+    expect(voiceTrack(app).backing).toEqual([]);
+  });
+
+  it('takes back a note or a slider that was dragged in one step', async () => {
+    const app = await sung();
+    const { track, take } = app;
+    const state = app.tracks;
+    for (let midi = 57; midi <= 60; midi += 0.5) {
+      state().pinNote(track, take, { startSec: 0.25, lengthSec: 0.5 }, midi);
+    }
+    expect(voiceTrack(app).pins[take]).toMatchObject([{ midi: 60 }]);
+    // Another note is another step.
+    state().pinNote(track, take, { startSec: 1, lengthSec: 0.5 }, 62);
+    state().undo();
+    expect(voiceTrack(app).pins[take]).toHaveLength(1);
+    state().undo();
+    expect(voiceTrack(app).pins).toEqual({});
+    for (const amount of [0.2, 0.4, 0.9]) state().setClean(track, { amount });
+    state().undo();
+    expect(voiceTrack(app).clean.amount).toBe(0.6);
+  });
+
+  it('takes the moved notes along when a clip goes to another track', async () => {
+    const app = await sung();
+    const { track, take } = app;
+    const state = app.tracks;
+    state().pinNote(track, take, { startSec: 0.25, lengthSec: 0.5 }, 58);
+    state().addTrack();
+    const other = state().song.tracks[2]!.id;
+    const [clip] = app.clips();
+    state().editClip(clip!.id, { type: 'move', start: 0, trackId: other });
+    const now = state().song.tracks as AudioTrack[];
+    expect(now[2]!.pins[take]).toMatchObject([{ midi: 58 }]);
+    expect(now[1]!.pins).toEqual({});
+    state().undo();
+    expect(voiceTrack(app).pins[take]).toMatchObject([{ midi: 58 }]);
+  });
+
+  it('says when there can be no more voices, or what they sing is not known', async () => {
+    const app = await sung();
+    const { track } = app;
+    const state = app.tracks;
+    expect(state().addBacking(track, 'third-above')).toBe(false);
+    expect(app.notice()).toMatch(/scale.*Choose the scale/);
+    state().setScale({ root: 0, mode: 'major' });
+    expect(state().addBacking(track, 'choir')).toBe(true);
+    expect(state().addBacking(track, -2)).toBe(false);
+    expect(app.notice()).toMatch(/can have 4 others/);
+    expect(voiceTrack(app).backing).toHaveLength(4);
+    expect(state().addBacking(state().song.tracks[0]!.id, 'double')).toBe(false);
+  });
+
+  it('gives the notes that were sung, and listens once', async () => {
+    const app = await sung();
+    const { take, track } = app;
+    const state = app.tracks;
+    state().setTuning(track, { on: false });
+    const before = app.held.listened;
+    const [first, again] = await Promise.all([
+      state().sungNotes(take),
+      state().sungNotes(take),
+      app.settle(),
+    ]);
+    expect(first!.notes).toMatchObject([{ startSec: 0.25, lengthSec: 0.5 }]);
+    expect(first!.notes[0]!.midi).toBeCloseTo(57);
+    expect(first!.pitch.hz).toHaveLength(200);
+    expect(again).toBe(first);
+    expect(await state().sungNotes(take)).toBe(first);
+    expect(app.held.listened).toBe(before + 1);
+    expect(await state().sungNotes('nowhere')).toBeNull();
+  });
+
+  it('says when a take cannot be listened to', async () => {
+    const app = await sung();
+    app.tracks().setTuning(app.track, { on: false });
+    app.held.deaf = true;
+    const [notes] = await Promise.all([app.tracks().sungNotes(app.take), app.settle()]);
+    expect(notes).toBeNull();
+    expect(app.notice()).toMatch(/could not be listened to.*try again/);
   });
 });
 
@@ -1308,6 +1501,42 @@ describe('the song as a file', () => {
     expect(app.tracks().exporting).toBe(false);
     return { app, file: new File([saved[0]!.blob], 'My song.spindle') };
   }
+
+  it('goes through its master, and says how loud it is until the next one', async () => {
+    const renders: SongRender[] = [];
+    let fails = false;
+    vi.doMock('@/engine/tracks/render', () => ({
+      renderSong: (render: SongRender) => {
+        renders.push(render);
+        const sound = madeSong(2).map((side) => side.slice());
+        const done = fails ? Promise.reject(new Error('no memory')) : Promise.resolve(sound);
+        return { done, progress: () => 0, cancel() {} };
+      },
+    }));
+    const app = await start();
+    vi.doUnmock('@/engine/tracks/render');
+    const saved = downloads();
+    const options = { sampleRate: 48000, bits: 16 } as const;
+    app.tracks().addLoop(0);
+    app.tracks().setMaster({ on: true, gainDb: 6 });
+    const exportSong = async () => {
+      const done = app.tracks().exportSong(options);
+      await app.settle();
+      return done;
+    };
+    expect(await exportSong()).toBe(true);
+    expect(saved.map(({ name }) => name)).toEqual(['My song.wav']);
+    expect(renders[0]!.limiter).toBe(false);
+    const { exported, loudness } = app.tracks();
+    expect(exported!.truePeakDb).toBeLessThan(-0.9);
+    // The song is still as it was exported, so this is how loud it is.
+    expect(loudness).toBe(exported);
+    app.tracks().setMaster({ gainDb: 7 });
+    expect(app.tracks()).toMatchObject({ loudness: null, exported });
+    fails = true;
+    expect(await exportSong()).toBe(false);
+    expect(app.tracks().exported).toBeNull();
+  });
 
   it('saves everything and opens as a second song with the same sound', async () => {
     const { app, file } = await sung();

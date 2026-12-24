@@ -1,12 +1,27 @@
 import type { WaveformPeaks, DetailPeaks } from '@/analysis/peaks';
+import type { PitchTrack } from '@/analysis/pitch';
+import type { SungNote } from '@/analysis/sung-notes';
 import type { DeckId } from '@/engine/core/types';
 import type { RideParam, SongSpace } from '@/engine/fx/types';
 import type { InstrumentId } from '@/engine/keys/types';
+import type { Loudness, MasterMeter } from '@/engine/master/types';
 import type { InputDevice } from '@/engine/recorder/types';
 import type { SongSummary, UnfinishedTake } from '@/library/song-store-types';
 import type { EffectsChange } from '@/studio/tracks/effects';
+import type { MasterChange } from '@/studio/tracks/master';
 import type { NoteChange } from '@/studio/tracks/notes';
-import type { Cycle, Note, Scale, SnapUnit, SongDoc, Tracks, Tuning } from '@/studio/tracks/types';
+import type { NewVoice, NoteSpan } from '@/studio/tracks/voice';
+import type {
+  Clean,
+  Cycle,
+  Note,
+  Scale,
+  SnapUnit,
+  SongDoc,
+  Tracks,
+  TrackSample,
+  Tuning,
+} from '@/studio/tracks/types';
 
 export type { WaveformPeaks, DetailPeaks };
 
@@ -21,6 +36,13 @@ export type ClipEdit =
 export interface LinePoint {
   readonly trackId: string;
   readonly pointId: string;
+}
+
+/** What is sung in a take. */
+export interface SungTake {
+  readonly notes: readonly SungNote[];
+  /** The line the voice draws, wobbles and all. */
+  readonly pitch: PitchTrack;
 }
 
 export interface PointPlace {
@@ -80,8 +102,8 @@ export interface TracksState {
   reportedTimingMs: number;
   checkingTiming: boolean;
 
-  /** What is being made into a file, or read from one. */
-  exporting: false | 'song' | 'tracks' | 'project' | 'deck';
+  /** What is being made into a file, or read from one. 'loudness' while the song is being measured. */
+  exporting: false | 'song' | 'tracks' | 'project' | 'deck' | 'loudness';
   unfinished: readonly UnfinishedTake[];
 
   setView: (view: 'beat' | 'tracks') => void;
@@ -100,7 +122,32 @@ export interface TracksState {
   setSnap: (snap: SnapUnit) => void;
   /** A track for recordings, or for an instrument with this sound. */
   addTrack: (voice?: InstrumentId) => void;
+  /** One of the built sounds, also in place of a recording. */
   setVoice: (trackId: string, voice: InstrumentId) => void;
+  /**
+   * A recording of the song for an instrument track to play, or another way to
+   * play the one it has. Null gives it back its voice.
+   */
+  setSample: (trackId: string, sample: TrackSample | null) => void;
+  /**
+   * An instrument track that plays a sound: of a pad, one of the sounds kept for
+   * every song (see state/sounds), or a stretch of a recording, all of it when
+   * none is given. The key it is at is heard from it. Resolves to true when the
+   * track is there, and chosen; when it is not, the person has been told why.
+   */
+  padToInstrument: (pad: number) => Promise<boolean>;
+  soundToInstrument: (soundId: string) => Promise<boolean>;
+  takeToInstrument: (
+    takeId: string,
+    startSec?: number,
+    lengthSec?: number,
+    name?: string,
+  ) => Promise<boolean>;
+  /**
+   * Instrument tracks whose own sound is not there to be played. It is being
+   * made, and they are silent until then; or it cannot be, and they have their voice.
+   */
+  missingSounds: ReadonlySet<string>;
   renameTrack: (id: string, name: string) => void;
   removeTrack: (id: string) => void;
   /** Up (-1) or down (1) one place. */
@@ -114,10 +161,52 @@ export interface TracksState {
   /** One of EFFECT_PRESETS, by id. */
   choosePreset: (trackId: string, presetId: string) => void;
   setTuning: (trackId: string, change: Partial<Tuning>) => void;
-  /** Tracks whose tuned sound is being made. The plain one is heard until then. */
+  /**
+   * Tracks whose voices are being made: cleaned, tuned, given others beside
+   * them. Until then they are heard as they were before.
+   */
   tuningTracks: ReadonlySet<string>;
+  setClean: (trackId: string, change: Partial<Clean>) => void;
+  /**
+   * Voices beside a recorded one: one of BACKING_PRESETS, by id, or a single one
+   * this many steps of the scale away. False when there can be none, which the
+   * person has been told.
+   */
+  addBacking: (trackId: string, what: string | number) => boolean;
+  changeBacking: (trackId: string, voiceId: string, change: Partial<NewVoice>) => void;
+  removeBacking: (trackId: string, voiceId: string) => void;
+  /** Put a sung note of a take on a pitch by hand, or move it on. `note` as sungNotes gives it. */
+  pinNote: (trackId: string, takeId: string, note: NoteSpan, midi: number) => void;
+  unpin: (trackId: string, takeId: string, pinId: string) => void;
+  clearPins: (trackId: string, takeId: string) => void;
+  /**
+   * The notes sung in a take. Takes a second or two the first time, then none
+   * while the song is open. Null when they cannot be had, which the person has
+   * been told.
+   */
+  sungNotes: (takeId: string) => Promise<SungTake | null>;
   /** The song's reverb and delay. */
   setSpace: (change: Partial<SongSpace>) => void;
+
+  /** What is done to the whole song at the end: `song.master`. */
+  setMaster: (change: MasterChange) => void;
+  /** One of MASTER_STYLES, by id: switches the master on, as loud as it was set. */
+  chooseMasterStyle: (id: string) => void;
+  /** How loud the song is, as a file would have it. Null until measured, and again once the song changes. */
+  loudness: Loudness | null;
+  /**
+   * Measure the song, without stopping it. Takes about as long as an export, with
+   * its progress in readExportProgress, and cancelExport calls it off. Not during
+   * a recording. Null when it could not be, which the person has been told.
+   */
+  measureLoudness: () => Promise<Loudness | null>;
+  /**
+   * Switch the master on and turn its gain until the song is this loud, or as near
+   * to it as it gets, which the person is told. Otherwise as measureLoudness.
+   */
+  matchLoudness: (lufs: number) => Promise<Loudness | null>;
+  /** How loud the last song exported from here is, as it is in its file. */
+  exported: Loudness | null;
 
   /** The line shown over the tracks, or null while the clips are being worked on. */
   automation: RideParam | null;
@@ -245,6 +334,8 @@ export interface TracksState {
   /** How much a track's compressor is turning it down, in dB. */
   readTrackSqueeze: (id: string) => number;
   readMasterLevel: () => number;
+  /** How loud the song is just now, and how much its limiter takes off. Nothing with the master off. */
+  readMasterMeter: () => MasterMeter;
   readInputLevel: () => number;
   /** 0..1 */
   readExportProgress: () => number;

@@ -2,13 +2,14 @@ import { create } from 'zustand';
 import type { DetailPeaks } from '@/analysis/peaks';
 import type { PcmAudio } from '@/engine/core/types';
 import type { CaptureChunk } from '@/engine/recorder/types';
-import { PAD_COUNT } from '@/engine/sampler/types';
+import { BANK_SIZE, PAD_COUNT } from '@/engine/sampler/types';
 import { clamp } from '@/lib/audio-math';
 import { StoreFullError } from '@/library/song-store-types';
 import { pickAudioFiles } from '@/sources/local';
 import { TrackLoadError } from '@/sources/types';
 import { KITS } from '@/studio';
-import { MAX_PAD_SEC, MIN_PAD_SEC, soundStart } from '@/studio/pads';
+import { chop, freeGroup, tidyCuts } from '@/studio/chop';
+import { MAX_PAD_SEC, MIN_PAD_SEC, nextFreePad, soundEnd, soundStart } from '@/studio/pads';
 import { findClip, freeName, isAudioClip, newId, takeSeconds, type Take } from '@/studio/tracks';
 import { PLAIN_PAD, type OwnPad } from '@/studio/types';
 import { useBooth } from './booth';
@@ -56,6 +57,11 @@ export interface PadsState {
   busyPad: number | null;
   /** Asks for the microphone. Stops by itself after MAX_PAD_SEC. */
   recordPad: (pad: number) => Promise<void>;
+  /**
+   * Record onto the next free pad of the person's own banks, from the one being
+   * shown on. Its bank is shown when the sound is there. Ends as recordPad does.
+   */
+  samplePad: () => Promise<void>;
   stopRecordingPad: () => Promise<void>;
   /** Asks for a file when none is given. */
   importPad: (pad: number, file?: File) => Promise<void>;
@@ -68,6 +74,21 @@ export interface PadsState {
     name?: string,
   ) => Promise<void>;
   clipToPad: (clipId: string, pad: number) => Promise<void>;
+  /**
+   * Put the parts of a recording between the cuts on one pad after another, and
+   * show the first. Cuts are seconds into the recording, one more than there
+   * are parts. Whatever is on those pads is replaced: ask first.
+   */
+  chopToPads: (
+    takeId: string,
+    cuts: readonly number[],
+    firstPad: number,
+    name: string,
+  ) => Promise<void>;
+  /** A pad's own sound with its settings on another pad. What was there comes here in its place. */
+  movePad: (from: number, to: number) => void;
+  /** The same sound on another pad as well. Whatever is there is replaced: ask first. */
+  copyPad: (from: number, to: number) => void;
   /** Heard as soon as it settles. */
   changePad: (pad: number, change: Partial<Omit<OwnPad, 'takeId'>>) => void;
   /** Back to the kit's sound. The recording stays with the song. */
@@ -91,6 +112,8 @@ const NOT_READY = 'The songs on this device are still being read. Try again in a
 
 interface Recording {
   readonly pad: number;
+  /** Go to the pad when its sound is there: it was not chosen by the person. */
+  readonly show: boolean;
   readonly maxSec: number;
   readonly chunks: CaptureChunk[];
   frames: number;
@@ -105,6 +128,8 @@ let hearTimer: ReturnType<typeof setTimeout> | undefined;
 
 const notify = (message: string): void => useBooth.getState().notify(message);
 const isPad = (pad: number): boolean => Number.isInteger(pad) && pad >= 0 && pad < PAD_COUNT;
+const takeOf = (takeId: string): Take | undefined =>
+  useTracks.getState().song.takes.find((each) => each.id === takeId);
 const ownPad = (pad: number): OwnPad | null => useStudio.getState().project.pads?.[pad] ?? null;
 
 function isHeard(channels: Audio): boolean {
@@ -121,9 +146,13 @@ function whole({ chunks, frames, maxSec, sampleRate }: Recording): Float32Array 
   return samples;
 }
 
-/** "My kick", after what the kit has there. */
+/** "My kick", after what the kit has there. In the banks where it has nothing, "Sound", "Sound 2". */
 function nameFor(pad: number): string {
-  const { kitId } = useStudio.getState().project;
+  const { kitId, pads } = useStudio.getState().project;
+  if (pad >= BANK_SIZE) {
+    const names = pads?.flatMap((own) => (own ? [own.name] : [])) ?? [];
+    return freeName('Sound', names);
+  }
   const kit = KITS.find((known) => known.id === kitId) ?? KITS[0]!;
   return `My ${kit.pads[pad]!.name.toLowerCase()}`;
 }
@@ -134,6 +163,23 @@ function nameFor(pad: number): string {
  * is cut is kept with the beat. What the pads then play is up to pad-sounds.
  */
 export const usePads = create<PadsState>()((set, get) => {
+  /** A recording of the open song, brought into memory for a pad. Null when it cannot be had, which the person has been told. */
+  const audioFor = async (take: Take, pad: number): Promise<PcmAudio | null> => {
+    const desk = padDesk();
+    const songId = useTracks.getState().song.id;
+    if (!desk.holds(take.id) && takeSeconds(take) * take.channels > desk.roomSec()) {
+      notify(TOO_MUCH_AUDIO);
+      return null;
+    }
+    set({ busyPad: pad });
+    const there = await desk.loadAudio(take.id);
+    set({ busyPad: null });
+    if (useTracks.getState().song.id !== songId) return null;
+    const audio = there ? desk.audioOf(take.id) : null;
+    if (!audio) notify('That recording could not be read from this device.');
+    return audio;
+  };
+
   /** Nothing is being put on a pad just now, and it can be. */
   const free = (): boolean => {
     if (current || get().busyPad !== null) return false;
@@ -176,8 +222,9 @@ export const usePads = create<PadsState>()((set, get) => {
       };
       if (!(await desk.addTake(take, [samples]))) return;
       const startSec = soundStart([samples], sampleRate);
-      const lengthSec = takeSeconds(take) - startSec;
+      const lengthSec = Math.max(MIN_PAD_SEC, soundEnd([samples], sampleRate) - startSec);
       put(mine.pad, { takeId: take.id, name, startSec, lengthSec });
+      if (mine.show) useStudio.getState().selectPad(mine.pad);
       await desk.save();
     } catch (error) {
       notify(
@@ -203,46 +250,61 @@ export const usePads = create<PadsState>()((set, get) => {
     if (now.project.pads !== before.project.pads) updateMissing();
   });
 
+  const record = async (pad: number, show: boolean): Promise<void> => {
+    const desk = padDesk();
+    const maxSec = Math.min(MAX_PAD_SEC, desk.roomSec());
+    if (maxSec < 1) {
+      notify(TOO_MUCH_AUDIO);
+      return;
+    }
+    const mine: Recording = {
+      pad,
+      show,
+      maxSec,
+      chunks: [],
+      frames: 0,
+      sampleRate: 0,
+      startedAt: null,
+      finishing: null,
+    };
+    current = mine;
+    set({ recordingPad: pad });
+    // It would be heard in the recording.
+    useStudio.getState().stop();
+    const sampleRate = await desk.openLine(get().stopRecordingPad);
+    // Stopped while the browser was asking.
+    if (current !== mine || mine.finishing) return;
+    if (sampleRate === null) {
+      await get().stopRecordingPad();
+      return;
+    }
+    mine.sampleRate = sampleRate;
+    mine.startedAt = performance.now();
+    desk.startCapture((chunk) => {
+      mine.chunks.push(chunk);
+      mine.frames += chunk.samples.length;
+      if (mine.frames >= maxSec * sampleRate) void get().stopRecordingPad();
+    });
+  };
+
   return {
     recordingPad: null,
     missing: missingPads(useStudio.getState().project),
     busyPad: null,
 
     async recordPad(pad) {
-      if (!isPad(pad) || !free()) return;
-      const desk = padDesk();
-      const maxSec = Math.min(MAX_PAD_SEC, desk.roomSec());
-      if (maxSec < 1) {
-        notify(TOO_MUCH_AUDIO);
+      if (isPad(pad) && free()) await record(pad, false);
+    },
+
+    async samplePad() {
+      if (!free()) return;
+      const { project, bank } = useStudio.getState();
+      const pad = nextFreePad(project.pads, bank);
+      if (pad === null) {
+        notify('Every pad has a sound. Take one off a pad you do not need, then sample again.');
         return;
       }
-      const mine: Recording = {
-        pad,
-        maxSec,
-        chunks: [],
-        frames: 0,
-        sampleRate: 0,
-        startedAt: null,
-        finishing: null,
-      };
-      current = mine;
-      set({ recordingPad: pad });
-      // It would be heard in the recording.
-      useStudio.getState().stop();
-      const sampleRate = await desk.openLine(get().stopRecordingPad);
-      // Stopped while the browser was asking.
-      if (current !== mine || mine.finishing) return;
-      if (sampleRate === null) {
-        await get().stopRecordingPad();
-        return;
-      }
-      mine.sampleRate = sampleRate;
-      mine.startedAt = performance.now();
-      desk.startCapture((chunk) => {
-        mine.chunks.push(chunk);
-        mine.frames += chunk.samples.length;
-        if (mine.frames >= maxSec * sampleRate) void get().stopRecordingPad();
-      });
+      await record(pad, true);
     },
 
     stopRecordingPad() {
@@ -294,23 +356,10 @@ export const usePads = create<PadsState>()((set, get) => {
     },
 
     async padFromTake(pad, takeId, startSec, lengthSec, name) {
-      const { song } = useTracks.getState();
-      const take = song.takes.find((each) => each.id === takeId);
+      const take = takeOf(takeId);
       if (!take || !isPad(pad) || !free()) return;
-      const desk = padDesk();
-      if (!desk.holds(takeId) && takeSeconds(take) * take.channels > desk.roomSec()) {
-        notify(TOO_MUCH_AUDIO);
-        return;
-      }
-      set({ busyPad: pad });
-      const there = await desk.loadAudio(takeId);
-      set({ busyPad: null });
-      if (useTracks.getState().song.id !== song.id) return;
-      const audio = there ? desk.audioOf(takeId) : null;
-      if (!audio) {
-        notify('That recording could not be read from this device.');
-        return;
-      }
+      const audio = await audioFor(take, pad);
+      if (!audio) return;
       const end = clamp(startSec + lengthSec, 0, takeSeconds(take));
       const from = clamp(startSec, 0, Math.max(0, end - MIN_PAD_SEC));
       const part = audio.channels.map((samples) =>
@@ -332,18 +381,68 @@ export const usePads = create<PadsState>()((set, get) => {
       await get().padFromTake(pad, clip.takeId, clip.offsetSec, clip.lengthSec);
     },
 
+    async chopToPads(takeId, cuts, firstPad, name) {
+      const take = takeOf(takeId);
+      if (!take || !isPad(firstPad) || !free()) return;
+      const audio = await audioFor(take, firstPad);
+      if (!audio) return;
+      const { project, setPads, selectPad } = useStudio.getState();
+      const end = takeSeconds(take);
+      const inside = tidyCuts(cuts.map((sec) => clamp(sec, 0, end)));
+      const last = firstPad + inside.length - 2;
+      const others = project.pads?.filter((_, index) => index < firstPad || index > last);
+      const parts = chop(takeId, inside, name, freeGroup(others), audio);
+      if (parts.length === 0) {
+        notify('There is no part long enough for a pad. Move the cuts further apart.');
+        return;
+      }
+      const room = parts.slice(0, PAD_COUNT - firstPad);
+      setPads(new Map(room.map((part, i) => [firstPad + i, part])));
+      if (room.length < parts.length) {
+        notify(
+          `Only the first ${room.length} of ${parts.length} parts fit on the pads. Start on an earlier pad, or make fewer parts.`,
+        );
+      }
+      selectPad(firstPad);
+      await get().hearPad(firstPad);
+    },
+
+    movePad(from, to) {
+      const own = ownPad(from);
+      if (!own || !isPad(to) || from === to) return;
+      const { setPads, selectPad } = useStudio.getState();
+      setPads(
+        new Map([
+          [from, ownPad(to)],
+          [to, own],
+        ]),
+      );
+      selectPad(to);
+      void get().hearPad(to);
+    },
+
+    copyPad(from, to) {
+      const own = ownPad(from);
+      if (!own || !isPad(to) || from === to) return;
+      const { setPad, selectPad } = useStudio.getState();
+      setPad(to, own);
+      selectPad(to);
+      void get().hearPad(to);
+    },
+
     changePad(pad, change) {
       const own = ownPad(pad);
       if (!own) return;
       const next = { ...own, ...change };
-      const take = useTracks.getState().song.takes.find((each) => each.id === own.takeId);
+      const take = takeOf(own.takeId);
       if (take && (change.startSec !== undefined || change.lengthSec !== undefined)) {
         const end = takeSeconds(take);
         next.startSec = clamp(next.startSec, 0, Math.max(0, end - MIN_PAD_SEC));
         next.lengthSec = clamp(next.lengthSec, MIN_PAD_SEC, end - next.startSec);
       }
       useStudio.getState().setPad(pad, next);
-      if (Object.keys(change).every((what) => what === 'name')) return;
+      // Neither can be heard on the pad alone.
+      if (Object.keys(change).every((what) => what === 'name' || what === 'group')) return;
       clearTimeout(hearTimer);
       hearTimer = setTimeout(() => void get().hearPad(pad), HEAR_AFTER_MS);
     },

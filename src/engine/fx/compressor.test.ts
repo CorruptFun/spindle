@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   compressBlock,
+  compressorIsIdle,
   createCompressorState,
   KNEE_DB,
   reductionFor,
@@ -62,6 +63,10 @@ const noise = (peak: number, frames: number) => {
     return (peak * seed) / 0x80000000;
   });
 };
+function fingerprint(samples: Float32Array): number {
+  const bits = new Uint32Array(samples.buffer, samples.byteOffset, samples.length);
+  return bits.reduce((sum, each) => (Math.imul(sum, 31) + each) >>> 0, 0);
+}
 function rms(samples: Float32Array, from: number, to = samples.length): number {
   let sum = 0;
   for (let i = from; i < to; i += 1) sum += samples[i]! ** 2;
@@ -91,6 +96,16 @@ describe('the curve', () => {
       slope = taken - last;
       last = taken;
     }
+  });
+
+  it('bends over as many dB as it is told to, or not at all', () => {
+    for (const knee of [2, 6, 12, 24]) {
+      expect(reductionFor(-20 - knee / 2, -20, 4, knee)).toBe(0);
+      expect(reductionFor(-20, -20, 4, knee)).toBeCloseTo((0.75 * knee) / 8, 9);
+      expect(reductionFor(-20 + knee / 2, -20, 4, knee)).toBeCloseTo((0.75 * knee) / 2, 9);
+    }
+    expect(reductionFor(-20, -20, 4, 0)).toBe(0);
+    expect(reductionFor(-19, -20, 4, 0)).toBeCloseTo(0.75, 9);
   });
 });
 
@@ -253,5 +268,55 @@ describe('compressBlock', () => {
     state.most = 0;
     run(state, new Float32Array(BLOCK));
     expect(state.most).toBeGreaterThan(8);
+  });
+
+  it('has the knee it is given', () => {
+    for (const kneeDb of [0, 6, 24]) {
+      for (const input of [-28, -21, -20, -18, -6]) {
+        const out = run(make({ kneeDb }), level(input, 0.5));
+        const expected = input - reductionFor(input, -20, 4, kneeDb);
+        expect(db(out.left.at(-1)!)).toBeCloseTo(expected, 2);
+      }
+    }
+  });
+
+  it('lets through as much of what came in as the mix says', () => {
+    // 9 dB off and 6 dB of makeup, half and half with the sound as it was.
+    const half = run(make({ makeupDb: 6, mix: 0.5 }), level(-8, 0.5));
+    const both = 0.5 * 10 ** (-8 / 20) + 0.5 * 10 ** (-11 / 20);
+    expect(db(half.left.at(-1)!)).toBeCloseTo(db(both), 2);
+    const input = noise(0.9, 9600);
+    expect(run(make({ makeupDb: 6, mix: 0 }), input).left).toEqual(input);
+  });
+
+  it('is mixed in and out without a step, and then costs nothing', () => {
+    const state = make({ makeupDb: 6, mix: 0, thresholdDb: -40 });
+    expect(compressorIsIdle(state)).toBe(true);
+    const steady = level(-3, 0.2);
+    const gains: number[] = [];
+    for (const mix of [0, 1, 0]) {
+      setCompressor(state, settings({ makeupDb: 6, thresholdDb: -40, mix, kneeDb: 12 * mix }));
+      expect(compressorIsIdle(state)).toBe(false);
+      run(state, steady).left.forEach((v) => gains.push(v / steady[0]!));
+    }
+    for (let i = 1; i < gains.length; i += 1) {
+      expect(Math.abs(db(gains[i]! / gains[i - 1]!))).toBeLessThan(0.3);
+    }
+    expect(compressorIsIdle(state)).toBe(true);
+    const tone = sine(100, -3, 0.2);
+    expect(run(state, tone).left).toEqual(tone);
+  });
+
+  it('sounds as it did before it had a knee and a mix to set', () => {
+    // The sum of the bits of what came out then, for the same sound and settings.
+    const sound = noise(0.9, RATE / 2).map((v, i) => v * Math.abs(Math.sin(i / 3000)));
+    const settled = run(make({ makeupDb: 5, attackMs: 3 }), sound, sine(300, -9, 0.5));
+    expect([fingerprint(settled.left), fingerprint(settled.right)]).toEqual([
+      3135613027, 4195835076,
+    ]);
+    const state = make();
+    run(state, sound);
+    setCompressor(state, settings({ thresholdDb: -40, ratio: 12, makeupDb: 12, releaseMs: 400 }));
+    expect(fingerprint(run(state, sound).left)).toBe(915297079);
   });
 });

@@ -10,7 +10,9 @@
  * A version 1 beat is split into layers by drum family when it is read, so
  * nothing saved before layers existed is lost. A song was added to version 2
  * later, and own sounds on the pads after that; a beat saved without them
- * simply has an empty song and the kit's sounds.
+ * simply has an empty song and the kit's sounds. Banks of pads for own sounds
+ * came last. They are only written when there is something in them, so a beat
+ * on the kit's pads is written as it was before there were any.
  */
 
 import { clamp } from '@/lib';
@@ -18,13 +20,13 @@ import { MAX_BPM, MAX_SWING, MIN_BPM } from '@/engine/sequencer/types';
 import { KITS } from './kits';
 import { loopFromPattern, normalizeLoop } from './layers';
 import { FACTORY_LOOPS, factoryLoop } from './loops';
-import { normalizePads } from './pads';
-import { normalizePattern } from './pattern';
+import { normalizePads, padsToWrite } from './pads';
+import { lanesToWrite, normalizePattern } from './pattern';
 import { normalizeSong } from './song';
 import { SLOT_COUNT, type StudioLoop, type StudioProject } from './types';
 
-/** Far bigger than any real project (about 30 kB), small enough to parse in an instant. */
-const MAX_TEXT_LENGTH = 200_000;
+/** Bigger than every step of every pad with all its decimals (a real one is about 30 kB), small enough to parse in an instant. */
+const MAX_TEXT_LENGTH = 1_000_000;
 
 function factory(slot: number): StudioLoop {
   return factoryLoop(slot)!;
@@ -52,14 +54,14 @@ export function serializeProject(project: StudioProject): string {
     slots: project.slots.map((loop) => ({
       bars: loop.bars,
       layers: loop.layers.map((layer) => ({
-        pattern: { bars: layer.pattern.bars, lanes: layer.pattern.lanes },
+        pattern: { bars: layer.pattern.bars, lanes: lanesToWrite(layer.pattern) },
         muted: layer.muted,
       })),
     })),
     activeSlot: project.activeSlot,
     song: project.song.slice(),
     ...(project.pads && {
-      pads: project.pads.map(
+      pads: padsToWrite(project.pads).map(
         (pad) =>
           pad && {
             takeId: pad.takeId,

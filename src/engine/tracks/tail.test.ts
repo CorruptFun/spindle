@@ -40,6 +40,12 @@ describe('songTailSec', () => {
     expect(MAX_TAIL_SEC).toBe(8);
   });
 
+  it('waits for a long sound that is still ringing, within reason', () => {
+    const tail = (ringSec?: number) =>
+      songTailSec(hall, strips(strip({})), 0.5, undefined, ringSec);
+    expect([undefined, 1, 5, 12].map(tail)).toEqual([2, 2, 5, MAX_TAIL_SEC]);
+  });
+
   it('goes by a line where there is one', () => {
     const rides = (reverb: StripRides['reverb']) => new Map([['t0', { reverb }]]);
     const up = rides([{ atSec: 1, value: 0.4 }]);

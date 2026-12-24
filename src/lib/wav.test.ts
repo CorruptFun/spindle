@@ -22,7 +22,10 @@ describe('encodeWav', () => {
 
   it('interleaves 16-bit samples and holds what is too loud at full scale', () => {
     const file = encodeWav([Float32Array.of(0.5, 2, NaN), Float32Array.of(-0.5, -2, 0)], 44100, 16);
-    expect([...new Int16Array(file, 44)]).toEqual([16384, -16384, 32767, -32768, 0, 0]);
+    const [l, r, ...rest] = new Int16Array(file, 44);
+    expect(Math.abs(l! - 16384)).toBeLessThan(2);
+    expect(Math.abs(r! + 16384)).toBeLessThan(2);
+    expect(rest).toEqual([32767, -32768, 0, 0]);
   });
 
   it('writes 24-bit samples low byte first', () => {
@@ -35,6 +38,51 @@ describe('encodeWav', () => {
 
   it('keeps the file an even length', () => {
     expect(encodeWav([new Float32Array(1)], 44100, 24).byteLength).toBe(48);
+  });
+});
+
+describe('the dither in 16 bits', () => {
+  const FRAMES = 40000;
+  /** How far off each sample is, in steps of the file. */
+  const errors = (samples: Float32Array) =>
+    [...new Int16Array(encodeWav([samples], 44100, 16), 44)].map(
+      (value, i) => value - samples[i]! * 0x8000,
+    );
+  const mean = (values: number[]) => values.reduce((sum, v) => sum + v, 0) / values.length;
+
+  it('leaves the same faint, even hiss whatever is under it', () => {
+    // Between two steps, and the hiss is still as loud and still says nothing about where.
+    for (const steps of [0.1, 0.25, 0.5, 0.9, 100.3]) {
+      const error = errors(new Float32Array(FRAMES).fill(steps / 0x8000));
+      expect(Math.abs(mean(error))).toBeLessThan(0.02);
+      expect(Math.abs(mean(error.map((e) => e * e)) - 0.25)).toBeLessThan(0.02);
+      const next = mean(error.slice(1).map((e, i) => e * error[i]!));
+      expect(Math.abs(next)).toBeLessThan(0.01);
+    }
+  });
+
+  it('keeps a tone that is softer than one step', () => {
+    const tone = Float32Array.from(
+      { length: FRAMES },
+      (_, i) => (0.3 * Math.sin((2 * Math.PI * 441 * i) / 44100)) / 0x8000,
+    );
+    const heard = new Int16Array(encodeWav([tone], 44100, 16), 44);
+    const level = 2 * mean([...heard].map((v, i) => v * Math.sin((2 * Math.PI * i) / 100)));
+    expect(Math.abs(level - 0.3)).toBeLessThan(0.02);
+  });
+
+  it('is not put on silence, and is the same every time', () => {
+    const samples = new Float32Array(1000);
+    expect(new Int16Array(encodeWav([samples], 44100, 16), 44).every((v) => v === 0)).toBe(true);
+    samples.fill(0.1);
+    expect(encodeWav([samples], 44100, 16)).toEqual(encodeWav([samples], 44100, 16));
+  });
+
+  it('is a different one in every channel', () => {
+    const samples = new Float32Array(1000).fill(0.1);
+    const pairs = new Int16Array(encodeWav([samples, samples], 44100, 16), 44);
+    const unlike = samples.filter((_, i) => pairs[2 * i] !== pairs[2 * i + 1]).length;
+    expect(unlike).toBeGreaterThan(300);
   });
 });
 
@@ -82,10 +130,19 @@ describe('decodeWav', () => {
   const left = Float32Array.of(0, 0.5, -0.5, -1, 0.25);
   const right = Float32Array.of(0.125, -0.25, 0.75, 0, -0.75);
 
-  it.each([16, 24, 32] as const)('reads back what was written in %s bits', (bits) => {
+  it.each([24, 32] as const)('reads back what was written in %s bits', (bits) => {
     for (const channels of [[left], [left, right]]) {
       const read = decodeWav(new Uint8Array(encodeWav(channels, 44100, bits)));
       expect(read).toEqual({ sampleRate: 44100, channels });
+    }
+  });
+
+  it('reads back what was written in 16 bits, but for the dither', () => {
+    const read = decodeWav(new Uint8Array(encodeWav([left, right], 44100, 16)))!;
+    for (const [c, samples] of [left, right].entries()) {
+      for (const [i, sample] of samples.entries()) {
+        expect(Math.abs(read.channels[c]![i]! - sample)).toBeLessThan(2 / 0x8000);
+      }
     }
   });
 
@@ -99,7 +156,7 @@ describe('decodeWav', () => {
       const file = new Uint8Array(encodeWav([left], 44100, bits));
       const shifted = new Uint8Array(file.length + 1);
       shifted.set(file, 1);
-      expect(decodeWav(shifted.subarray(1))?.channels).toEqual([left]);
+      expect(decodeWav(shifted.subarray(1))).toEqual(decodeWav(file));
     }
   });
 

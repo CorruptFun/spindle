@@ -5,6 +5,7 @@ import { useTracks } from '@/state/tracks';
 import { Sheet } from '@/ui/components/Sheet';
 import { Busy } from './Busy';
 import { Segments, WordButton } from './controls';
+import { ExportLoudness } from './master/ExportLoudness';
 import { SheetNotice } from './SheetNotice';
 import styles from './sheets.module.css';
 
@@ -41,6 +42,7 @@ const BUSY = {
   tracks: 'Making the files',
   project: 'Working on the song file',
   deck: 'Getting the song ready for the deck',
+  loudness: 'Measuring how loud the song is',
 } as const;
 
 function Export() {
@@ -135,6 +137,12 @@ function Export() {
           <p className={styles.note} role="status">
             {saved ? 'Saved to your downloads.' : empty ? 'There is nothing in the song yet.' : ''}
           </p>
+          <ExportLoudness
+            what={what}
+            saved={saved}
+            ready={ready}
+            onChoose={() => setSaved(false)}
+          />
           <div>
             <span className={styles.label}>Onto a turntable</span>
             <div className={styles.line}>

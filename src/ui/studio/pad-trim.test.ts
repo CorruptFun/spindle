@@ -24,7 +24,9 @@ describe('the stretch a pad plays', () => {
     expect(shut.startSec + shut.lengthSec).toBeCloseTo(3, 9);
     expect(moveGrip(stretch(1, 2), 'end', -5, 8)).toEqual(stretch(1, MIN_PAD_SEC));
     expect(moveGrip(stretch(20, 5), 'end', 30, 90)).toEqual(stretch(20, MAX_PAD_SEC));
-    expect(moveGrip(stretch(20, 5), 'start', -15, 90)).toEqual(stretch(15, MAX_PAD_SEC));
+    expect(moveGrip(stretch(20, 5), 'start', -15, 90)).toEqual(
+      stretch(25 - MAX_PAD_SEC, MAX_PAD_SEC),
+    );
   });
 });
 

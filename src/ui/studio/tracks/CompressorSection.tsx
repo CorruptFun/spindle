@@ -51,7 +51,6 @@ const RELEASE = ratios(COMPRESSOR_RANGE.releaseMs);
 export function CompressorSection({ track, change }: EffectProps) {
   const { compressor } = track.effects;
   const turn = (to: Partial<Compressor>) => change({ compressor: to });
-  const named = (part: string) => `${track.name} compressor, ${part}`;
   return (
     <SwitchedSection
       heading="Compressor"
@@ -70,49 +69,67 @@ export function CompressorSection({ track, change }: EffectProps) {
       />
       <div>
         <SqueezeMeter trackId={track.id} name={track.name} />
-        <Slide
-          label="Threshold"
-          name={named('threshold')}
-          {...COMPRESSOR_RANGE.thresholdDb}
-          step={1}
-          say={sayDb}
-          value={compressor.thresholdDb}
-          onChange={(thresholdDb) => turn({ thresholdDb })}
-        />
-        <Slide
-          label="Ratio"
-          name={named('ratio')}
-          taper={RATIO}
-          say={sayRatio}
-          value={compressor.ratio}
-          onChange={(ratio) => turn({ ratio })}
-        />
-        <Slide
-          label="Attack"
-          name={named('attack')}
-          taper={ATTACK}
-          say={sayMs}
-          value={compressor.attackMs}
-          onChange={(attackMs) => turn({ attackMs })}
-        />
-        <Slide
-          label="Release"
-          name={named('release')}
-          taper={RELEASE}
-          say={sayMs}
-          value={compressor.releaseMs}
-          onChange={(releaseMs) => turn({ releaseMs })}
-        />
-        <Slide
-          label="Makeup"
-          name={named('makeup')}
-          {...COMPRESSOR_RANGE.makeupDb}
-          step={0.5}
-          say={sayDb}
-          value={compressor.makeupDb}
-          onChange={(makeupDb) => turn({ makeupDb })}
-        />
+        <CompressorKnobs of={`${track.name} compressor`} compressor={compressor} turn={turn} />
       </div>
     </SwitchedSection>
+  );
+}
+
+/** The five knobs, for whatever has a compressor. `of` begins each knob's spoken name. */
+export function CompressorKnobs({
+  of,
+  compressor,
+  turn,
+}: {
+  of: string;
+  compressor: Compressor;
+  turn: (to: Partial<Compressor>) => void;
+}) {
+  const named = (part: string) => `${of}, ${part}`;
+  return (
+    <>
+      <Slide
+        label="Threshold"
+        name={named('threshold')}
+        {...COMPRESSOR_RANGE.thresholdDb}
+        step={1}
+        say={sayDb}
+        value={compressor.thresholdDb}
+        onChange={(thresholdDb) => turn({ thresholdDb })}
+      />
+      <Slide
+        label="Ratio"
+        name={named('ratio')}
+        taper={RATIO}
+        say={sayRatio}
+        value={compressor.ratio}
+        onChange={(ratio) => turn({ ratio })}
+      />
+      <Slide
+        label="Attack"
+        name={named('attack')}
+        taper={ATTACK}
+        say={sayMs}
+        value={compressor.attackMs}
+        onChange={(attackMs) => turn({ attackMs })}
+      />
+      <Slide
+        label="Release"
+        name={named('release')}
+        taper={RELEASE}
+        say={sayMs}
+        value={compressor.releaseMs}
+        onChange={(releaseMs) => turn({ releaseMs })}
+      />
+      <Slide
+        label="Makeup"
+        name={named('makeup')}
+        {...COMPRESSOR_RANGE.makeupDb}
+        step={0.5}
+        say={sayDb}
+        value={compressor.makeupDb}
+        onChange={(makeupDb) => turn({ makeupDb })}
+      />
+    </>
   );
 }

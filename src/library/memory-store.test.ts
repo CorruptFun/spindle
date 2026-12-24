@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { SongDoc, Take } from '@/studio/tracks/types';
+import { PLAIN_PAD } from '@/studio/types';
 import { MemoryStore } from './memory-store';
+import type { KeptSound } from './song-store-types';
 
 const take = (id: string, channels: 1 | 2 = 1): Take => ({
   id,
@@ -21,6 +23,22 @@ const song = (id: string, takes: string[], updatedAt = 1) =>
     updatedAt,
     takes: takes.map((t) => take(t)),
   }) as unknown as SongDoc;
+
+const sound = (id: string, createdAt: number, channels: 1 | 2 = 1): KeptSound => {
+  const { semitones, level, mode, reverse, fitBeats, group } = PLAIN_PAD;
+  return {
+    id,
+    name: id,
+    kind: 'recording',
+    sampleRate: 48000,
+    frames: 3,
+    channels,
+    createdAt,
+    startSec: 0,
+    lengthSec: 3 / 48000,
+    settings: { semitones, level, mode, reverse, fitBeats, group },
+  };
+};
 
 async function record(store: MemoryStore, id: string): Promise<void> {
   await store.beginTake(take(id));
@@ -90,6 +108,51 @@ describe('MemoryStore', () => {
     expect(await store.loadTake('t')).not.toBeNull();
     await store.discardTake('t');
     expect(await store.loadTake('t')).toBeNull();
+  });
+
+  it('keeps sounds apart from songs, newest first', async () => {
+    const store = new MemoryStore();
+    const left = Float32Array.of(1, 2, 3);
+    await store.keepSound(sound('old', 1), [left]);
+    left.fill(0);
+    await store.keepSound(sound('new', 2, 2), [Float32Array.of(4, 5, 6), Float32Array.of(7, 8, 9)]);
+    expect((await store.sounds()).map(({ id }) => id)).toEqual(['new', 'old']);
+    expect(await store.loadSound('old')).toEqual({
+      sampleRate: 48000,
+      channels: [Float32Array.of(1, 2, 3)],
+    });
+    expect((await store.loadSound('new'))!.channels).toHaveLength(2);
+    expect(await store.loadSound('x')).toBeNull();
+    // They are neither songs nor takes.
+    expect(await store.songs()).toEqual([]);
+    expect(await store.loadTake('old')).toBeNull();
+    await store.discardTake('old');
+    expect(await store.loadSound('old')).not.toBeNull();
+  });
+
+  it('renames and deletes a sound, and does not mind one that is gone', async () => {
+    const store = new MemoryStore();
+    await store.keepSound(sound('s', 1), [Float32Array.of(1, 2, 3)]);
+    await store.renameSound('s', 'Door');
+    expect(await store.sounds()).toEqual([{ ...sound('s', 1), name: 'Door' }]);
+    await store.deleteSound('s');
+    expect(await store.sounds()).toEqual([]);
+    expect(await store.loadSound('s')).toBeNull();
+    await store.deleteSound('s');
+    await store.renameSound('s', 'Again');
+    expect(await store.sounds()).toEqual([]);
+  });
+
+  it('refuses a sound whose audio is not what it says, or that is there already', async () => {
+    const store = new MemoryStore();
+    const kept = sound('s', 1);
+    await expect(store.keepSound(kept, [Float32Array.of(1)])).rejects.toThrow(RangeError);
+    await expect(store.keepSound(sound('s', 1, 2), [Float32Array.of(1, 2, 3)])).rejects.toThrow(
+      RangeError,
+    );
+    expect(await store.sounds()).toEqual([]);
+    await store.keepSound(kept, [Float32Array.of(1, 2, 3)]);
+    await expect(store.keepSound(kept, [Float32Array.of(1, 2, 3)])).rejects.toThrow();
   });
 
   it('has nothing to recover', async () => {

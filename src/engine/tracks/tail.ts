@@ -27,16 +27,20 @@ export function isSentTo(
   return false;
 }
 
-/** How long after the last clip the song goes on, for whatever is still ringing. */
+/**
+ * How long after the last clip the song goes on, for whatever is still ringing.
+ * `ringSec` is for a long recording struck near the end: see SongScore.
+ */
 export function songTailSec(
   space: SongSpace,
   strips: ReadonlyMap<string, StripSettings>,
   secPerBeat: number,
   rides?: ReadonlyMap<string, StripRides>,
+  ringSec = 0,
 ): number {
   const reverbSec = isSentTo('reverb', strips, rides) ? REVERB_SEC[space.reverb] : 0;
   const delaySec = isSentTo('delay', strips, rides) ? echoesSec(space, secPerBeat) : 0;
-  return Math.min(MAX_TAIL_SEC, Math.max(TAIL_SEC, reverbSec, delaySec));
+  return Math.min(MAX_TAIL_SEC, Math.max(TAIL_SEC, ringSec, reverbSec, delaySec));
 }
 
 function echoesSec({ delayBeats, delayRepeats }: SongSpace, secPerBeat: number): number {

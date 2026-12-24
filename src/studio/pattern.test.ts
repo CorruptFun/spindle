@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { PAD_COUNT } from '@/engine/sampler/types';
 import { STEPS_PER_BAR, type DrumPattern } from '@/engine/sequencer/types';
 import {
+  banksIn,
   clearLane,
   emptyPattern,
   isEmptyPattern,
+  lanesToWrite,
   normalizePattern,
   patternsEqual,
   setStep,
@@ -41,9 +43,11 @@ describe('emptyPattern', () => {
     expect(isEmptyPattern(p)).toBe(true);
   });
 
-  it('does not share lanes between pads', () => {
+  it('has one silent lane for all pads, that nobody can write in', () => {
     const p = emptyPattern(1);
-    expect(p.lanes[0]).not.toBe(p.lanes[1]);
+    expect(p.lanes[0]).toBe(p.lanes[31]);
+    expect(p.lanes[0]).toBe(emptyPattern(1).lanes[0]);
+    expect(Object.isFrozen(p.lanes[0])).toBe(true);
   });
 });
 
@@ -104,7 +108,7 @@ describe('setStep', () => {
   it('returns the same pattern when nothing changes or the target is out of range', () => {
     const p = frozen(emptyPattern(1));
     expect(setStep(p, 0, 0, 0)).toBe(p);
-    expect(setStep(p, 8, 0, 1)).toBe(p);
+    expect(setStep(p, PAD_COUNT, 0, 1)).toBe(p);
     expect(setStep(p, 0, 16, 1)).toBe(p);
     expect(setStep(p, -1, -1, 1)).toBe(p);
   });
@@ -114,6 +118,26 @@ describe('setStep', () => {
     const before = snapshot(p);
     setStep(p, 4, 20, 1);
     expect(snapshot(p)).toBe(before);
+  });
+});
+
+describe('banksIn and lanesToWrite', () => {
+  it('count the banks up to the last pad that plays, and the first in any case', () => {
+    const empty = emptyPattern(2);
+    expect(banksIn(empty)).toBe(1);
+    expect(lanesToWrite(empty)).toHaveLength(8);
+    for (const [pad, banks] of [
+      [0, 1],
+      [7, 1],
+      [8, 2],
+      [23, 3],
+      [31, 4],
+    ] as const) {
+      const p = setStep(empty, pad, 5, 1);
+      expect(banksIn(p)).toBe(banks);
+      expect(lanesToWrite(p)).toEqual(p.lanes.slice(0, banks * 8));
+    }
+    expect(banksIn({ bars: 1, lanes: [] })).toBe(1);
   });
 });
 
@@ -204,7 +228,7 @@ describe('normalizePattern', () => {
   });
 
   it('fills in missing lanes and steps, and drops extra ones', () => {
-    const n = normalizePattern({ bars: 1, lanes: [[1, 0.5], [], ...new Array(12).fill([1])] })!;
+    const n = normalizePattern({ bars: 1, lanes: [[1, 0.5], [], ...new Array(50).fill([1])] })!;
     expect(n.bars).toBe(1);
     expect(n.lanes).toHaveLength(PAD_COUNT);
     expect(n.lanes.every((l) => l.length === 16)).toBe(true);

@@ -7,14 +7,16 @@
  * the same one when nothing changes) and never touches the one passed in.
  */
 
-import { PAD_COUNT } from '@/engine/sampler/types';
+import { BANK_SIZE, PAD_COUNT } from '@/engine/sampler/types';
 import { STEPS_PER_BAR } from '@/engine/sequencer/types';
 import {
   emptyPattern,
   isEmptyPattern,
+  isSilentLane,
   normalizePattern,
   patternsEqual,
   setStep,
+  silentLane,
   toggleStep,
 } from './pattern';
 import {
@@ -29,6 +31,14 @@ import {
 
 /** The families in the order they are listed everywhere, and the layer each goes to when a loop is split. */
 const FAMILY_ORDER: readonly PadFamily[] = ['low', 'snare', 'hat', 'perc'];
+
+/**
+ * The family, and so the colour, of any pad. In the banks of own sounds a pad
+ * has that of its place, so it looks the same wherever it is shown.
+ */
+export function padFamily(pad: number): PadFamily {
+  return PAD_ROLES[pad % BANK_SIZE]?.family ?? 'perc';
+}
 
 function isIndex(value: number, length: number): boolean {
   return Number.isInteger(value) && value >= 0 && value < length;
@@ -71,14 +81,14 @@ export function loopsEqual(a: StudioLoop, b: StudioLoop): boolean {
  */
 export function loopFromPattern(pattern: DrumPattern): StudioLoop {
   const steps = pattern.bars * STEPS_PER_BAR;
+  const silent = silentLane(pattern.bars);
   const layers = FAMILY_ORDER.map((family) => ({
     pattern: {
       bars: pattern.bars,
       lanes: Array.from({ length: PAD_COUNT }, (_, pad) => {
         const lane = pattern.lanes[pad];
-        return Array.from({ length: steps }, (_, step) =>
-          PAD_ROLES[pad]?.family === family ? (lane?.[step] ?? 0) : 0,
-        );
+        if (!lane || padFamily(pad) !== family || isSilentLane(lane)) return silent;
+        return Array.from({ length: steps }, (_, step) => lane[step] ?? 0);
       }),
     },
     muted: false,
@@ -87,32 +97,45 @@ export function loopFromPattern(pattern: DrumPattern): StudioLoop {
 }
 
 /** The loudest hit per step among the layers that count. */
-function loudest(loop: StudioLoop, pad: number, counts: (layer: number) => boolean): number[] {
-  const out = new Array<number>(loop.bars * STEPS_PER_BAR).fill(0);
-  loop.layers.forEach((layer, index) => {
-    if (layer.muted || !counts(index)) return;
+function loudest(
+  loop: StudioLoop,
+  pad: number,
+  counts: (layer: number) => boolean,
+): readonly number[] {
+  let out: number[] | null = null;
+  for (const [index, layer] of loop.layers.entries()) {
+    if (layer.muted || !counts(index)) continue;
     const lane = layer.pattern.lanes[pad];
-    if (!lane) return;
+    if (!lane || isSilentLane(lane)) continue;
+    out ??= new Array<number>(loop.bars * STEPS_PER_BAR).fill(0);
     for (let step = 0; step < out.length; step++) {
       const value = lane[step] ?? 0;
       if (value > out[step]!) out[step] = value;
     }
-  });
-  return out;
+  }
+  return out ?? silentLane(loop.bars);
 }
+
+/** Loops are never changed in place, so a loop has one mix. Songs ask for all eight at every edit. */
+const mixes = new WeakMap<StudioLoop, DrumPattern>();
 
 /** What the sequencer plays: for every pad and step, the loudest hit among the layers that are on. */
 export function mixLoop(loop: StudioLoop): DrumPattern {
-  return {
-    bars: loop.bars,
-    lanes: Array.from({ length: PAD_COUNT }, (_, pad) => loudest(loop, pad, () => true)),
-  };
+  let mix = mixes.get(loop);
+  if (!mix) {
+    mix = {
+      bars: loop.bars,
+      lanes: Array.from({ length: PAD_COUNT }, (_, pad) => loudest(loop, pad, () => true)),
+    };
+    mixes.set(loop, mix);
+  }
+  return mix;
 }
 
 /** One pad's lane as the other layers that are on play it: the step editor marks those steps. */
-export function otherLayersLane(loop: StudioLoop, layer: number, pad: number): number[] {
+export function otherLayersLane(loop: StudioLoop, layer: number, pad: number): readonly number[] {
   if (!isIndex(layer, loop.layers.length) || !isIndex(pad, PAD_COUNT)) {
-    return new Array<number>(loop.bars * STEPS_PER_BAR).fill(0);
+    return silentLane(loop.bars);
   }
   return loudest(loop, pad, (index) => index !== layer);
 }
@@ -177,11 +200,11 @@ export function setLayerMuted(loop: StudioLoop, layer: number, muted: boolean): 
 
 /** The families a layer has at least one hit in, in the fixed order low, snare, hat, perc. */
 export function layerFamilies(layer: LoopLayer): PadFamily[] {
-  return FAMILY_ORDER.filter((family) =>
-    PAD_ROLES.some(
-      (role, pad) => role.family === family && layer.pattern.lanes[pad]?.some((v) => v > 0),
-    ),
-  );
+  const found = new Set<PadFamily>();
+  layer.pattern.lanes.forEach((lane, pad) => {
+    if (!isSilentLane(lane)) found.add(padFamily(pad));
+  });
+  return FAMILY_ORDER.filter((family) => found.has(family));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

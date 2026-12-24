@@ -1,6 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PcmAudio } from '@/engine/core/types';
-import { defaultProject, renderKit, type StudioProject } from '@/studio';
+import { BANK_SIZE, PAD_COUNT } from '@/engine/sampler/types';
+import {
+  defaultProject,
+  HAT_CHOKE_GROUP,
+  recordIntoLayer,
+  renderKit,
+  type StudioProject,
+} from '@/studio';
 import { changePad, cutPad } from '@/studio/pads';
 import { PLAIN_PAD, type OwnPad } from '@/studio/types';
 
@@ -38,7 +45,7 @@ async function start(recordings: Record<string, PcmAudio> = { take: tone(200) })
   };
   pads.onPadSounds(() => show(bank.project));
   const settled = async () => {
-    for (let pad = 0; pad < 8; pad += 1) await pads.padSettled(pad);
+    for (let pad = 0; pad < PAD_COUNT; pad += 1) await pads.padSettled(pad);
   };
   return { ...pads, audio, bank, show, settled };
 }
@@ -46,7 +53,10 @@ async function start(recordings: Record<string, PcmAudio> = { take: tone(200) })
 describe('the sounds on the pads', () => {
   const plain = defaultProject();
   const own = changePad(plain, 1, mine);
-  const kit = renderKit(plain.kitId, RATE);
+  const kit = [
+    ...renderKit(plain.kitId, RATE),
+    ...new Array<null>(PAD_COUNT - BANK_SIZE).fill(null),
+  ];
   beforeEach(() => void vi.restoreAllMocks());
 
   it('are the kit’s, and are not made twice', async () => {
@@ -143,5 +153,107 @@ describe('the sounds on the pads', () => {
     const sounds = app.renderPadsAt(own, RATE / 2);
     expect(sounds[1]).toEqual(cutPad(mine, tone(200), RATE / 2));
     expect(sounds[0]).toEqual(renderKit(plain.kitId, RATE / 2)[0]);
+  });
+
+  it('are nothing in the banks of own sounds, until there is one', async () => {
+    const app = await start();
+    const project = changePad(plain, 20, { ...mine, mode: 'hold', group: 2 });
+    app.show(project);
+    expect(app.bank.sounds[20]).toBeNull();
+    expect([...app.missingPads(project)]).toEqual([20]);
+    await app.settled();
+    const sound = app.bank.sounds[20]!;
+    expect(sound).toEqual(cutPad({ ...mine, mode: 'hold', group: 2 }, tone(200), RATE));
+    expect(sound).toMatchObject({ held: true });
+    expect(sound.chokeGroup).not.toBe(HAT_CHOKE_GROUP);
+  });
+
+  it('take on settings that need no new samples at once, and stay the same samples', async () => {
+    const app = await start();
+    app.show(own);
+    await app.settled();
+    const { audio } = app.bank.sounds[1]!;
+    app.show(changePad(plain, 1, { ...mine, mode: 'hold', group: 2 }));
+    expect(app.bank.sounds[1]).toEqual(
+      cutPad({ ...mine, mode: 'hold', group: 2 }, tone(200), RATE),
+    );
+    expect(app.bank.sounds[1]!.audio).toBe(audio);
+    // One that is to go round has to be made to, and does not do so badly until then.
+    app.show(changePad(plain, 1, { ...mine, mode: 'loop' }));
+    expect(app.bank.sounds[1]).toEqual({ audio });
+    await app.settled();
+    expect(app.bank.sounds[1]).toMatchObject({ loop: true });
+  });
+
+  it('are new for every setting that is heard', async () => {
+    const app = await start();
+    for (const change of [
+      { mode: 'loop' },
+      { reverse: true },
+      { group: 3 },
+      { fitBeats: 1 },
+    ] as Partial<OwnPad>[]) {
+      const pad = { ...mine, ...change };
+      app.show(changePad(plain, 1, pad));
+      await app.settled();
+      expect(app.bank.sounds[1]).toEqual(cutPad(pad, tone(200), RATE, plain.bpm));
+    }
+  });
+});
+
+describe('sounds that fit the beat', () => {
+  const fitting = { ...mine, fitBeats: 1, mode: 'loop' as const };
+  const at = (bpm: number): StudioProject =>
+    changePad(changePad({ ...defaultProject(), bpm }, 8, fitting), 9, mine);
+  const cutAt = (bpm: number) => cutPad(fitting, tone(200), RATE, bpm);
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it('are made again when the tempo has settled, and play what they had until then', async () => {
+    const app = await start();
+    app.show(at(100));
+    await app.settled();
+    expect(app.bank.sounds[8]).toEqual(cutAt(100));
+    const [before, other] = [app.bank.sounds[8], app.bank.sounds[9]];
+    for (let bpm = 101; bpm <= 120; bpm += 1) {
+      app.show(at(bpm));
+      await vi.advanceTimersByTimeAsync(100);
+      await app.settled();
+      expect(app.bank.sounds[8]).toBe(before);
+    }
+    await vi.advanceTimersByTimeAsync(300);
+    await app.settled();
+    expect(app.bank.sounds[8]).toEqual(cutAt(120));
+    expect(app.bank.sounds[9]).toBe(other);
+    // Back where it was before anything was made: nothing to do.
+    const now = app.bank.sounds[8];
+    app.show(at(130));
+    app.show(at(120));
+    await vi.advanceTimersByTimeAsync(1000);
+    await app.settled();
+    expect(app.bank.sounds[8]).toBe(now);
+  });
+
+  it('are made at once when they are new, whatever the tempo is doing', async () => {
+    const app = await start();
+    app.show({ ...at(100), pads: undefined });
+    app.show(at(90));
+    await app.settled();
+    expect(app.bank.sounds[8]).toEqual(cutAt(90));
+  });
+
+  it('fit the tempo of the beat in a file, also before they do so on the pads', async () => {
+    const app = await start();
+    const lit = (project: StudioProject): StudioProject => ({
+      ...project,
+      slots: [recordIntoLayer(project.slots[0]!, 0, 8, 0, 1), ...project.slots.slice(1)],
+    });
+    app.show(lit(at(100)));
+    await app.settled();
+    expect(app.renderPadsAt(lit(at(100)), RATE)[8]).toBe(app.bank.sounds[8]);
+    expect(app.renderPadsAt(lit(at(110)), RATE)[8]).toEqual(cutAt(110));
+    expect(app.renderPadsAt(lit(at(100)), RATE / 2)[8]!.audio.sampleRate).toBe(RATE / 2);
+    // One that the beat never plays is not made for it.
+    expect(app.renderPadsAt(lit(at(100)), RATE)[9]).toBeNull();
   });
 });

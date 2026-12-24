@@ -30,7 +30,7 @@ describe('FACTORY_LOOPS', () => {
     }
   });
 
-  it('is two bars of eight lanes, 32 values each, all in 0..1', () => {
+  it('is two bars of a lane for every pad, 32 values each, all in 0..1', () => {
     for (const { pattern } of FACTORY_LOOPS) {
       expect(pattern.bars).toBe(2);
       expect(pattern.lanes).toHaveLength(PAD_COUNT);

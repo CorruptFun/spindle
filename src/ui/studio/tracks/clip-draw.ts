@@ -5,6 +5,7 @@
  * canvas for the screen.
  */
 import type { DetailPeaks } from '@/analysis/peaks';
+import { lanesToWrite } from '@/studio/pattern';
 import type { Note } from '@/studio/tracks/types';
 import { STEPS_PER_BEAT, patternSteps, type DrumPattern } from '@/engine/sequencer/types';
 
@@ -114,7 +115,8 @@ export function drawHits(
   const { from, width, height, color } = area;
   const steps = patternSteps(pattern);
   const stepPx = pxPerBeat / STEPS_PER_BEAT;
-  const rows = pattern.lanes.length;
+  // A beat on the kit's pads alone looks as it always did.
+  const rows = lanesToWrite(pattern).length;
   if (rows === 0 || steps === 0) return;
   const rowPx = height / rows;
   const hitHeight = Math.max(1, rowPx - 2);

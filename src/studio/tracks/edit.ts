@@ -418,6 +418,27 @@ export function instrumentName(voice: InstrumentId): string {
   return INSTRUMENT_NAMES[voice];
 }
 
+/** Whether a track is called after its sound, and not by a name that someone gave it. */
+function isCalled(track: NoteTrack, sound: string): boolean {
+  const { name } = track;
+  return (
+    name === sound || (name.startsWith(`${sound} `) && /^\d+$/.test(name.slice(sound.length + 1)))
+  );
+}
+
+/** The track with another sound, which `change` gives it. A name that only said which sound it had follows along. */
+export function withSound(
+  tracks: Tracks,
+  track: NoteTrack,
+  change: Partial<Pick<NoteTrack, 'voice' | 'sample'>>,
+): NoteTrack {
+  const nameOf = ({ voice, sample }: NoteTrack) => sample?.sound.name ?? instrumentName(voice);
+  const next = { ...track, ...change };
+  if (nameOf(next) === nameOf(track) || !isCalled(track, nameOf(track))) return next;
+  const others = tracks.filter((other) => other.id !== track.id);
+  return { ...next, name: freeTrackName(others, nameOf(next)) };
+}
+
 function freeTrackName(tracks: Tracks, wanted: string): string {
   const names = new Set(tracks.map((track) => track.name));
   let name = wanted;
@@ -444,14 +465,11 @@ export function addNoteTrack(tracks: Tracks, voice: InstrumentId = 'piano', id =
   return [...tracks, track];
 }
 
-/** Another sound for an instrument track. A name that only said which sound it had follows along. */
+/** One of the built sounds for an instrument track, also in place of a recording. */
 export function setVoice(tracks: Tracks, id: string, voice: InstrumentId): Tracks {
   return mapTrack(tracks, id, (track) => {
-    if (track.kind !== 'notes' || track.voice === voice) return track;
-    const plain = new RegExp(`^${instrumentName(track.voice)}( \\d+)?$`).test(track.name);
-    const others = tracks.filter((other) => other.id !== id);
-    const name = plain ? freeTrackName(others, instrumentName(voice)) : track.name;
-    return { ...track, voice, name };
+    if (track.kind !== 'notes' || (track.voice === voice && !track.sample)) return track;
+    return withSound(tracks, track, { voice, sample: null });
   });
 }
 

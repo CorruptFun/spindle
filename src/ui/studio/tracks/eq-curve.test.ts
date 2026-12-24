@@ -23,6 +23,12 @@ describe('what an equaliser does to each frequency', () => {
     expect(eqGainDb(high, 200)).toBeCloseTo(0, 1);
   });
 
+  it('shows the second middle band, where a voice is boxy', () => {
+    const body = eq({ bodyDb: -6, bodyHz: 300 });
+    expect(eqGainDb(body, 300)).toBeCloseTo(-6, 3);
+    expect(eqGainDb(body, 5000)).toBeCloseTo(0, 0);
+  });
+
   it('is strongest in the middle where the middle has been put', () => {
     const mid = eq({ midDb: 9, midHz: 2000 });
     expect(eqGainDb(mid, 2000)).toBeCloseTo(9, 3);

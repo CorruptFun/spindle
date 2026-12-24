@@ -1,7 +1,7 @@
 /** From the song as it is edited to the things that happen when it plays. */
 import { RIDE_PARAMS, type RideParam, type RidePoint, type StripRides } from '@/engine/fx/types';
 import { STEPS_PER_BAR, STEPS_PER_BEAT } from '@/engine/sequencer/types';
-import { stepDurationSec, swingDelaySec } from '@/engine/sequencer/core';
+import { startsAnew, stepDurationSec, swingDelaySec } from '@/engine/sequencer/core';
 import type {
   AudioEvent,
   DrumHit,
@@ -10,9 +10,11 @@ import type {
   StripSettings,
 } from '@/engine/tracks/types';
 import { mixLoop } from '../layers';
+import { isSilentLane } from '../pattern';
 import type { StudioProject } from '../types';
 import { isCompCut } from './comp';
-import { heardNotes, scaleNotes } from './notes';
+import { heardNotes } from './notes';
+import { instrumentOf, ringsUntil } from './sample';
 import { secPerBeat, songEnd } from './time';
 import {
   BEATS_PER_BAR,
@@ -25,8 +27,8 @@ import {
   type Scale,
   type Take,
   type Tracks,
-  type Tuning,
 } from './types';
+import { voiceBufferId } from './voice';
 
 /** Two pieces of a take this close to continuous are one. A tenth of a millisecond. */
 const JOIN_SEC = 1e-4;
@@ -36,24 +38,12 @@ const BLEND_SEC = 0.01;
 const LEAST_BLEND_SEC = 0.002;
 
 export interface ScoreOptions {
-  /** The song's scale, which tuned recordings are made for. */
+  /** The song's scale, which voices are made for. */
   readonly scale?: Scale | null;
-  /** Whether a tuned recording is there to be played. Without this, none is. */
+  /** Whether a made version of a recording is there to be played. Without this, none is. */
   readonly ready?: (bufferId: string) => boolean;
   /** The song's recordings, to know where they run out. */
   readonly takes?: readonly Take[];
-}
-
-/** The notes a track is tuned to: its own, or those of the song's scale. Null for all twelve. */
-export function tunedNotes(tuning: Tuning, scale: Scale | null): readonly number[] | null {
-  return tuning.notes ?? scaleNotes(scale);
-}
-
-/** The buffer of a take tuned a certain way: another name for everything that makes it sound different. */
-export function tunedBufferId(takeId: string, tuning: Tuning, scale: Scale | null): string {
-  const { strength, speedMs, vibrato, shift, formant } = tuning;
-  const notes = tunedNotes(tuning, scale)?.join('-') ?? 'any';
-  return [takeId, 'tuned', strength, speedMs, vibrato, shift, formant, notes].join('~');
 }
 
 /**
@@ -68,9 +58,8 @@ function audioEvents(track: AudioTrack, bpm: number, options: ScoreOptions): Aud
   const { scale = null, ready } = options;
   const lengths = new Map(options.takes?.map((take) => [take.id, takeSeconds(take)]));
   const bufferOf = (takeId: string) => {
-    if (!track.tuning.on || !ready) return takeId;
-    const tuned = tunedBufferId(takeId, track.tuning, scale);
-    return ready(tuned) ? tuned : takeId;
+    const made = ready && voiceBufferId(track, takeId, scale);
+    return made && ready(made) ? made : takeId;
   };
   const events: AudioEvent[] = [];
   /** The clip that the latest event ends with. */
@@ -146,26 +135,64 @@ function blend(a: AudioEvent, b: AudioEvent, audioSec = Infinity): [AudioEvent, 
   ];
 }
 
+/**
+ * The hits of the drum track. Steps in a row on a pad that is held or goes
+ * round are one long touch, as they are when the loop plays by itself. The
+ * touch runs on from one clip into the next where that carries on with the same
+ * loop, like the halves of a split, and otherwise ends with its clip.
+ */
 function drumHits(track: DrumTrack, beat: StudioProject): DrumHit[] {
   const hits: DrumHit[] = [];
   const stepSec = stepDurationSec(beat.bpm);
-  const mixes = beat.slots.map((loop) => mixLoop(loop));
+  const loops = beat.slots.map((loop) => {
+    const { bars, lanes } = mixLoop(loop);
+    const playing = lanes.flatMap((lane, pad) =>
+      isSilentLane(lane) ? [] : [{ pad, lane, mode: beat.pads?.[pad]?.mode ?? 'once' }],
+    );
+    return { steps: bars * STEPS_PER_BAR, playing };
+  });
+
+  const down = new Map<number, DrumHit>();
+  const letGo = (pad: number, atSec: number): void => {
+    const touch = down.get(pad);
+    if (!touch) return;
+    down.delete(pad);
+    hits.push({ ...touch, durationSec: atSec - touch.atSec });
+  };
+  /** Where the last clip left off: in the song, and in its loop. */
+  let last = { slot: -1, end: 0, step: 0 };
+  const letAllGo = (): void => {
+    for (const pad of [...down.keys()]) letGo(pad, last.end * stepSec);
+  };
+
   for (const clip of track.clips) {
-    const pattern = mixes[clip.slot];
-    if (!pattern) continue;
-    const loopSteps = pattern.bars * STEPS_PER_BAR;
+    const loop = loops[clip.slot];
+    if (!loop) continue;
     const first = Math.round(clip.start * STEPS_PER_BEAT);
     const offset = Math.round(clip.offset * STEPS_PER_BEAT);
     const count = Math.round(clip.length * STEPS_PER_BEAT);
+    const carriesOn =
+      last.slot === clip.slot && last.end === first && last.step === offset % loop.steps;
+    if (!carriesOn) letAllGo();
     for (let n = 0; n < count; n += 1) {
-      const step = (offset + n) % loopSteps;
+      const step = (offset + n) % loop.steps;
       const atSec = (first + n) * stepSec + swingDelaySec(step, beat.swing, stepSec);
-      pattern.lanes.forEach((lane, pad) => {
+      for (const { pad, lane, mode } of loop.playing) {
         const velocity = lane[step] ?? 0;
-        if (velocity > 0) hits.push({ pad, velocity, atSec });
-      });
+        if (mode === 'once') {
+          if (velocity > 0) hits.push({ pad, velocity, atSec });
+          continue;
+        }
+        if (down.has(pad)) {
+          if (velocity > 0 && !startsAnew(mode, lane, step)) continue;
+          letGo(pad, atSec);
+        }
+        if (velocity > 0) down.set(pad, { pad, velocity, atSec });
+      }
     }
+    last = { slot: clip.slot, end: first + count, step: (offset + count) % loop.steps };
   }
+  letAllGo();
   return hits.sort((a, b) => a.atSec - b.atSec);
 }
 
@@ -200,16 +227,19 @@ export function buildScore(
   const beatSec = secPerBeat(beat.bpm);
   const drums = tracks.find((track): track is DrumTrack => track.kind === 'drums');
   const instruments = tracks.filter((track): track is NoteTrack => track.kind === 'notes');
+  const notes = instruments
+    .flatMap((track) => noteEvents(track, beatSec))
+    .sort((a, b) => a.atSec - b.atSec);
+  const endSec = songEnd(tracks, beat.bpm) * beatSec;
+  const ringSec = ringsUntil(instruments, notes) - endSec;
   return {
     events: tracks.flatMap((track) =>
       track.kind === 'audio' ? audioEvents(track, beat.bpm, options) : [],
     ),
     hits: drums ? drumHits(drums, beat) : [],
     drumStripId: drums?.id ?? '',
-    instruments: new Map(instruments.map((track) => [track.id, track.voice])),
-    notes: instruments
-      .flatMap((track) => noteEvents(track, beatSec))
-      .sort((a, b) => a.atSec - b.atSec),
+    instruments: new Map(instruments.map((track) => [track.id, instrumentOf(track)])),
+    notes,
     rides: new Map(
       tracks.flatMap((track) => {
         const rides = ridesOf(track.automation, beatSec);
@@ -218,7 +248,8 @@ export function buildScore(
     ),
     secPerBeat: beatSec,
     beatsPerBar: BEATS_PER_BAR,
-    endSec: songEnd(tracks, beat.bpm) * beatSec,
+    endSec,
+    ...(ringSec > 0 && { ringSec }),
   };
 }
 

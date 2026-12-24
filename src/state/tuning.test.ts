@@ -1,57 +1,98 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PitchTrack, TuneSettings } from '@/analysis';
+import type { Learned, PitchTrack, VoiceRecipe, WorkOptions } from '@/analysis';
 import type { AudioEvent, SongScore } from '@/engine/tracks/types';
 import {
   addAudioTrack,
+  addBacking,
   deleteClip,
   newSong,
   NO_TUNING,
   placeClip,
+  setClean,
+  setPin,
   setTuning,
-  tunedBufferId,
+  voiceBufferId,
+  type AudioTrack,
   type Scale,
   type Tracks,
   type Tuning,
 } from '@/studio/tracks';
-import { createTuner } from './tuning';
+import { createTuner, type Unmade } from './tuning';
 
 /** Work that is done when the test says so. */
 interface Job {
-  readonly kind: 'listen' | 'tune';
-  readonly settings?: TuneSettings;
+  readonly kind: 'listen' | 'make';
+  readonly recipe?: VoiceRecipe;
+  /** What it was told about the take. */
+  readonly known?: Learned;
+  readonly channels: readonly Float32Array[];
+  readonly learn: (learned: Learned) => Promise<void>;
+  /** Finds out what there is to find out that it was not told, and is done. */
   readonly finish: () => Promise<void>;
   readonly fail: () => Promise<void>;
+  readonly stopped: () => boolean;
 }
 const jobs: Job[] = [];
 
-function job<T>(kind: Job['kind'], result: T, settings?: TuneSettings): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const settle = async (done: () => void) => {
-      done();
-      await vi.advanceTimersByTimeAsync(0);
-    };
-    jobs.push({
-      kind,
-      settings,
-      finish: () => settle(() => resolve(result)),
-      fail: () => settle(() => reject(new Error('no memory'))),
-    });
-  });
-}
-
 const PITCH: PitchTrack = { hopSec: 0.005, hz: new Float32Array(4), level: new Float32Array(4) };
+const CLEAN_PITCH: PitchTrack = { ...PITCH };
+/** Cleaned sound can be told from any other. */
+const isBare = (samples: Float32Array) => samples[0] === 0.125;
 
 vi.mock('@/analysis/voice-work', () => ({
-  listenForPitch: vi.fn(() => job('listen', PITCH)),
-  tuneInBackground: vi.fn(
-    (channels: Float32Array[], _rate: number, _pitch: PitchTrack, settings: TuneSettings) =>
-      job(
-        'tune',
-        channels.map((samples) => samples.map((x) => x / 2)),
-        settings,
-      ),
-  ),
+  listenForPitch: (samples: Float32Array) =>
+    new Promise<PitchTrack>((resolve, reject) => {
+      jobs.push({
+        kind: 'listen',
+        channels: [samples],
+        learn: () => Promise.resolve(),
+        finish: () => settle(() => resolve(isBare(samples) ? CLEAN_PITCH : PITCH)),
+        fail: () => settle(() => reject(new Error('no memory'))),
+        stopped: () => false,
+      });
+    }),
+  makeInBackground: (
+    channels: readonly Float32Array[],
+    _rate: number,
+    recipe: VoiceRecipe,
+    { known = {}, onLearn, signal }: WorkOptions = {},
+  ) =>
+    new Promise<Float32Array[]>((resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(new Error('not wanted')));
+      const clean = recipe.clean > 0;
+      const { strength, vibrato, shift, formant, pins } = recipe.tune;
+      const sings = strength > 0 || vibrato < 1 || shift !== 0 || formant !== 0 || pins.length > 0;
+      let facts = known;
+      const learn = (learned: Learned) => {
+        facts = { ...facts, ...learned };
+        onLearn?.(learned);
+      };
+      jobs.push({
+        kind: 'make',
+        recipe,
+        known,
+        channels,
+        learn: (learned) => settle(() => learn(learned)),
+        finish: () =>
+          settle(() => {
+            if (clean && !facts.bare) learn({ bare: channels.map((x) => x.map(() => 0.125)) });
+            if ((sings || recipe.backing) && !facts.pitch) {
+              learn({ pitch: clean ? CLEAN_PITCH : PITCH });
+            }
+            const made =
+              recipe.backing && channels.length === 1 ? [channels[0]!, channels[0]!] : channels;
+            resolve(made.map((samples) => samples.map((x) => x / 2)));
+          }),
+        fail: () => settle(() => reject(new Error('no memory'))),
+        stopped: () => signal?.aborted ?? false,
+      });
+    }),
 }));
+
+async function settle(done: () => void): Promise<void> {
+  done();
+  await vi.advanceTimersByTimeAsync(0);
+}
 
 class FakeBuffer {
   readonly data: Float32Array<ArrayBuffer>[];
@@ -101,7 +142,12 @@ const tune = (tracks: Tracks, change: Partial<Tuning> = ON) =>
   trackIds(tracks).reduce((all, id) => setTuning(all, id, change), tracks);
 /** What a track's tuned recordings are called now. */
 const nameOf = (takeId: string, change: Partial<Tuning> = {}, scale: Scale | null = null) =>
-  tunedBufferId(takeId, { ...ON, ...change }, scale);
+  versionOf(tune(withTakes(takeId), { ...ON, ...change }), takeId, 0, scale)!;
+/** What a take on a track is called now, made as the track wants it. */
+const versionOf = (tracks: Tracks, takeId: string, row = 0, scale: Scale | null = null) => {
+  const id = trackIds(tracks)[row]!;
+  return voiceBufferId(tracks.find((track) => track.id === id) as AudioTrack, takeId, scale);
+};
 
 const plainScore = (...events: [stripId: string, bufferId: string][]) =>
   ({
@@ -114,13 +160,13 @@ function setUp() {
     ['b', recording(2)],
   ]);
   const given = new Map<string, AudioBuffer>();
-  const seen = { working: [] as string[], changes: 0, failed: [] as string[] };
+  const seen = { working: [] as string[], changes: 0, failed: [] as Unmade[] };
   const tuner = createTuner({
     audioOf: (takeId) => audio.get(takeId),
     give: (id, buffer) => void (buffer ? given.set(id, buffer) : given.delete(id)),
     onChange: () => void (seen.changes += 1),
     onWorking: (ids) => void (seen.working = [...ids]),
-    onFailed: (takeId) => void seen.failed.push(takeId),
+    onFailed: (unmade) => void seen.failed.push(unmade),
   });
   const update = (tracks: Tracks, scale: Scale | null = null) => tuner.update({ tracks, scale });
   /** What a track would play for a take. */
@@ -163,10 +209,8 @@ describe('tuning a track', () => {
     expect(seen.working).toEqual(trackIds(tracks));
     expect(tuner.ready(nameOf('a'))).toBe(false);
     await pause();
-    expect(jobs.map(({ kind }) => kind)).toEqual(['listen']);
-    await jobs.shift()!.finish();
     expect(jobs).toMatchObject([
-      { kind: 'tune', settings: { strength: 1, speedMs: 0, notes: null } },
+      { kind: 'make', known: {}, recipe: { tune: { strength: 1, speedMs: 0, notes: null } } },
     ]);
     await jobs.shift()!.finish();
 
@@ -226,8 +270,7 @@ describe('changing how it is tuned', () => {
     expect(jobs).toHaveLength(0);
     update(tune(tracks, { strength: 0.3 }));
     await pause();
-    await jobs.shift()!.finish();
-    expect(jobs).toMatchObject([{ settings: { strength: 0.3 } }]);
+    expect(jobs).toMatchObject([{ recipe: { tune: { strength: 0.3 } } }]);
   });
 
   it('plays the last finished version until the new one is there, then gives it back', async () => {
@@ -244,43 +287,45 @@ describe('changing how it is tuned', () => {
     expect(seen.working).toEqual(trackIds(second));
     await pause();
     // It has been listened to already.
-    expect(jobs.map(({ kind }) => kind)).toEqual(['tune']);
+    expect(jobs).toMatchObject([{ known: { pitch: PITCH } }]);
     expect([...given.keys()]).toEqual([nameOf('a')]);
     await finishAll();
     expect(heard(second, 'a')).toBe(nameOf('a', { speedMs: 200 }));
     expect([...given.keys()]).toEqual([nameOf('a', { speedMs: 200 })]);
   });
 
-  it('drops what is out of date by the time it is done', async () => {
+  it('stops what is out of date, once it knows what is sung', async () => {
     const { update, given, seen } = setUp();
     const tracks = tune(withTakes('a'));
     update(tracks);
     await pause();
-    await jobs.shift()!.finish();
-    const late = jobs.shift()!;
+    const [late] = jobs;
     update(tune(tracks, { strength: 0.2 }));
     update(tune(tracks, { strength: 0.4 }));
     await pause();
-    // The worker is still on the old one.
-    expect(jobs).toHaveLength(0);
-    await late.finish();
+    // What it is finding out is needed for the new one as well.
+    expect(late!.stopped()).toBe(false);
+    expect(jobs).toHaveLength(1);
+    await late!.learn({ pitch: PITCH });
+    expect(late!.stopped()).toBe(true);
     expect(given.size).toBe(0);
-    expect(jobs).toMatchObject([{ kind: 'tune', settings: { strength: 0.4 } }]);
+    jobs.shift();
+    expect(jobs).toMatchObject([{ known: { pitch: PITCH }, recipe: { tune: { strength: 0.4 } } }]);
     await finishAll();
     expect([...given.keys()]).toEqual([nameOf('a', { strength: 0.4 })]);
-    expect(seen.working).toEqual([]);
+    expect(seen).toMatchObject({ working: [], failed: [] });
   });
 
-  it('listens only once, even when the slider moves while it does', async () => {
-    const { update } = setUp();
+  it('stops at once when nothing is wanted of the take any more', async () => {
+    const { update, seen } = setUp();
     const tracks = tune(withTakes('a'));
     update(tracks);
     await pause();
-    update(tune(tracks, { strength: 0.2 }));
-    await jobs.shift()!.finish();
-    expect(jobs).toHaveLength(0);
+    update(tune(tracks, { on: false }));
     await pause();
-    expect(jobs).toMatchObject([{ kind: 'tune', settings: { strength: 0.2 } }]);
+    expect(jobs.shift()!.stopped()).toBe(true);
+    expect(jobs).toHaveLength(0);
+    expect(seen).toMatchObject({ working: [], failed: [] });
   });
 
   it('is there at once when a slider goes back to where it was', async () => {
@@ -307,7 +352,7 @@ describe('changing how it is tuned', () => {
     update(tracks, scale);
     expect(heard(tracks, 'a')).toBe(nameOf('a'));
     await pause();
-    expect(jobs).toMatchObject([{ kind: 'tune', settings: { notes: [0, 2, 4, 5, 7, 9, 10] } }]);
+    expect(jobs).toMatchObject([{ recipe: { tune: { notes: [0, 2, 4, 5, 7, 9, 10] } } }]);
     await finishAll();
     expect([...given.keys()]).toEqual([nameOf('a', {}, scale)]);
   });
@@ -337,10 +382,10 @@ describe('memory', () => {
     update(tune(withTakes('a b')));
     await pause();
     await jobs.shift()!.finish();
-    await jobs.shift()!.finish();
     expect(given.size).toBe(1);
     const late = jobs.shift()!;
     tuner.clear();
+    expect(late.stopped()).toBe(true);
     expect(given.size).toBe(0);
     expect(seen.working).toEqual([]);
     const changes = seen.changes;
@@ -364,7 +409,7 @@ describe('a take that cannot be tuned', () => {
     await jobs.shift()!.fail();
     expect(heard(next, 'a')).toBe('a');
     expect(given.size).toBe(0);
-    expect(seen).toEqual({ working: [], changes: 2, failed: ['a'] });
+    expect(seen).toEqual({ working: [], changes: 2, failed: [{ takeId: 'a', work: 'tuned' }] });
   });
 
   it('is said once, played as it was recorded, and tried again when tuning is switched on again', async () => {
@@ -372,14 +417,13 @@ describe('a take that cannot be tuned', () => {
     const tracks = tune(withTakes('a b'));
     update(tracks);
     await pause();
-    await jobs.shift()!.finish();
     await jobs.shift()!.fail();
     // The other one is still made.
     await finishAll();
-    expect(seen).toMatchObject({ failed: ['a'], working: [] });
+    expect(seen).toMatchObject({ failed: [{ takeId: 'a' }], working: [] });
     expect(heard(tracks, 'a')).toBe('a');
     expect(heard(tracks, 'b')).toBe(nameOf('b'));
-    expect(await tuner.settled(trackIds(tracks))).toBe('a');
+    expect(await tuner.settled(trackIds(tracks))).toEqual({ takeId: 'a', work: 'tuned' });
 
     update(tracks);
     await pause();
@@ -388,7 +432,7 @@ describe('a take that cannot be tuned', () => {
     update(tracks);
     await pause();
     await finishAll();
-    expect(seen.failed).toEqual(['a']);
+    expect(seen.failed).toHaveLength(1);
     expect(heard(tracks, 'a')).toBe(nameOf('a'));
     expect(await tuner.settled(trackIds(tracks))).toBeNull();
   });
@@ -406,7 +450,6 @@ describe('waiting for it', () => {
     await pause();
     expect(done).toBe('');
     await jobs.shift()!.finish();
-    await jobs.shift()!.finish();
     expect(done).toBe('1');
     await finishAll();
     expect(done).toBe('12');
@@ -419,5 +462,193 @@ describe('waiting for it', () => {
     const waiting = tuner.settled(trackIds(tracks));
     tuner.clear();
     expect(await waiting).toBeNull();
+  });
+});
+
+describe('everything a voice can be made into', () => {
+  const clean = (tracks: Tracks, amount = 0.6, on = true) =>
+    trackIds(tracks).reduce((all, id) => setClean(all, id, { on, amount }), tracks);
+
+  it('is one version, made in one go', async () => {
+    const { update, given, heard } = setUp();
+    let tracks = clean(tune(withTakes('a')));
+    const [id] = trackIds(tracks);
+    tracks = setPin(tracks, id!, 'a', { startSec: 0, lengthSec: 0.1 }, 60);
+    tracks = addBacking(tracks, id!, 'wide', null);
+    update(tracks);
+    await pause();
+    expect(jobs).toMatchObject([
+      { recipe: { clean: 0.6, tune: { strength: 1, pins: [{ midi: 60 }] }, backing: {} } },
+    ]);
+    expect(jobs[0]!.recipe!.backing!.parts).toHaveLength(2);
+    await finishAll();
+    const version = versionOf(tracks, 'a')!;
+    expect([...given.keys()]).toEqual([version]);
+    // One channel was recorded, and with voices on both sides there are two.
+    expect(given.get(version)!.numberOfChannels).toBe(2);
+    expect(heard(tracks, 'a')).toBe(version);
+  });
+
+  it('is made for moved notes and backing voices without any tuning, and only where they are', async () => {
+    const { update, given } = setUp();
+    const plain = withTakes('a b');
+    const [id] = trackIds(plain);
+    const tracks = setPin(plain, id!, 'b', { startSec: 0, lengthSec: 0.1 }, 60);
+    update(tracks);
+    await pause();
+    await finishAll();
+    expect([...given.keys()]).toEqual([versionOf(tracks, 'b')]);
+  });
+
+  it('does not clean again while only the tuning changes', async () => {
+    const { update } = setUp();
+    const tracks = clean(tune(withTakes('a')));
+    update(tracks);
+    await pause();
+    expect(jobs).toMatchObject([{ known: { bare: undefined, pitch: undefined } }]);
+    await finishAll();
+    update(tune(tracks, { strength: 0.3 }));
+    await pause();
+    expect(isBare(jobs[0]!.known!.bare![0]!)).toBe(true);
+    expect(jobs[0]!.known!.pitch).toBe(CLEAN_PITCH);
+    await finishAll();
+    // How much it is cleaned changes nothing about what was found out either.
+    update(clean(tracks, 0.3));
+    await pause();
+    expect(isBare(jobs[0]!.known!.bare![0]!)).toBe(true);
+    await finishAll();
+    // Without cleaning it is listened to as it is, as it always was.
+    update(clean(tracks, 0.3, false));
+    await pause();
+    expect(jobs).toMatchObject([{ known: { pitch: undefined }, recipe: { clean: 0 } }]);
+    await finishAll();
+    // The cleaned sound was let go of. What was heard in it was not.
+    update(clean(tracks, 0.4));
+    await pause();
+    expect(jobs[0]!.known).toEqual({ bare: undefined, pitch: CLEAN_PITCH });
+  });
+
+  it('keeps no more cleaned sound than there is room for', async () => {
+    const { update, audio } = setUp();
+    const long = (seconds: number) =>
+      ({
+        length: seconds * 48_000,
+        numberOfChannels: 1,
+        sampleRate: 48_000,
+        getChannelData: () => new Float32Array(1),
+      }) as unknown as AudioBuffer;
+    vi.stubGlobal(
+      'AudioBuffer',
+      class {
+        getChannelData = () => ({ set: () => {} });
+      },
+    );
+    audio.set('a', long(200)).set('b', long(200)).set('c', long(10));
+    const tracks = clean(withTakes('a b c'));
+    update(tracks);
+    await pause();
+    for (const seconds of [200, 200, 10]) {
+      const bare = { length: seconds * 48_000, 0: 0.125 } as unknown as Float32Array;
+      await jobs[0]!.learn({ bare: [bare] });
+      await jobs.shift()!.finish();
+    }
+    update(clean(tracks, 0.3));
+    await pause();
+    const kept: boolean[] = [];
+    while (jobs.length > 0) {
+      const job = jobs.shift()!;
+      kept.push(job.known!.bare !== undefined);
+      if (!kept[kept.length - 1]) await job.learn({ bare: [{ length: 1 } as Float32Array] });
+      await job.finish();
+    }
+    expect(kept).toEqual([false, true, true]);
+  });
+
+  it('says what could not be done', async () => {
+    const { update, seen, tuner } = setUp();
+    let tracks = clean(tune(withTakes('a')));
+    tracks = addBacking(tracks, trackIds(tracks)[0]!, 'double', null);
+    update(tracks);
+    await pause();
+    await jobs.shift()!.fail();
+    const unmade = { takeId: 'a', work: 'cleaned, tuned and given its backing voices' };
+    expect(seen.failed).toEqual([unmade]);
+    expect(await tuner.settled(trackIds(tracks))).toEqual(unmade);
+    update(clean(withTakes('a')));
+    await pause();
+    await jobs.shift()!.fail();
+    expect(seen.failed[1]).toEqual({ takeId: 'a', work: 'cleaned' });
+  });
+});
+
+describe('what is sung in a take', () => {
+  it('is heard when somebody asks, and once', async () => {
+    const { tuner, update } = setUp();
+    const tracks = withTakes('a');
+    update(tracks);
+    const asked = [tuner.hear('a'), tuner.hear('a')];
+    await vi.advanceTimersByTimeAsync(0);
+    expect(jobs.map(({ kind }) => kind)).toEqual(['listen']);
+    await jobs.shift()!.finish();
+    expect(await Promise.all(asked)).toEqual([PITCH, PITCH]);
+    expect(await tuner.hear('a')).toBe(PITCH);
+    // The tuning knows it too.
+    update(tune(tracks));
+    await pause();
+    expect(jobs).toMatchObject([{ known: { pitch: PITCH } }]);
+    await finishAll();
+    expect(await tuner.hear('a')).toBe(PITCH);
+    expect(jobs).toHaveLength(0);
+  });
+
+  it('is known as soon as the tuning has heard it', async () => {
+    const { tuner, update } = setUp();
+    update(tune(withTakes('a')));
+    await pause();
+    let pitch: PitchTrack | null = null;
+    void tuner.hear('a').then((heard) => (pitch = heard));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(jobs).toHaveLength(1);
+    await jobs[0]!.learn({ pitch: PITCH });
+    expect(pitch).toBe(PITCH);
+  });
+
+  it('is heard in the cleaned sound where the take is cleaned', async () => {
+    const { tuner, update } = setUp();
+    const plain = withTakes('a');
+    update(setClean(plain, trackIds(plain)[0]!, { on: true }));
+    const asked = tuner.hear('a');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(jobs).toMatchObject([{ kind: 'make' }]);
+    await jobs.shift()!.finish();
+    expect(jobs).toMatchObject([{ kind: 'listen' }]);
+    expect(isBare(jobs[0]!.channels[0]!)).toBe(true);
+    await jobs.shift()!.finish();
+    expect(await asked).toBe(CLEAN_PITCH);
+    // The version itself need not clean it again.
+    await pause();
+    expect(isBare(jobs[0]!.known!.bare![0]!)).toBe(true);
+  });
+
+  it('is nothing where there is no sound, and an error where it cannot be heard', async () => {
+    const { tuner, update } = setUp();
+    update(withTakes('a'));
+    expect(await tuner.hear('nowhere')).toBeNull();
+    const failing = tuner.hear('a').catch((error: Error) => error.message);
+    await vi.advanceTimersByTimeAsync(0);
+    await jobs.shift()!.fail();
+    expect(await failing).toBe('no memory');
+    // It can be asked again.
+    const asked = tuner.hear('a');
+    await vi.advanceTimersByTimeAsync(0);
+    await jobs.shift()!.finish();
+    expect(await asked).toBe(PITCH);
+    // And nobody waits for a song that was put away.
+    update(withTakes('b'));
+    const waiting = tuner.hear('b');
+    await vi.advanceTimersByTimeAsync(0);
+    tuner.clear();
+    expect(await waiting).toBeNull();
+    await finishAll();
   });
 });

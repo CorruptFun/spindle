@@ -1,3 +1,5 @@
+import type { Steps } from './steps';
+
 /** One place in every period of a voice, always the same one. */
 export interface Marks {
   /** In samples, between them too. Rising. */
@@ -10,6 +12,8 @@ export interface Marks {
 const SEARCH = 0.15;
 /** Periods on each side that agree on where in the period the marks belong. */
 const AGREE = 12;
+/** Periods that are looked for before letting go of the thread. */
+const AT_ONCE = 64;
 /** The most the marks drift towards that place, as a share of a period for each period. */
 const DRIFT = 0.01;
 
@@ -22,19 +26,19 @@ const DRIFT = 0.01;
  * between two marks falls where the voice is quietest, and the ring of the
  * mouth after each pulse stays whole.
  */
-export function findMarks(
+export function* findMarks(
   voice: Float32Array,
   from: number,
   to: number,
   start: number,
   periodAt: (sample: number) => number,
   shortestReach: number,
-): Marks {
-  const after = walk(voice, start, 1, to, periodAt, shortestReach);
-  const before = walk(voice, start, -1, from, periodAt, shortestReach);
+): Steps<Marks> {
+  const after = yield* walk(voice, start, 1, to, periodAt, shortestReach);
+  const before = yield* walk(voice, start, -1, from, periodAt, shortestReach);
   const at = Float64Array.from([...before.at.reverse(), start, ...after.at]);
   const alike = Float32Array.from([...before.alike.reverse(), ...after.alike, 1]);
-  centre(voice, at, before.at.length);
+  yield* centre(voice, at, before.at.length);
 
   let first = 0;
   let end = at.length;
@@ -49,14 +53,14 @@ interface Walk {
 }
 
 /** One period at a time from `start`, until just past `limit`. */
-function walk(
+function* walk(
   voice: Float32Array,
   start: number,
   direction: 1 | -1,
   limit: number,
   periodAt: (sample: number) => number,
   shortestReach: number,
-): Walk {
+): Steps<Walk> {
   const found: Walk = { at: [], alike: [] };
   let mark = start;
   while (direction * (limit - mark) > 0) {
@@ -67,6 +71,7 @@ function walk(
     if (mark < 0 || mark > voice.length - 1) break;
     found.at.push(mark);
     found.alike.push(step.alike);
+    if (found.at.length % AT_ONCE === 0) yield;
   }
   return found;
 }
@@ -123,7 +128,7 @@ function bell(i: number, reach: number): number {
 }
 
 /** Moves the marks onto the loudest moment of the period, slowly enough not to be heard as pitch. */
-function centre(voice: Float32Array, at: Float64Array, start: number): void {
+function* centre(voice: Float32Array, at: Float64Array, start: number): Steps<void> {
   const count = at.length;
   if (count < 3) return;
   const period = (k: number): number =>
@@ -152,6 +157,7 @@ function centre(voice: Float32Array, at: Float64Array, start: number): void {
     }
     re[k] = re[k]! / all;
     im[k] = im[k]! / all;
+    if (k % AT_ONCE === AT_ONCE - 1) yield;
   }
 
   const wanted = new Float64Array(count);

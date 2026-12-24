@@ -1,7 +1,12 @@
+import { finish, type Steps } from './steps';
+
 /** Fast enough to follow a voice, slow enough to be quick: all the listening is done near this rate. */
 const LISTENING_RATE = 16_000;
 /** Zero crossings on each side of the low-pass filter. */
 const FILTER_REACH = 8;
+
+/** Samples that are worked out before letting go of the thread. */
+const AT_ONCE = 8192;
 
 export interface VoiceBand {
   /** Sample `n` here is sample `n * step` of the recording. */
@@ -16,6 +21,10 @@ export interface VoiceBand {
  * rate. Nothing moves in time. A sample that is not a number counts as silence.
  */
 export function toVoiceBand(recording: Float32Array, sampleRate: number): VoiceBand {
+  return finish(voiceBandSteps(recording, sampleRate));
+}
+
+export function* voiceBandSteps(recording: Float32Array, sampleRate: number): Steps<VoiceBand> {
   const step = Math.max(1, Math.round(sampleRate / LISTENING_RATE));
   const samples = new Float32Array(Math.ceil(recording.length / step));
   if (step === 1) {
@@ -34,8 +43,24 @@ export function toVoiceBand(recording: Float32Array, sampleRate: number): VoiceB
   }
   for (let i = 0; i <= reach; i += 1) filter[i] = filter[i]! / sum;
 
+  for (let from = 0; from < samples.length; from += AT_ONCE) {
+    thinOut(recording, samples, step, filter, from, Math.min(samples.length, from + AT_ONCE));
+    yield;
+  }
+  return { samples, sampleRate: sampleRate / step, step };
+}
+
+function thinOut(
+  recording: Float32Array,
+  samples: Float32Array,
+  step: number,
+  filter: Float64Array,
+  from: number,
+  to: number,
+): void {
+  const reach = filter.length - 1;
   const last = recording.length - 1;
-  for (let n = 0; n < samples.length; n += 1) {
+  for (let n = from; n < to; n += 1) {
     const centre = n * step;
     let y = filter[0]! * (recording[centre]! || 0);
     const inside = centre >= reach && centre + reach <= last;
@@ -46,7 +71,6 @@ export function toVoiceBand(recording: Float32Array, sampleRate: number): VoiceB
     }
     samples[n] = y;
   }
-  return { samples, sampleRate: sampleRate / step, step };
 }
 
 /**
@@ -54,6 +78,10 @@ export function toVoiceBand(recording: Float32Array, sampleRate: number): VoiceB
  * its lower partials, where breath and consonants are louder than the note.
  */
 export function keepLowVoice(samples: Float32Array, sampleRate: number): Float32Array {
+  return finish(lowVoiceSteps(samples, sampleRate));
+}
+
+export function* lowVoiceSteps(samples: Float32Array, sampleRate: number): Steps<Float32Array> {
   // Second-order high-pass (Butterworth).
   const w = Math.tan((Math.PI * 60) / sampleRate);
   const norm = 1 / (1 + Math.SQRT2 * w + w * w);
@@ -83,12 +111,28 @@ export function keepLowVoice(samples: Float32Array, sampleRate: number): Float32
     y1 = y;
     high[i + reach] = y;
   }
+  yield;
   const out = new Float32Array(samples.length);
-  for (let i = 0; i < out.length; i += 1) {
+  for (let from = 0; from < out.length; from += 4 * AT_ONCE) {
+    soften(high, out, bell, sum, from, Math.min(out.length, from + 4 * AT_ONCE));
+    yield;
+  }
+  return out;
+}
+
+function soften(
+  high: Float32Array,
+  out: Float32Array,
+  bell: Float64Array,
+  sum: number,
+  from: number,
+  to: number,
+): void {
+  const reach = bell.length - 1;
+  for (let i = from; i < to; i += 1) {
     const centre = i + reach;
     let y = high[centre]!;
     for (let k = 1; k <= reach; k += 1) y += bell[k]! * (high[centre - k]! + high[centre + k]!);
     out[i] = y / sum;
   }
-  return out;
 }

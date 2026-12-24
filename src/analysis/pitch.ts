@@ -1,4 +1,5 @@
-import { keepLowVoice, toVoiceBand } from './voice-band';
+import { finish, type Steps } from './steps';
+import { lowVoiceSteps, voiceBandSteps } from './voice-band';
 
 export interface PitchTrack {
   /** Frame `n` tells of the moment `n * hopSec`, and a little to each side of it. */
@@ -43,17 +44,21 @@ const SILENCE = 0.0004;
  * the least then settles it, frame by frame, notes and gaps alike.
  */
 export function detectPitch(samples: Float32Array, sampleRate: number): PitchTrack {
-  const band = toVoiceBand(samples, sampleRate);
+  return finish(pitchSteps(samples, sampleRate));
+}
+
+export function* pitchSteps(samples: Float32Array, sampleRate: number): Steps<PitchTrack> {
+  const band = yield* voiceBandSteps(samples, sampleRate);
   const hop = Math.max(1, Math.round(band.sampleRate * HOP_SEC));
   const frames = Math.ceil(band.samples.length / hop);
   const hopSec = hop / band.sampleRate;
   const level = measureLevel(samples, hop * band.step, frames);
   if (frames === 0) return { hopSec, hz: new Float32Array(0), level };
 
-  const voice = keepLowVoice(band.samples, band.sampleRate);
+  const voice = yield* lowVoiceSteps(band.samples, band.sampleRate);
   const gate = findGate(measureLevel(voice, hop, frames));
-  const guesses = listen(voice, band.sampleRate, hop, frames);
-  return { hopSec, hz: settle(guesses, gate, band.sampleRate, frames), level };
+  const guesses = yield* listen(voice, band.sampleRate, hop, frames);
+  return { hopSec, hz: yield* settle(guesses, gate, band.sampleRate, frames), level };
 }
 
 /** RMS around each frame, two hops to each side. */
@@ -97,7 +102,12 @@ interface Guesses {
   readonly repeat: Float32Array;
 }
 
-function listen(voice: Float32Array, sampleRate: number, hop: number, frames: number): Guesses {
+function* listen(
+  voice: Float32Array,
+  sampleRate: number,
+  hop: number,
+  frames: number,
+): Steps<Guesses> {
   const shortest = Math.max(2, Math.floor(sampleRate / HIGHEST_HZ) - 1);
   const longest = Math.ceil(sampleRate / LOWEST_HZ) + 1;
   const lags = longest - shortest + 1;
@@ -149,6 +159,7 @@ function listen(voice: Float32Array, sampleRate: number, hop: number, frames: nu
         }
         rows[f * lags + l] = (2 * same) / all;
       }
+      if (l % 32 === 31) yield;
     }
 
     for (let f = 0; f < count; f += 1) {
@@ -219,12 +230,12 @@ function worth(repeat: number, lag: number): number {
 }
 
 /** The path through the guesses that is worth the most. State 0 is "no note". */
-function settle(
+function* settle(
   guesses: Guesses,
   loudness: Float32Array,
   sampleRate: number,
   frames: number,
-): Float32Array {
+): Steps<Float32Array> {
   const states = GUESSES + 1;
   const cameFrom = new Uint8Array(frames * states);
   const octave = new Float32Array(frames * GUESSES);
@@ -276,6 +287,7 @@ function settle(
       cameFrom[f * states + g + 1] = from;
     }
     [score, next] = [next, score];
+    if (f % 4096 === 4095) yield;
   }
 
   let state = 0;

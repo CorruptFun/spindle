@@ -149,6 +149,10 @@ export interface EffectPreset {
   /** Plain words for what it is for or what it sounds like. */
   readonly name: string;
   readonly effects: TrackEffects;
+  /** How a recorded voice is cleaned. Without it, that stays as it is. */
+  readonly clean?: Partial<Clean>;
+  /** What it was in earlier versions of the app. A track that still has that counts as set to it. */
+  readonly before?: readonly TrackEffects[];
 }
 
 const OFF = NO_EFFECTS;
@@ -158,6 +162,12 @@ const squeeze = (values: Partial<Compressor>): Compressor => ({
   on: true,
   ...values,
 });
+const deEss = (amount: number): DeEsser => ({ ...OFF.deEsser, on: true, amount });
+
+const VOICE_EQ = eq({ lowCutHz: 90, midDb: -2.5, midHz: 300, highDb: 2.5 });
+const VOICE_SQUEEZE = { thresholdDb: -22, ratio: 3, attackMs: 8, releaseMs: 120 };
+const WARM_EQ = eq({ lowCutHz: 70, lowDb: 2, midDb: -2, midHz: 3000, highDb: -1 });
+const WARM_SQUEEZE = { thresholdDb: -22, ratio: 2.5, attackMs: 15, releaseMs: 180 };
 
 /**
  * One tap each, and a good place to start turning knobs from. What a
@@ -165,24 +175,73 @@ const squeeze = (values: Partial<Compressor>): Compressor => ({
  * the sound of a track and hardly its place in the mix.
  */
 export const EFFECT_PRESETS: readonly EffectPreset[] = [
-  { id: 'clean', name: 'Clean', effects: OFF },
+  { id: 'clean', name: 'Plain', effects: OFF, clean: { on: false } },
   {
-    // Rumble and boxiness out, words clearer, quiet and loud lines closer together.
+    // What a recording made at home needs, and no more than can be heard: the room and the mud
+    // out, sharp sounds softer, held gently, and a little air and plate around it.
+    id: 'clean-vocal',
+    name: 'Clean vocal',
+    clean: { on: true, amount: 0.6 },
+    effects: {
+      ...OFF,
+      eq: eq({ lowCutHz: 85, bodyDb: -3, bodyHz: 300, highDb: 2 }),
+      deEsser: deEss(0.4),
+      compressor: squeeze({
+        thresholdDb: -20,
+        ratio: 2,
+        attackMs: 12,
+        releaseMs: 150,
+        makeupDb: 3.5,
+        kneeDb: 12,
+      }),
+      reverb: 0.25,
+      delay: 0,
+    },
+  },
+  {
+    // The same but closer: held firmly, with some of the voice as it was beside it so that it
+    // still breathes, a little warmth, and words that come through on a phone.
+    id: 'finished-vocal',
+    name: 'Radio-ready',
+    clean: { on: true, amount: 0.6 },
+    effects: {
+      ...OFF,
+      eq: eq({ lowCutHz: 95, bodyDb: -3, bodyHz: 300, midDb: 2, midHz: 3500, highDb: 2.5 }),
+      deEsser: deEss(0.5),
+      compressor: squeeze({
+        thresholdDb: -24,
+        ratio: 3,
+        attackMs: 5,
+        releaseMs: 90,
+        makeupDb: 7,
+        kneeDb: 10,
+        mix: 0.7,
+      }),
+      drive: { on: true, amount: 0.3 },
+      reverb: 0.18,
+      delay: 0,
+    },
+  },
+  {
+    // Rumble and boxiness out, words clearer, quiet and loud lines closer together. The last
+    // two bring an "s" forward by 2 to 7 dB, and the de-esser takes it back again.
     id: 'voice',
     name: 'Voice',
     effects: {
       ...OFF,
-      eq: eq({ lowCutHz: 90, midDb: -2.5, midHz: 300, highDb: 2.5 }),
-      compressor: squeeze({
-        thresholdDb: -22,
-        ratio: 3,
-        attackMs: 8,
-        releaseMs: 120,
-        makeupDb: 4,
-      }),
+      eq: VOICE_EQ,
+      deEsser: deEss(0.4),
+      compressor: squeeze({ ...VOICE_SQUEEZE, makeupDb: 5 }),
       reverb: 0.35,
-      delay: 0,
     },
+    before: [
+      {
+        ...OFF,
+        eq: VOICE_EQ,
+        compressor: squeeze({ ...VOICE_SQUEEZE, makeupDb: 4 }),
+        reverb: 0.35,
+      },
+    ],
   },
   {
     // Fuller below, softer where a voice is sharp, and held more gently.
@@ -190,17 +249,18 @@ export const EFFECT_PRESETS: readonly EffectPreset[] = [
     name: 'Warm voice',
     effects: {
       ...OFF,
-      eq: eq({ lowCutHz: 70, lowDb: 2, midDb: -2, midHz: 3000, highDb: -1 }),
-      compressor: squeeze({
-        thresholdDb: -22,
-        ratio: 2.5,
-        attackMs: 15,
-        releaseMs: 180,
-        makeupDb: 3.5,
-      }),
+      eq: WARM_EQ,
+      compressor: squeeze({ ...WARM_SQUEEZE, makeupDb: 4 }),
       reverb: 0.3,
-      delay: 0,
     },
+    before: [
+      {
+        ...OFF,
+        eq: WARM_EQ,
+        compressor: squeeze({ ...WARM_SQUEEZE, makeupDb: 3.5 }),
+        reverb: 0.3,
+      },
+    ],
   },
   {
     // A small speaker: no bass, no sparkle, all of it at one level.
@@ -271,16 +331,33 @@ export const EFFECT_PRESETS: readonly EffectPreset[] = [
 
 const SWITCHED = ['gate', 'eq', 'deEsser', 'compressor', 'drive'] as const;
 
-/** The preset a track is set to as far as anyone can hear, or null when it is nobody's but its own. */
-export function presetOf(effects: TrackEffects): string | null {
-  const alike = ({ effects: preset }: EffectPreset) =>
+/**
+ * The preset a track is set to as far as anyone can hear, or null when it is
+ * nobody's but its own. For a recording, `clean` is how it is cleaned: that
+ * has to fit too, where the preset has a say in it.
+ */
+export function presetOf(effects: TrackEffects, clean?: Clean): string | null {
+  const alike = (preset: TrackEffects) =>
     effects.reverb === preset.reverb &&
     effects.delay === preset.delay &&
     SWITCHED.every((key) => {
       const [mine, its]: Group[] = [effects[key], preset[key]] as never;
       return mine!.on || its!.on ? sameGroup(mine!, its!) : true;
     });
-  return EFFECT_PRESETS.find(alike)?.id ?? null;
+  const cleaned = ({ clean: its }: EffectPreset) =>
+    !clean || !its || !(clean.on || its.on) || sameGroup(clean, { ...clean, ...its });
+  const found = EFFECT_PRESETS.find(
+    (preset) => cleaned(preset) && [preset.effects, ...(preset.before ?? [])].some(alike),
+  );
+  return found?.id ?? null;
+}
+
+/** One of EFFECT_PRESETS, by id, for a track: its effects, and for a recording how it is cleaned. */
+export function setPreset(tracks: Tracks, trackId: string, presetId: string): Tracks {
+  const preset = EFFECT_PRESETS.find(({ id }) => id === presetId);
+  if (!preset) return tracks;
+  const changed = changeEffects(tracks, trackId, preset.effects);
+  return preset.clean ? setClean(changed, trackId, preset.clean) : changed;
 }
 
 export interface CompressorPreset {

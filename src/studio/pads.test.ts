@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { PAD_COUNT, type PadSound } from '@/engine/sampler/types';
+import { BANK_SIZE, PAD_COUNT, type PadSound } from '@/engine/sampler/types';
 import { hitLoudness, renderKit } from './kits';
-import { changePad, cutPad, MAX_PAD_SEC, normalizePads, renderPads, soundStart } from './pads';
+import {
+  changePad,
+  cutPad,
+  guessBeats,
+  MAX_PAD_SEC,
+  nextFreePad,
+  nextFreeRow,
+  normalizePads,
+  soundEnd,
+  soundStart,
+} from './pads';
 import { defaultProject, parseProject, serializeProject } from './project';
-import { DEFAULT_PAD_LEVEL, HAT_CHOKE_GROUP, PAD_ROLES, PLAIN_PAD, type OwnPad } from './types';
+import { DEFAULT_PAD_LEVEL, HAT_CHOKE_GROUP, PLAIN_PAD, type OwnPad } from './types';
 
 const RATE = 48000;
 const db = (gain: number) => 20 * Math.log10(gain);
@@ -114,9 +124,9 @@ describe('cutting a pad sound out of a recording', () => {
   });
 
   it('is never longer than a pad may be, and never empty', () => {
-    const long = audio(new Float32Array(RATE * 12).fill(0.1));
+    const long = audio(new Float32Array(RATE * 14).fill(0.1));
     for (const semitones of [0, -12, 12]) {
-      const sound = cutPad(own({ semitones, lengthSec: 12 }), long, RATE);
+      const sound = cutPad(own({ semitones, lengthSec: 14 }), long, RATE);
       expect(first(sound).length).toBeLessThanOrEqual(MAX_PAD_SEC * RATE);
       expect(first(sound).length).toBeGreaterThan(5 * RATE);
     }
@@ -135,33 +145,147 @@ describe('cutting a pad sound out of a recording', () => {
   });
 });
 
-describe('the pads of a beat', () => {
-  const recording = audio(tone(300, 1));
-  const audioOf = (takeId: string) => (takeId === 'take' ? recording : null);
-  const [snare, hat] = ['snare', 'closed-hat'].map((role) =>
-    PAD_ROLES.findIndex((pad) => pad.role === role),
-  ) as [number, number];
+/** The largest step from one sample to the next, going round once and into the next round. */
+function largestStep(samples: Float32Array): number {
+  let most = 0;
+  for (let i = 1; i <= samples.length; i += 1) {
+    most = Math.max(most, Math.abs(samples[i % samples.length]! - samples[i - 1]!));
+  }
+  return most;
+}
 
-  it('are the kit with own sounds over it, hats still cutting each other off', () => {
-    const pads = Array.from({ length: PAD_COUNT }, (_, i) =>
-      i === snare || i === hat ? own() : null,
-    );
-    const kit = renderKit('dusty', RATE);
-    const sounds = renderPads('dusty', pads, audioOf, RATE);
-    sounds.forEach((sound, i) => {
-      if (i === snare || i === hat) expect(first(sound)).toHaveLength(RATE / 2);
-      else expect(sound).toEqual(kit[i]);
-      expect(sound.chokeGroup).toBe(kit[i]!.chokeGroup);
+/** Loudness in dB of every 10 ms over the place where a loop goes round. */
+function overTheSeam(samples: Float32Array): number[] {
+  const window = RATE / 100;
+  return Array.from({ length: 12 }, (_, n) => {
+    let sum = 0;
+    for (let i = 0; i < window; i += 1) {
+      const at = samples.length + (n - 8) * (window / 2) + i;
+      sum += samples[at % samples.length]! ** 2;
+    }
+    return 10 * Math.log10(sum / window);
+  });
+}
+
+describe('the settings of a pad', () => {
+  it('go with its sound, each group apart from the others and from the hats', () => {
+    const recording = audio(tone(300, 1));
+    const groups = [1, 2, 3, 4].map((group) => cutPad(own({ group }), recording, RATE).chokeGroup);
+    expect(new Set([...groups, HAT_CHOKE_GROUP]).size).toBe(5);
+    expect(cutPad(own({ mode: 'hold' }), recording, RATE)).toMatchObject({ held: true });
+    expect(cutPad(own({ mode: 'loop', fitBeats: 1 }), recording, RATE, 90)).toMatchObject({
+      loop: true,
+      bpm: 90,
     });
-    expect(sounds[hat]!.chokeGroup).toBe(HAT_CHOKE_GROUP);
-    expect(sounds[snare]).not.toHaveProperty('chokeGroup');
-    expect(first(sounds[snare]!)).not.toBe(first(sounds[hat]!));
+    // Also with nothing to play.
+    const none = cutPad(own({ mode: 'loop', group: 1 }), audio(), RATE);
+    expect(none).toMatchObject({ loop: true, chokeGroup: groups[0] });
+  });
+});
+
+describe('a sound that goes round', () => {
+  const loop = (more: Partial<OwnPad> = {}) => own({ mode: 'loop', startSec: 0.3, ...more });
+  const spread = (values: readonly number[]) => Math.max(...values) - Math.min(...values);
+
+  it('goes round without a click or a gap, whatever note it holds', () => {
+    for (const hz of [98, 131.3, 220, 443, 997]) {
+      for (const reverse of [false, true]) {
+        const sound = cutPad(loop({ reverse }), audio(tone(hz, 1.2)), RATE);
+        expect(sound.loop).toBe(true);
+        const samples = first(sound);
+        expect(Math.abs(samples.length / RATE - 0.5)).toBeLessThanOrEqual(0.012);
+        const steepest = peak(samples) * ((2 * Math.PI * hz) / RATE);
+        expect(largestStep(samples)).toBeLessThan(1.5 * steepest);
+        if (hz >= 200) expect(spread(overTheSeam(samples))).toBeLessThan(1);
+      }
+    }
   });
 
-  it('are only the kit while a recording is missing, or when none is set', () => {
-    const kit = renderKit('club', RATE);
-    expect(renderPads('club', [own({ takeId: 'gone' })], audioOf, RATE)).toEqual(kit);
-    expect(renderPads('club', undefined, audioOf, RATE)).toEqual(kit);
+  it('keeps its loudness over the end in noise too', () => {
+    expect(spread(overTheSeam(first(cutPad(loop(), audio(room(2, 0.5)), RATE))))).toBeLessThan(2.5);
+  });
+
+  it('begins with its first hit as it was, and fades in only with nothing before it', () => {
+    const recording = tone(300, 1);
+    const samples = first(cutPad(loop({ startSec: 0.25 + 1 / 1200 }), audio(recording), RATE));
+    expect(Math.abs(samples[0]!)).toBeGreaterThan(0.9 * peak(samples));
+    expect(first(cutPad(loop({ startSec: 0 }), audio(recording), RATE))[0]).toBe(0);
+  });
+
+  it('keeps its exact length when it is fitted', () => {
+    for (const [fitBeats, bpm] of [
+      [1, 97],
+      [2, 133.3],
+      [1, 120],
+    ] as const) {
+      const sound = cutPad(loop({ fitBeats }), audio(tone(220, 1.5)), RATE, bpm);
+      expect(first(sound)).toHaveLength(Math.round((fitBeats * 60 * RATE) / bpm));
+      expect(sound.bpm).toBe(bpm);
+      const steepest = peak(first(sound)) * ((2 * Math.PI * 220) / RATE);
+      expect(largestStep(first(sound))).toBeLessThan(1.5 * steepest);
+    }
+  });
+});
+
+describe('a sound made to last some beats', () => {
+  it('keeps its pitch, whatever key it is played in', () => {
+    for (const semitones of [0, 5, -7]) {
+      const pad = own({ fitBeats: 2, semitones, lengthSec: 0.8 });
+      const samples = first(cutPad(pad, audio(tone(400, 1)), RATE, 110));
+      expect(samples).toHaveLength(Math.round((120 / 110) * RATE));
+      expect(Math.abs(pitch(samples, RATE) / (400 * 2 ** (semitones / 12)) - 1)).toBeLessThan(0.01);
+    }
+  });
+
+  it('goes as far as it can, and then is silent or cut off', () => {
+    const recording = audio(tone(400, 5));
+    const short = first(cutPad(own({ fitBeats: 4, lengthSec: 0.5 }), recording, RATE, 120));
+    expect(short).toHaveLength(2 * RATE);
+    expect(peak(short.subarray(0.9 * RATE, RATE - 1000))).toBeGreaterThan(0.05);
+    expect(peak(short.subarray(RATE))).toBe(0);
+    const long = first(cutPad(own({ fitBeats: 1, lengthSec: 4 }), recording, RATE, 120));
+    expect(long).toHaveLength(RATE / 2);
+    expect(peak(long.subarray(RATE / 2 - 2000, RATE / 2 - 1000))).toBeGreaterThan(0.05);
+    expect(Math.abs(long.at(-1)!)).toBeLessThan(0.001);
+  });
+
+  it('is left alone while the tempo is not known, and by the tempo when it does not fit', () => {
+    const recording = audio(tone(400, 1));
+    const plain = cutPad(own(), recording, RATE);
+    expect(cutPad(own({ fitBeats: 2 }), recording, RATE)).toEqual(plain);
+    expect(cutPad(own(), recording, RATE, 99)).toEqual(plain);
+    expect(plain).toEqual({ audio: plain.audio });
+  });
+
+  it('is guessed to be the beats that change it the least', () => {
+    expect(guessBeats(2, 120)).toBe(4);
+    expect(guessBeats(1.9, 120)).toBe(4);
+    expect(guessBeats(4.3, 120)).toBe(8);
+    expect(guessBeats(0.05, 120)).toBe(1);
+    expect(guessBeats(12, 180)).toBe(16);
+  });
+});
+
+describe('a sound backwards', () => {
+  it('is the very same one from its end', () => {
+    const recording = audio(hit(1, 0.5));
+    const pad = own({ startSec: 0.1, lengthSec: 0.6 });
+    const samples = first(cutPad({ ...pad, reverse: true }, recording, RATE));
+    const forwards = first(cutPad(pad, recording, RATE));
+    expect(samples).toHaveLength(forwards.length);
+    // The fades at the ends are not the same length, and so neither is it quite as loud.
+    const middle = samples.slice().reverse().subarray(1000, -1000);
+    const wanted = forwards.subarray(1000, -1000);
+    const louder = peak(middle) / peak(wanted);
+    expect(Math.abs(db(louder))).toBeLessThan(2);
+    let off = 0;
+    middle.forEach((v, n) => (off = Math.max(off, Math.abs(v - louder * wanted[n]!))));
+    expect(off).toBeLessThan(1e-5);
+    const fitted = first(cutPad({ ...pad, reverse: true, fitBeats: 1 }, recording, RATE, 80));
+    expect(fitted).toHaveLength(0.75 * RATE);
+    expect(peak(fitted.subarray(0.6 * RATE))).toBeGreaterThan(
+      4 * peak(fitted.subarray(0, 0.2 * RATE)),
+    );
   });
 });
 
@@ -182,7 +306,7 @@ describe('changing a pad', () => {
     const next = changePad(beat, 3, own());
     expect(changePad(next, 3, own())).toBe(next);
     expect(changePad(beat, 3, null)).toBe(beat);
-    expect(changePad(beat, 8, own())).toBe(beat);
+    expect(changePad(beat, PAD_COUNT, own())).toBe(beat);
     expect(changePad(beat, 0.5, own())).toBe(beat);
     expect(changePad(beat, 1, own({ lengthSec: NaN }))).toBe(beat);
   });
@@ -206,6 +330,12 @@ describe('own sounds on the device', () => {
     const text = serializeProject(beat);
     expect(parseProject(text)!.pads).toEqual(beat.pads);
     expect(text.length).toBeLessThan(50_000);
+    const written = (JSON.parse(text) as { pads: unknown[] }).pads;
+    expect(written).toHaveLength(BANK_SIZE);
+    beat = changePad(beat, 20, own({ mode: 'loop', reverse: true, fitBeats: 4, group: 2 }));
+    const more = serializeProject(beat);
+    expect((JSON.parse(more) as { pads: unknown[] }).pads).toHaveLength(3 * BANK_SIZE);
+    expect(parseProject(more)!.pads).toEqual(beat.pads);
   });
 
   it('are left out when damaged', () => {
@@ -235,16 +365,45 @@ describe('own sounds on the device', () => {
   });
 });
 
+/** Room noise, the same on every run. */
+function room(length: number, gain: number): Float32Array {
+  let seed = 1;
+  return Float32Array.from({ length: Math.round(length * RATE) }, () => {
+    seed = (seed * 16807) % 2147483647;
+    return gain * ((2 * seed) / 2147483647 - 1);
+  });
+}
+
+describe('where a sound ends in a recording', () => {
+  it('is a little after it has died away in the noise of the room', () => {
+    for (const noise of [0, 0.002, 0.01]) {
+      const recording = room(2, noise);
+      hit(0.5, 0.5).forEach((v, i) => (recording[i + 0.3 * RATE]! += v));
+      const end = soundEnd([recording], RATE);
+      // 50 ms to the e-th part: 40 dB down after 230 ms.
+      expect(end).toBeGreaterThan(noise > 0.005 ? 0.4 : 0.5);
+      expect(end).toBeLessThan(0.7);
+    }
+  });
+
+  it('is the end of one that goes on, and of silence', () => {
+    expect(soundEnd([tone(200, 1)], RATE)).toBe(1);
+    expect(soundEnd([new Float32Array(RATE)], RATE)).toBe(1);
+    expect(soundEnd([new Float32Array(0)], RATE)).toBe(0);
+    expect(soundEnd([], RATE)).toBe(0);
+  });
+
+  it('listens to both sides', () => {
+    const left = tone(300, 0.2);
+    const right = new Float32Array(RATE);
+    right.set(tone(300, 0.6));
+    const both = [Float32Array.from({ length: RATE }, (_, i) => left[i] ?? 0), right];
+    expect(soundEnd(both, RATE)).toBeCloseTo(0.66, 2);
+  });
+});
+
 describe('where a sound begins in a recording', () => {
   const seconds = (...channels: Float32Array[]) => soundStart(channels, RATE);
-  /** Room noise, the same on every run. */
-  const room = (length: number, gain: number) => {
-    let seed = 1;
-    return Float32Array.from({ length: Math.round(length * RATE) }, () => {
-      seed = (seed * 16807) % 2147483647;
-      return gain * ((2 * seed) / 2147483647 - 1);
-    });
-  };
 
   it('is just ahead of the first loud thing, through the noise of a room', () => {
     for (const noise of [0, 0.002, 0.02]) {
@@ -266,5 +425,27 @@ describe('where a sound begins in a recording', () => {
   it('listens to both sides', () => {
     const right = tone(300, 1, { from: 0.5 });
     expect(seconds(new Float32Array(RATE), right)).toBeCloseTo(0.497, 2);
+  });
+});
+
+describe('room on the pads', () => {
+  const taken = (...pads: number[]) =>
+    Array.from({ length: PAD_COUNT }, (_, i) => (pads.includes(i) ? own() : null));
+
+  it('is looked for in the banks of own sounds, from the one being shown on, and round', () => {
+    expect(nextFreePad(undefined, 0)).toBe(8);
+    expect(nextFreePad(undefined, 2)).toBe(16);
+    expect(nextFreePad(taken(8, 9), 0)).toBe(10);
+    const lastBank = Array.from({ length: 8 }, (_, i) => 24 + i);
+    expect(nextFreePad(taken(...lastBank), 3)).toBe(8);
+    expect(nextFreePad(new Array<OwnPad>(PAD_COUNT).fill(own()), 1)).toBeNull();
+  });
+
+  it('is found for several in a row, that do not go over the last pad', () => {
+    expect(nextFreeRow(undefined, 0, 16)).toBe(8);
+    expect(nextFreeRow(taken(10), 0, 4)).toBe(11);
+    expect(nextFreeRow(taken(24), 3, 8)).toBe(8);
+    expect(nextFreeRow(undefined, 3, 16)).toBe(8);
+    expect(nextFreeRow(taken(12, 20, 28), 0, 8)).toBeNull();
   });
 });

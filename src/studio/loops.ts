@@ -8,7 +8,7 @@
 
 import { STEPS_PER_BAR } from '@/engine/sequencer/types';
 import { loopFromPattern } from './layers';
-import { STEP_ACCENT, STEP_ON } from './pattern';
+import { emptyPattern, STEP_ACCENT, STEP_ON } from './pattern';
 import { PAD_ROLES, type FactoryLoop, type PadRole, type StudioLoop } from './types';
 
 /**
@@ -48,10 +48,12 @@ function loop(
   bpm: number,
   lanes: Partial<Record<PadRole, string>>,
 ): FactoryLoop {
+  const kitLanes = PAD_ROLES.map(({ role }) => Object.freeze(lane(lanes[role] ?? REST)));
+  const { lanes: all } = emptyPattern(LOOP_BARS);
   // Frozen: these are shared by every project that has not changed them yet.
   const pattern = Object.freeze({
     bars: LOOP_BARS,
-    lanes: Object.freeze(PAD_ROLES.map(({ role }) => Object.freeze(lane(lanes[role] ?? REST)))),
+    lanes: Object.freeze(all.map((silent, pad) => kitLanes[pad] ?? silent)),
   });
   return Object.freeze({ id, name, bpm, pattern });
 }
@@ -145,7 +147,7 @@ function freezeLoop(loop: StudioLoop): StudioLoop {
           muted: layer.muted,
           pattern: Object.freeze({
             bars: layer.pattern.bars,
-            lanes: Object.freeze(layer.pattern.lanes.map((lane) => Object.freeze(lane.slice()))),
+            lanes: Object.freeze(layer.pattern.lanes.map((lane) => Object.freeze(lane))),
           }),
         }),
       ),
