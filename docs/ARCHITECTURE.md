@@ -45,17 +45,19 @@ src/
     core/         Audio context, master bus, clock, shared types (capabilities).
     deck/         One loaded track and its playhead.
     mixer/        Faders, crossfader, EQ, filter, cue bus, master.
-    fx/           The Studio's effects: EQ, compressor, reverb, echo. Deck effects come later.
-    sampler/      The eight drum pads: one-shot sounds, played now or at an exact time.
-    keys/         The keyboard instrument: notes built from oscillators as keys go down.
+    fx/           The Studio's effects: gate, EQ, de-esser, compressor, drive, reverb, echo. Deck effects come later.
+    master/       The finished song: EQ, three bands, compressor, drive, width, ceiling, and measuring loudness.
+    sampler/      The drum pads: sounds that play once, while held or round, now or at an exact time.
+    keys/         The keyboard instrument: notes built from oscillators, or from a sound of your own.
     sequencer/    Keeps the beat and plays drum loops on the pads.
     sync/         Tempo maths, beat grids, sync, quantize, key lock.
     tracks/       Plays a song's recordings, drum hits and notes on a timeline, live or into a file.
     recorder/     The microphone: capture in pieces, and measuring the way out and back.
     worklets/     Code that runs on the audio thread.
-  analysis/     Learning from audio: waveform peaks; a voice's pitch, tuning it, turning it into notes (in a worker).
+  analysis/     Learning from audio, and work that needs to look ahead: waveform peaks, hits, stretching;
+                a voice's noise, pitch, tuning, added voices and notes (in workers).
   synth/        Sounds made by code: drums, basses, keys and the DSP under them. No audio files.
-  studio/       Making music: drum kits, ready-made loops, loop edits, saving a beat. Plain data.
+  studio/       Making music: drum kits, own pads and how they are cut, loops, chopping, saving a beat. Plain data.
     tracks/       The song on a timeline: clips, edits, undo, and the score the engine plays.
   piano/        Notes, where the keys sit, lessons and tunes, the rules for following one. Plain data.
   sources/      Where music comes from. One folder per source, one contract.
@@ -123,8 +125,8 @@ flowchart LR
   eq -. "pre-fader" .-> cue["Cue bus"] --> phones["Headphones"]
   fader --> xf["Crossfader"] --> beatfx["Beat FX"] --> master["Master bus"]
   pads["Sampler pads"] --> master
-  song["Song tracks<br/>EQ, compressor, fader, balance"] --> master
-  song -. "sends" .-> space["Song reverb and echo"] --> master
+  song["Song tracks<br/>gate, EQ, de-esser, compressor,<br/>drive, fader, balance"] --> finish["Song master<br/>EQ, bands, compressor,<br/>drive, width, ceiling"] --> master
+  song -. "sends" .-> space["Song reverb and echo"] --> finish
   mic["Microphone"] -. "monitor" .-> master
   keys["Keyboard instrument"] --> master
   master --> limiter["Limiter + safe-volume cap"] --> out["Speakers"]
@@ -136,11 +138,11 @@ player, and the engine silences the master bus while it does.
 
 ## Threads
 
-| Thread          | Runs                                                        | Rule                                          |
-| --------------- | ----------------------------------------------------------- | --------------------------------------------- |
-| Main            | React, engine control surface, canvas drawing               | Never decode or analyse audio here            |
-| Audio (worklet) | Deck players, time-stretch, meters                          | No allocation and no locks inside `process()` |
-| Workers         | Decoding, waveform peaks, BPM / key analysis, library index | Results are plain transferable data           |
+| Thread          | Runs                                                                                             | Rule                                          |
+| --------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| Main            | React, engine control surface, canvas drawing                                                    | Never decode or analyse audio here            |
+| Audio (worklet) | Deck players, time-stretch, meters                                                               | No allocation and no locks inside `process()` |
+| Workers         | Decoding, waveform peaks, BPM / key analysis, library index, voices, cutting and stretching pads | Results are plain transferable data           |
 
 Continuous controls (faders, knobs) are `AudioParam`s, so changes are smoothed and
 sample-accurate. Discrete commands (play, cue, load) go over the worklet's message port.
@@ -156,6 +158,7 @@ in `state/` hold only what changes at human speed.
 | Imported audio, cached waveform peaks    | Origin-private file system (OPFS) |
 | Track records, cues, grids, crates       | IndexedDB                         |
 | Studio songs, recordings, imported files | IndexedDB (`library/`)            |
+| Sounds of your own, shared by all songs  | IndexedDB (`library/`)            |
 | Preferences, the open beat, Piano stars  | localStorage (through `state/`)   |
 | App code and bundled crate               | Service worker cache              |
 
@@ -221,20 +224,33 @@ than the notes. A note already laid down can be taken back by the handle `noteOn
 is how an edit or a cycle's jump ends it. Notes played by hand go to the same synth at once, from
 `playNote` in `state/tracks`; while recording they are kept with the place the song was heard at.
 
-Each track has a strip: EQ, compressor, volume line, fader, balance, and sends to one reverb and one
-echo that the whole song shares. Parts of it are only built once a track needs them, so a plain
-track costs and sounds what it always did. The compressor is our own worklet, because the
-browser's holds the sound back. Lines along the song (automation) are laid down with the notes, a
+Each track has a strip: gate, EQ, de-esser, compressor, drive, volume line, fader, balance, and sends
+to one reverb and one echo that the whole song shares. Parts of it are only built once a track needs
+them, so a plain track costs and sounds what it always did. The gate, de-esser, compressor and drive
+are one worklet of our own (`dynamics`), because the browser's compressor holds the sound back. Lines along the song (automation) are laid down with the notes, a
 moment ahead, in both the live and the offline player.
 
-Tuning is done ahead of time: a worker finds the pitch of a take and moves it to the scale, and the
-result is played like any other recording. Only the setting is saved. A clip can list several
+What needs to look ahead is not live. A worker takes the noise out of a take, moves its notes to the
+scale (or to where a note was dragged) and makes the voices that sing along, and the result is played
+like any other recording. Only the settings are saved, never the result: it is made again when the song
+opens. Recordings and what is made of them share one budget of memory; past it a take plays as it was
+recorded, and the person is told. A clip can list several
 recordings that line up with it (`layers`), which is what a take is; joining the best parts of them
-is splitting the clip and choosing a layer for each piece. Own pad sounds are takes too, cut and
-pitched on the way to the pad.
+is splitting the clip and choosing a layer for each piece.
+
+A beat has four banks of eight pads. The first is the kit, and any pad can hold a sound of its own: a
+take, with where to cut it, how to play it (once, while held, round and round), and for a loop how many
+beats it lasts. A worker cuts, pitches and stretches it, and does so again when the tempo changes. The
+same cut can be an instrument, played higher and lower from its own note. The library of sounds is
+separate from songs: using a sound copies it into the song, so neither can break the other.
+
+The song ends in a master: EQ, three bands, compressor, drive, width, then a limiter that looks between
+the samples so that the file keeps under its ceiling. `engine/master` measures loudness the way streaming
+services do (BS.1770), by making the whole song once without playing it, and the gain that meets a target
+is saved with the song. With the master off, songs sound as they did before it existed.
 
 An export starts a quarter of a second early and drops that part, because a new limiter opens
-slowly and the first beat would be too quiet. Songs are saved as version 3; versions 1 and 2 are
+slowly and the first beat would be too quiet. Songs are saved as version 4; versions 1 to 3 are
 still read. A project file is a zip of the song as JSON and its takes as WAV files.
 
 The open song's beat belongs to `state/studio` and is put into the song whenever it is saved.
@@ -251,4 +267,6 @@ The open song's beat belongs to `state/studio` and is put into the song whenever
 | Service worker updates on request only           | An automatic reload could stop the music mid-mix.                                                    |
 | The keyboard is oscillators, not recordings      | Nothing to download or license, no wait before the first note, and four sounds for the price of one. |
 | A song plays and exports through one class       | Two paths would drift apart, and the file would not be what was heard.                               |
+| No AI service                                    | The site has no server, so a key would be public, and recordings would have to leave the device.     |
+| Noise, tuning and harmonies are made ahead       | They must hear what comes next, and a tablet could not do it live for many tracks.                   |
 | MIDI only when its switch is pressed             | Opening the app never brings up a permission question. It is remembered once granted.                |

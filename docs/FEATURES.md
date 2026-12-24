@@ -77,6 +77,7 @@ the same abilities are reachable at three skill levels. This is the checklist th
 | Capability                                    | Play | Mix | Pro | Stage  | Notes                                               |
 | --------------------------------------------- | :--: | :-: | :-: | :----: | --------------------------------------------------- |
 | Eight drum pads                               |  ●   |  ●  |  ●  |   S1   | Several at once; colour marks the drum family       |
+| Four banks of eight pads                      |  –   |  ●  |  ●  |   S6   | The first is the kit; the rest are yours            |
 | Four synthesised kits, one in 808 style       |  ●   |  ●  |  ●  |   S1   | Nothing downloaded or licensed                      |
 | Eight ready-made loops, swapped on the bar    |  ●   |  ●  |  ●  |   S1   |                                                     |
 | Record your hits into a loop                  |  –   |  ●  |  ●  |   S1   | Snapped to the nearest step; a click keeps the beat |
@@ -100,12 +101,27 @@ the same abilities are reachable at three skill levels. This is the checklist th
 | One-tap effects, EQ, compressor on each track |  –   |  ◐  |  ●  |   S3   | Mix has fewer controls                              |
 | Reverb and delay shared by the song           |  –   |  ●  |  ●  |   S3   | A send on every track                               |
 | Vocal tuning to the song's scale              |  –   |  ●  |  ●  |   S3   | From gentle to robotic; the recording is kept       |
+| Tuning set by hand: speed, waver, own notes   |  –   |  ●  |  ●  |   S6   | Also higher, lower, a bigger or smaller singer      |
 | Automation: volume, pan, reverb, delay        |  –   |  ●  |  ●  |   S3   | Drawn over the tracks                               |
 | Record round and round, join the best parts   |  –   |  ●  |  ●  |   S4   | Up to sixteen takes of one part                     |
 | Hum a tune, get its notes                     |  –   |  ●  |  ●  |   S4   |                                                     |
 | Your own sounds on the pads                   |  –   |  ●  |  ●  |   S4   | Recorded, from a file or from the song              |
 | Each track as a file, project files           |  –   |  ●  |  ●  |   S5   | For another program, or another device              |
 | Send a song to a deck                         |  –   |  ●  |  ●  |   S5   |                                                     |
+| Sample a sound onto the next free pad         |  –   |  ●  |  ●  |   S6   | Tap, make the sound, tap again                      |
+| Pads that play once, while held, or round     |  –   |  ●  |  ●  |   S6   | Also backwards, and one pad cutting off another     |
+| Loops that follow the song's tempo            |  –   |  ●  |  ●  |   S6   | Stretched to a number of beats at the same pitch    |
+| Chop a recording over the pads                |  –   |  ●  |  ●  |   S6   | At its hits, or in even parts                       |
+| Any sound played as notes                     |  –   |  ●  |  ●  |   S6   | Its own note is found, and can be corrected         |
+| A library of your own sounds                  |  –   |  ●  |  ●  |   S6   | Shared by all songs, kept on the device             |
+| Noise removed from a recording                |  –   |  ●  |  ●  |   S6   | One switch, one slider; the recording is kept       |
+| Doubles, thirds, low octave and choir         |  –   |  ●  |  ●  |   S6   | Made from the voice; up to four at once             |
+| Move single sung notes                        |  –   |  ●  |  ●  |   S6   | Dragged on a piano roll                             |
+| The song's key found from the singing         |  –   |  ●  |  ●  |   S6   |                                                     |
+| Advice on the microphone's level              |  –   |  ●  |  ●  |   S6   | Too quiet, good, too loud                           |
+| Gate, de-esser and drive on each track        |  –   |  –  |  ●  |   S6   | The one-tap sounds use them in Mix                  |
+| Mastering styles and a loudness to match      |  –   |  ●  |  ●  |   S6   | Measured in LUFS; the file never goes over its peak |
+| Every mastering control                       |  –   |  –  |  ●  |   S6   | EQ, three bands, compressor, drive, width, ceiling  |
 
 ## Piano
 

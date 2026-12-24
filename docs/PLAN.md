@@ -231,7 +231,21 @@ This and the next two are in
 - A whole song, recordings included, as one file to open in Spindle on another device.
 - A song from the Studio onto a deck.
 
-**Not checked for any of the three:** real voices, microphones and instruments, how the presets sound to
+### S6 · Sampler, voices and mastering — built, waiting on ears and real devices
+
+The design is in [the spec](superpowers/specs/2026-12-24-studio-sampler-voice-master-design.md).
+
+- Hear a sound, tap Sample, tap again: it is on a pad. Four banks of eight pads, loops that keep to the
+  tempo, chopping a recording over the pads, any sound played as notes, and a library of your own sounds.
+- Voices: noise taken out, tuning with every setting, added voices, and moving single sung notes. Gate,
+  de-esser and drive beside the EQ and compressor.
+- Mastering: one-tap styles, every control in Pro, and a loudness to match, measured on the whole song.
+
+**Known limits.** Tuning is heard after recording, not in the headphones while singing. No software takes
+a room out of a recording. Very short notes sung with vibrato land less exactly when moved by hand (9 cents
+off on average, against 3 for longer ones).
+
+**Not checked for any of the four:** real voices, microphones and instruments, how the presets sound to
 a person, Safari, Firefox, and the load on an older tablet with many effects on.
 
 ## Piano track
@@ -289,7 +303,7 @@ owns, which includes anything bought from the iTunes Store. The detail and the s
 ## Decisions needed from the owner
 
 The next piece of work is a choice between the rooms: **M2** (waveforms and tempo at the
-decks), **S3** (effects, vocal tuning and automation in the Studio) or **P2** (playing in time).
+decks) or **P2** (playing in time).
 
 | #   | Decision                                                                                                                                                                    | Needed by | Default if nobody decides                 |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ----------------------------------------- |
